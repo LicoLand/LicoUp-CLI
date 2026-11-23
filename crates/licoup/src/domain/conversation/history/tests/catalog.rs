@@ -688,6 +688,71 @@ fn hermes_catalog_reads_sessions_table_and_prunes_application_trees() {
 }
 
 #[test]
+fn hermes_shared_store_unscoped_query_decodes_every_session() {
+    let home = temp_dir("hermes-shared-store-query");
+    let store = home.join(".hermes");
+    fs::create_dir_all(&store).unwrap();
+    let connection = Connection::open(store.join("state.db")).unwrap();
+    connection
+        .execute("CREATE TABLE chat_sessions (key TEXT, value TEXT)", [])
+        .unwrap();
+    for index in 0..24usize {
+        let term = if index % 5 == 0 {
+            "needle-terms"
+        } else {
+            "routine"
+        };
+        let conversation = json!({
+            "sessionId": format!("syn-{index:03}"),
+            "title": format!("synthetic session {index}"),
+            "messages": [
+                {"role": "user", "text": format!("question {index} {term}"), "createdAt": "2026-03-01T08:00:00Z"},
+                {"role": "agent", "text": format!("answer {index}"), "model": "m-1"}
+            ]
+        });
+        connection
+            .execute(
+                "INSERT INTO chat_sessions VALUES (?1, ?2)",
+                (format!("syn-{index:03}"), conversation.to_string()),
+            )
+            .unwrap();
+    }
+    drop(connection);
+
+    // A text match leaves the browse catalog and decodes the whole shared
+    // container; every session still resolves with its own records.
+    let matched = conversation_list(&json!({
+        "agent": "hermes",
+        "homeDir": display_path(&home),
+        "matchTerm": "needle-terms",
+        "limit": 40
+    }))
+    .unwrap();
+    let sessions = matched["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 5);
+    for session in sessions {
+        assert!(
+            serde_json::to_string(session)
+                .unwrap()
+                .contains("needle-terms")
+        );
+    }
+
+    // An explicit-root unscoped read decodes the same store end to end.
+    let unscoped = conversation_list(&json!({
+        "agent": "hermes",
+        "homeDir": display_path(&home),
+        "historyRoot": display_path(&store),
+        "limit": 40
+    }))
+    .unwrap();
+    let mut ids = session_ids(&unscoped);
+    ids.sort();
+    assert_eq!(ids.len(), 24);
+    assert!(ids.iter().all(|id| id.starts_with("syn-")));
+}
+
+#[test]
 fn openagent_explicit_parent_folds_identically_in_browse_and_exact_reads() {
     let home = temp_dir("openagent-parent-parity");
     let data_dir = home.join(".local/share/opencode");

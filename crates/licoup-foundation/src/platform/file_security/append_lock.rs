@@ -1,14 +1,11 @@
 use anyhow::{Result, anyhow, ensure};
 use std::fs::{self, OpenOptions};
-#[cfg(not(unix))]
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
-#[cfg(not(unix))]
-use super::sync;
-use super::{marker, policy, validation};
+use super::{marker, policy, sync, validation};
 
 pub fn append_private_line(path: &Path, line: &str) -> Result<()> {
     ensure!(
@@ -72,11 +69,50 @@ fn wait_for_private_lock_marker(path: &Path) -> Result<()> {
             {
                 thread::sleep(INITIALIZATION_POLL);
             }
-            Some(_) => return Err(anyhow!("private lock file marker is invalid")),
+            Some(_) => return recover_private_lock_marker(path),
             None if Instant::now() < deadline => thread::sleep(INITIALIZATION_POLL),
-            None => return Err(anyhow!("private lock file is missing")),
+            None => return Err(anyhow!("private lock file is missing: {}", path.display())),
         }
     }
+}
+
+/// A lock file whose content is neither the private marker nor a pending
+/// prefix of it is stale initialization state — a creator that died between
+/// `create` and `write`, or a superseded marker generation — not a live lock.
+/// Re-initialize the marker in place: the file lock coordinates the inode,
+/// never its bytes, so the rewrite neither overtakes a lease holder nor is
+/// blocked by one. A single bounded write plus one truncate converges under
+/// concurrent recoverers (identical bytes, identical length), and a torn read
+/// either lands on a marker prefix — which the caller's pending window covers
+/// — or re-enters this same recovery.
+fn recover_private_lock_marker(path: &Path) -> Result<()> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nix::libc::O_NOFOLLOW);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|_| anyhow!("private lock file could not be opened: {}", path.display()))?;
+    validation::validate_open_state_marker(path, &file)?;
+    file.seek(SeekFrom::Start(0))?;
+    let mut content = Vec::new();
+    Read::by_ref(&mut file)
+        .take(policy::PRIVATE_STATE_FILE_MAX_BYTES.saturating_add(1))
+        .read_to_end(&mut content)?;
+    ensure!(
+        content.len() <= policy::PRIVATE_STATE_FILE_MAX_BYTES as usize,
+        "private state file exceeds its bounded size"
+    );
+    if content.as_slice() == policy::PRIVATE_LOCK_MARKER {
+        return Ok(());
+    }
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(policy::PRIVATE_LOCK_MARKER)?;
+    file.set_len(policy::PRIVATE_LOCK_MARKER.len() as u64)?;
+    sync::file(&mut file)
 }
 
 #[cfg(unix)]

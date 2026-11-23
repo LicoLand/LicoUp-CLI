@@ -30,6 +30,85 @@ fn lock_file_contains_only_the_fixed_private_marker() {
 }
 
 #[test]
+fn open_recovers_a_stale_private_lock_marker_in_place() {
+    let root = temp_path("lock-marker-stale");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("operation.lock");
+    fs::write(&path, b"superseded-private-lock-v0").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    let lock = super::super::open_private_lock_file(&path).unwrap();
+    assert_eq!(
+        super::super::read_private_state_marker(&path).unwrap(),
+        Some(super::super::policy::PRIVATE_LOCK_MARKER.to_vec())
+    );
+    drop(lock);
+
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn open_recovers_an_empty_private_lock_file() {
+    let root = temp_path("lock-marker-empty");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("operation.lock");
+    fs::write(&path, b"").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    let lock = super::super::open_private_lock_file(&path).unwrap();
+    assert_eq!(
+        super::super::read_private_state_marker(&path).unwrap(),
+        Some(super::super::policy::PRIVATE_LOCK_MARKER.to_vec())
+    );
+    drop(lock);
+
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn open_recovers_a_stale_lock_file_under_a_live_lease() {
+    use fs2::FileExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_path("lock-marker-held");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("operation.lock");
+    fs::write(&path, b"superseded-private-lock-v0").unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    held.lock_exclusive().unwrap();
+
+    let lock = super::super::open_private_lock_file(&path).unwrap();
+    assert_eq!(
+        super::super::read_private_state_marker(&path).unwrap(),
+        Some(super::super::policy::PRIVATE_LOCK_MARKER.to_vec())
+    );
+    drop(lock);
+
+    held.unlock().unwrap();
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
 fn concurrent_first_open_initializes_one_complete_private_lock_marker() {
     let root = temp_path("lock-marker-concurrent");
     let path = root.join("operation.lock");
