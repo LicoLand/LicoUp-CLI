@@ -626,6 +626,68 @@ fn kilo_catalog_filters_sub_sessions_and_archived_but_keeps_old() {
 }
 
 #[test]
+fn hermes_catalog_reads_sessions_table_and_prunes_application_trees() {
+    let home = temp_dir("hermes-catalog");
+    let store = home.join(".hermes");
+    fs::create_dir_all(&store).unwrap();
+    let connection = Connection::open(store.join("state.db")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE sessions (
+                id TEXT PRIMARY KEY, title TEXT, display_name TEXT, model TEXT,
+                cwd TEXT, started_at REAL, last_activity_at REAL,
+                message_count INTEGER, ended_at REAL, archived INTEGER
+             );",
+        )
+        .unwrap();
+    // The fields hold no transcript payload: a container decode of the store
+    // yields nothing, so only the sessions-table catalog can list these rows.
+    connection
+        .execute(
+            "INSERT INTO sessions VALUES
+             ('ses_live','Live task',NULL,'model-x','/workspace/a',1795374000.0,1795374060.0,7,NULL,0),
+             ('ses_done','Done task',NULL,'model-y','/workspace/b',1795287000.0,1795287785.0,3,1795287900.0,0)",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+    let tools = store.join("tools/node_modules/junk");
+    fs::create_dir_all(&tools).unwrap();
+    fs::write(tools.join("blob.json"), "{}").unwrap();
+
+    let listed = conversation_list(&json!({
+        "agent": "hermes",
+        "homeDir": display_path(&home),
+        "limit": 20
+    }))
+    .unwrap();
+
+    let mut ids = session_ids(&listed);
+    ids.sort();
+    assert_eq!(ids, vec!["ses_done".to_string(), "ses_live".to_string()]);
+    let sessions = listed["sessions"].as_array().unwrap();
+    let live = sessions
+        .iter()
+        .find(|session| session["nativeSessionId"] == "ses_live")
+        .unwrap();
+    assert_eq!(live["title"], "Live task");
+    assert_eq!(live["model"], "model-x");
+    assert_eq!(live["messageCount"], 7);
+    assert_eq!(live["running"], true);
+    let done = sessions
+        .iter()
+        .find(|session| session["nativeSessionId"] == "ses_done")
+        .unwrap();
+    assert_eq!(done["messageCount"], 3);
+    assert!(done.get("running").is_none());
+    let skipped = listed["sources"]["skipped"].as_array().unwrap();
+    assert!(skipped.iter().any(|entry| {
+        entry["reason"] == "excluded_non_history_directory"
+            && entry["path"].as_str().unwrap().ends_with("tools")
+    }));
+}
+
+#[test]
 fn openagent_explicit_parent_folds_identically_in_browse_and_exact_reads() {
     let home = temp_dir("openagent-parent-parity");
     let data_dir = home.join(".local/share/opencode");
