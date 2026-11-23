@@ -231,6 +231,7 @@ pub(crate) fn load_session_catalog(
         HistoryAdapter::Pi | HistoryAdapter::LicoAgent => {
             pi_catalog(&roots, cutoff, &mut catalog);
         }
+        HistoryAdapter::Hermes => hermes_catalog(&roots, cutoff, &mut catalog),
         HistoryAdapter::DeepSeekHarness => deepseek_catalog(&roots, cutoff, &mut catalog),
         HistoryAdapter::Antigravity => antigravity_catalog(&roots, cutoff, &mut catalog),
         _ => generic_file_catalog(adapter, &roots, cutoff, &mut catalog),
@@ -1623,6 +1624,141 @@ pub(crate) fn apply_openagent_parent_lineage(
             object.insert("parentSessionId".to_string(), json!(parent));
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Hermes: `state.db` session rows (one per profile island) plus file artifacts.
+// ---------------------------------------------------------------------------
+
+/// The Hermes store root is the agent's whole application home, so session
+/// metadata comes from the agent-owned `sessions` table — never from decoding
+/// the container, which would re-probe every row for every stored session.
+/// Profile islands keep their own `state.db` beside the shared one. Remaining
+/// artifacts (request dumps, imported transcripts) still contribute through
+/// the bounded file lane.
+fn hermes_catalog(roots: &[HistoryRoot], cutoff: SystemTime, catalog: &mut SessionCatalog) {
+    for root in roots {
+        let mut state_databases = vec![root.path.join("state.db")];
+        collect_named_files_bounded(
+            &root.path.join("profiles"),
+            "state.db",
+            0,
+            2,
+            catalog,
+            &mut state_databases,
+        );
+        for database in &state_databases {
+            match read_hermes_sessions(database) {
+                Ok(entries) => {
+                    catalog.files_seen += 1;
+                    catalog.sessions.extend(entries);
+                }
+                Err(skip) => {
+                    if database.exists() {
+                        catalog.skipped.push(skip);
+                    }
+                }
+            }
+        }
+        let state_databases = state_databases.into_iter().collect::<HashSet<PathBuf>>();
+        let discovery = discover_history_files(
+            HistoryAdapter::Hermes,
+            std::slice::from_ref(root),
+            HistoryDiscoveryOptions::default(),
+        );
+        catalog.files_seen += discovery.files_seen;
+        catalog.directory_entries_seen += discovery.directory_entries_seen;
+        catalog.skipped.extend(discovery.skipped);
+        for candidate in discovery.candidates {
+            if state_databases.contains(&candidate.path) {
+                continue;
+            }
+            push_generic_file_catalog_session(HistoryAdapter::Hermes, candidate, cutoff, catalog);
+        }
+    }
+}
+
+fn read_hermes_sessions(db_path: &Path) -> std::result::Result<Vec<CatalogSession>, Value> {
+    let fail = |reason: &str| json!({"path": db_path.to_string_lossy(), "reason": reason});
+    let connection =
+        open_read_only_connection(db_path).ok_or_else(|| fail("hermes_state_open_failed"))?;
+    if !sqlite_table_exists(&connection, "sessions") {
+        return Err(fail("hermes_state_schema_unrecognized"));
+    }
+    let columns = sqlite_columns(&connection, "sessions")
+        .map_err(|_| fail("hermes_state_schema_unrecognized"))?;
+    if !columns.contains("id") {
+        return Err(fail("hermes_state_schema_unrecognized"));
+    }
+    let optional_column = |name: &str| {
+        if columns.contains(name) {
+            name.to_string()
+        } else {
+            "NULL".to_string()
+        }
+    };
+    let sql = format!(
+        "SELECT id, {}, {}, {}, {}, {}, {}, {}, {} FROM sessions",
+        optional_column("title"),
+        optional_column("display_name"),
+        optional_column("model"),
+        optional_column("cwd"),
+        optional_column("started_at"),
+        optional_column("last_activity_at"),
+        optional_column("message_count"),
+        optional_column("ended_at"),
+    );
+    let mut statement = connection
+        .prepare(&sql)
+        .map_err(|_| fail("hermes_state_schema_unrecognized"))?;
+    let rows = statement
+        .query_map([], |row| {
+            let title: Option<String> = row.get(1)?;
+            let display_name: Option<String> = row.get(2)?;
+            Ok(CatalogSession {
+                native_session_id: row.get(0)?,
+                source_path: db_path.to_path_buf(),
+                source_kind: "hermes-state-database".to_string(),
+                title: title
+                    .or(display_name)
+                    .filter(|value| !value.trim().is_empty()),
+                created_at: row
+                    .get::<_, Option<f64>>(5)?
+                    .and_then(epoch_real_to_system_time),
+                updated_at: row
+                    .get::<_, Option<f64>>(6)?
+                    .and_then(epoch_real_to_system_time),
+                working_directory: row
+                    .get::<_, Option<String>>(4)?
+                    .as_deref()
+                    .and_then(bounded_project_workspace),
+                message_count: row
+                    .get::<_, Option<i64>>(7)?
+                    .map(|value| value.max(0) as usize),
+                model: row
+                    .get::<_, Option<String>>(3)?
+                    .filter(|value| !value.trim().is_empty()),
+                running: row.get::<_, Option<f64>>(8)?.is_none(),
+                // The shared-store decode re-probes the whole container for
+                // every stored session; the row gate can also drop sessions
+                // whose fields hold no transcript vocabulary. The session
+                // table's own metadata is the complete browse projection —
+                // content hydration stays with the scoped exact read.
+                hydrate: CatalogHydration::None,
+            })
+        })
+        .map_err(|_| fail("hermes_state_read_failed"))?;
+    let mut entries = Vec::new();
+    for row in rows {
+        entries.push(row.map_err(|_| fail("hermes_state_read_failed"))?);
+    }
+    Ok(entries)
+}
+
+fn epoch_real_to_system_time(value: f64) -> Option<SystemTime> {
+    value
+        .is_finite()
+        .then(|| UNIX_EPOCH + std::time::Duration::from_secs_f64(value.max(0.0)))
 }
 
 // ---------------------------------------------------------------------------
