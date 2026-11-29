@@ -417,6 +417,8 @@ fn an_unopenable_metering_store_is_a_reported_refusal() {
 
     // The refusal is scoped to the home that failed: a healthy home still
     // composes, and the verb reports the ledger refusal rather than panicking.
+    let empty_history = temp_root("unopenable-history");
+    fs::create_dir_all(&empty_history).unwrap();
     let healthy = temp_root("recovered-store");
     let healthy_params = json!({
         "stateRoot": healthy.to_string_lossy(),
@@ -426,6 +428,7 @@ fn an_unopenable_metering_store_is_a_reported_refusal() {
     assert!(super::source_host(&healthy_params).is_ok());
     let error = scan(&json!({
         "agent": "codex",
+        "root": empty_history.to_string_lossy(),
         "stateRoot": broken.to_string_lossy(),
         "now": "2026-07-15T12:00:00Z"
     }))
@@ -435,6 +438,7 @@ fn an_unopenable_metering_store_is_a_reported_refusal() {
         "the refusal surfaces through the verb's error channel: {error}"
     );
 
+    let _ = fs::remove_dir_all(empty_history);
     let _ = fs::remove_dir_all(broken);
     let _ = fs::remove_dir_all(healthy);
 }

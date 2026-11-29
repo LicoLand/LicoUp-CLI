@@ -12,6 +12,11 @@ use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
+// These fake-harness executions prove protocol ownership rather than caller
+// deadline enforcement. Zero is the driver's no-deadline value, so machine
+// scheduling cannot turn a complete deterministic exchange into a failure.
+const NO_CALLER_DEADLINE_MS: u64 = 0;
+
 #[test]
 fn private_instructions_fail_before_process_launch() {
     let result = execute(
@@ -20,7 +25,7 @@ fn private_instructions_fail_before_process_launch() {
         "exact user prompt",
         "session",
         Some(std::env::temp_dir().as_path()),
-        1_000,
+        NO_CALLER_DEADLINE_MS,
         None,
         1_024,
     );
@@ -133,7 +138,7 @@ done
             prompt,
             "restart-session",
             Some(&root),
-            2_000,
+            NO_CALLER_DEADLINE_MS,
             None,
             4096,
         )
@@ -203,7 +208,7 @@ done
         "one",
         "rejected-session",
         Some(&root),
-        2_000,
+        NO_CALLER_DEADLINE_MS,
         None,
         4096,
     );
@@ -282,7 +287,7 @@ done
             "one",
             "persistent-session",
             Some(&root),
-            2_000,
+            NO_CALLER_DEADLINE_MS,
             None,
             4096,
         )
@@ -297,7 +302,7 @@ done
             "two",
             "persistent-session",
             Some(&root),
-            2_000,
+            NO_CALLER_DEADLINE_MS,
             None,
             4096,
         )
@@ -339,7 +344,7 @@ done
         "must not run",
         "persistent-session",
         Some(&root),
-        2_000,
+        NO_CALLER_DEADLINE_MS,
         None,
         4096,
     );
