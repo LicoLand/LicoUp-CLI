@@ -1638,29 +1638,9 @@ pub(crate) fn apply_openagent_parent_lineage(
 /// the bounded file lane.
 fn hermes_catalog(roots: &[HistoryRoot], cutoff: SystemTime, catalog: &mut SessionCatalog) {
     for root in roots {
-        let mut state_databases = vec![root.path.join("state.db")];
-        collect_named_files_bounded(
-            &root.path.join("profiles"),
-            "state.db",
-            0,
-            2,
-            catalog,
-            &mut state_databases,
-        );
-        for database in &state_databases {
-            match read_hermes_sessions(database) {
-                Ok(entries) => {
-                    catalog.files_seen += 1;
-                    catalog.sessions.extend(entries);
-                }
-                Err(skip) => {
-                    if database.exists() {
-                        catalog.skipped.push(skip);
-                    }
-                }
-            }
-        }
-        let state_databases = state_databases.into_iter().collect::<HashSet<PathBuf>>();
+        // Use the same discovery lane as exact reads before opening any
+        // `state.db`: symlinked databases, denied locations and application
+        // trees rejected there must not become browse entries here.
         let discovery = discover_history_files(
             HistoryAdapter::Hermes,
             std::slice::from_ref(root),
@@ -1669,8 +1649,28 @@ fn hermes_catalog(roots: &[HistoryRoot], cutoff: SystemTime, catalog: &mut Sessi
         catalog.files_seen += discovery.files_seen;
         catalog.directory_entries_seen += discovery.directory_entries_seen;
         catalog.skipped.extend(discovery.skipped);
+        let mut cataloged_databases = HashSet::new();
+        for candidate in &discovery.candidates {
+            if candidate.path.file_name().and_then(|name| name.to_str()) != Some("state.db") {
+                continue;
+            }
+            match read_hermes_sessions(&candidate.path) {
+                Ok(entries) => {
+                    cataloged_databases.insert(candidate.path.clone());
+                    catalog.sessions.extend(entries);
+                }
+                Err(skip) => {
+                    if candidate.path.exists() {
+                        catalog.skipped.push(skip);
+                    }
+                }
+            }
+        }
         for candidate in discovery.candidates {
-            if state_databases.contains(&candidate.path) {
+            // Only a successful sessions-table read supersedes the generic
+            // container decoder. Older `chat_sessions`-only databases fall
+            // through to that decoder instead of disappearing from browse.
+            if cataloged_databases.contains(&candidate.path) {
                 continue;
             }
             push_generic_file_catalog_session(HistoryAdapter::Hermes, candidate, cutoff, catalog);
@@ -1756,9 +1756,8 @@ fn read_hermes_sessions(db_path: &Path) -> std::result::Result<Vec<CatalogSessio
 }
 
 fn epoch_real_to_system_time(value: f64) -> Option<SystemTime> {
-    value
-        .is_finite()
-        .then(|| UNIX_EPOCH + std::time::Duration::from_secs_f64(value.max(0.0)))
+    let duration = std::time::Duration::try_from_secs_f64(value).ok()?;
+    UNIX_EPOCH.checked_add(duration)
 }
 
 // ---------------------------------------------------------------------------
@@ -3041,4 +3040,15 @@ fn rfc3339_to_system_time(value: &str) -> Option<SystemTime> {
 
 fn epoch_to_system_time(value: i64) -> Option<SystemTime> {
     epoch_number_to_rfc3339(value).and_then(|text| rfc3339_to_system_time(&text))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn epoch_real_conversion_rejects_nonrepresentable_values() {
+        assert!(super::epoch_real_to_system_time(1.0).is_some());
+        for value in [1e20, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(super::epoch_real_to_system_time(value), None);
+        }
+    }
 }

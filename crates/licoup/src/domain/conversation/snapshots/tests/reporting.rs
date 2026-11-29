@@ -73,11 +73,7 @@ fn archive_run_materializes_profile_index_summary_and_report() {
             "missing semantic {layer} layer"
         );
     }
-    assert!(
-        archive_root
-            .join("collections/licoup/summary.md")
-            .exists()
-    );
+    assert!(archive_root.join("collections/licoup/summary.md").exists());
     let index_markdown_path = archive_root
         .join("collections")
         .join("licoup")

@@ -151,8 +151,8 @@ mod tests {
     #[test]
     fn scan_projection_reports_the_driver_declaration() {
         let port = agent_target_port();
-        let state_root = std::env::temp_dir()
-            .join(format!("licoup-target-port-scan-{}", uuid::Uuid::new_v4()));
+        let state_root =
+            std::env::temp_dir().join(format!("licoup-target-port-scan-{}", uuid::Uuid::new_v4()));
         let scan = licoup_agent_targets::domain::targets::scan_targets_with_params(
             &port,
             &serde_json::json!({ "targetIds": ["opencode"], "stateRoot": state_root }),

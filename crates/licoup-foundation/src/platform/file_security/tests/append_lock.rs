@@ -108,6 +108,30 @@ fn open_recovers_a_stale_lock_file_under_a_live_lease() {
     fs::remove_dir(root).unwrap();
 }
 
+#[cfg(windows)]
+#[test]
+fn recovery_accepts_a_held_lock_read_violation_without_rewriting() {
+    use fs2::FileExt;
+
+    let root = temp_path("lock-recovery-held-windows");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("operation.lock");
+    fs::write(&path, b"superseded-private-lock-v0").unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    held.lock_exclusive().unwrap();
+
+    super::super::append_lock::recover_private_lock_marker(&path).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"superseded-private-lock-v0");
+
+    held.unlock().unwrap();
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
 #[test]
 fn concurrent_first_open_initializes_one_complete_private_lock_marker() {
     let root = temp_path("lock-marker-concurrent");

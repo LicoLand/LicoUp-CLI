@@ -37,10 +37,14 @@ pub fn open_private_lock_file(path: &Path) -> Result<fs::File> {
 /// ERROR_SHARING_VIOLATION (32) or ERROR_LOCK_VIOLATION (33) while another
 /// handle holds an exclusive lock on the file. Advisory locking never produces
 /// either code, so the check is inert on Unix.
+fn io_lock_file_held_exclusively(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(32) | Some(33))
+}
+
 fn lock_file_held_exclusively(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<std::io::Error>()
-        .is_some_and(|io| matches!(io.raw_os_error(), Some(32) | Some(33)))
+        .is_some_and(io_lock_file_held_exclusively)
 }
 
 fn wait_for_private_lock_marker(path: &Path) -> Result<()> {
@@ -85,7 +89,7 @@ fn wait_for_private_lock_marker(path: &Path) -> Result<()> {
 /// concurrent recoverers (identical bytes, identical length), and a torn read
 /// either lands on a marker prefix — which the caller's pending window covers
 /// — or re-enters this same recovery.
-fn recover_private_lock_marker(path: &Path) -> Result<()> {
+pub(super) fn recover_private_lock_marker(path: &Path) -> Result<()> {
     let mut options = OpenOptions::new();
     options.read(true).write(true);
     #[cfg(unix)]
@@ -99,9 +103,18 @@ fn recover_private_lock_marker(path: &Path) -> Result<()> {
     validation::validate_open_state_marker(path, &file)?;
     file.seek(SeekFrom::Start(0))?;
     let mut content = Vec::new();
-    Read::by_ref(&mut file)
+    if let Err(error) = Read::by_ref(&mut file)
         .take(policy::PRIVATE_STATE_FILE_MAX_BYTES.saturating_add(1))
-        .read_to_end(&mut content)?;
+        .read_to_end(&mut content)
+    {
+        if io_lock_file_held_exclusively(&error) {
+            // A held Windows byte-range lock proves a live lock owner. Its
+            // marker state is not stale, so recovery must leave the file
+            // untouched rather than abort the command.
+            return Ok(());
+        }
+        return Err(error.into());
+    }
     ensure!(
         content.len() <= policy::PRIVATE_STATE_FILE_MAX_BYTES as usize,
         "private state file exceeds its bounded size"
@@ -224,4 +237,19 @@ fn append_private_line_platform(path: &Path, line: &str) -> Result<()> {
     validation::validate_open_state_marker(path, &file)?;
     writeln!(file, "{line}")?;
     sync::file(&mut file)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn windows_held_lock_error_codes_are_recognized() {
+        for code in [32, 33] {
+            assert!(super::io_lock_file_held_exclusively(
+                &std::io::Error::from_raw_os_error(code)
+            ));
+        }
+        assert!(!super::io_lock_file_held_exclusively(
+            &std::io::Error::from_raw_os_error(5)
+        ));
+    }
 }

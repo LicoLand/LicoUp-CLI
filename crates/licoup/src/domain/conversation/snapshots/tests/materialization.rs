@@ -273,12 +273,7 @@ fn large_rollout_streams_completely_in_browse_and_archive_modes() {
     let messages = session["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0]["role"], "user");
-    assert!(
-        messages[0]["text"]
-            .as_str()
-            .unwrap()
-            .starts_with("LicoUp ")
-    );
+    assert!(messages[0]["text"].as_str().unwrap().starts_with("LicoUp "));
     assert_eq!(
         messages[0]["text"].as_str().unwrap().len(),
         "LicoUp ".len() + (32 * 1024 * 1024) + 2048

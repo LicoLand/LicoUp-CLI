@@ -719,6 +719,19 @@ fn hermes_shared_store_unscoped_query_decodes_every_session() {
     }
     drop(connection);
 
+    // Default browse falls back to the existing container decoder when the
+    // sessions-table catalog rejects this older `chat_sessions`-only shape.
+    let browse = conversation_list(&json!({
+        "agent": "hermes",
+        "homeDir": display_path(&home),
+        "limit": 40
+    }))
+    .unwrap();
+    let mut browse_ids = session_ids(&browse);
+    browse_ids.sort();
+    assert_eq!(browse_ids.len(), 24);
+    assert!(browse_ids.iter().all(|id| id.starts_with("syn-")));
+
     // A text match leaves the browse catalog and decodes the whole shared
     // container; every session still resolves with its own records.
     let matched = conversation_list(&json!({
@@ -750,6 +763,90 @@ fn hermes_shared_store_unscoped_query_decodes_every_session() {
     ids.sort();
     assert_eq!(ids.len(), 24);
     assert!(ids.iter().all(|id| id.starts_with("syn-")));
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_catalog_does_not_open_linked_or_excluded_state_databases() {
+    use std::os::unix::fs::symlink;
+
+    let home = temp_dir("hermes-catalog-linked-store");
+    let store = home.join(".hermes");
+    fs::create_dir_all(&store).unwrap();
+    let external = temp_dir("hermes-catalog-external-store");
+    let external_db = external.join("state.db");
+    let connection = Connection::open(&external_db).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE sessions (
+                id TEXT PRIMARY KEY, title TEXT, display_name TEXT, model TEXT,
+                cwd TEXT, started_at REAL, last_activity_at REAL,
+                message_count INTEGER, ended_at REAL
+             );",
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO sessions VALUES ('linked','Linked task',NULL,'m','/w',1.0,2.0,1,NULL)",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+    symlink(&external_db, store.join("state.db")).unwrap();
+    symlink(external.as_ref(), store.join("profiles")).unwrap();
+
+    let listed = conversation_list(&json!({
+        "agent": "hermes",
+        "homeDir": display_path(&home),
+        "limit": 20
+    }))
+    .unwrap();
+    assert!(session_ids(&listed).is_empty());
+}
+
+#[test]
+fn hermes_catalog_invalid_real_timestamps_do_not_drop_sessions() {
+    let home = temp_dir("hermes-catalog-invalid-times");
+    let store = home.join(".hermes");
+    fs::create_dir_all(&store).unwrap();
+    let connection = Connection::open(store.join("state.db")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE sessions (
+                id TEXT PRIMARY KEY, title TEXT, display_name TEXT, model TEXT,
+                cwd TEXT, started_at REAL, last_activity_at REAL,
+                message_count INTEGER, ended_at REAL
+             );",
+        )
+        .unwrap();
+    connection
+        .execute_batch(
+            "INSERT INTO sessions VALUES
+             ('overflow','Overflow',NULL,'m','/w',1e20,1795374060.0,1,NULL),
+             ('negative','Negative',NULL,'m','/w',-12.5,1795374060.0,1,NULL),
+             ('infinite','Infinite',NULL,'m','/w',1e999,1795374060.0,1,NULL),
+             ('valid','Valid',NULL,'m','/w',1795374000.0,1795374060.0,1,NULL);",
+        )
+        .unwrap();
+    drop(connection);
+
+    let listed = conversation_list(&json!({
+        "agent": "hermes",
+        "homeDir": display_path(&home),
+        "limit": 20
+    }))
+    .unwrap();
+    let mut ids = session_ids(&listed);
+    ids.sort();
+    assert_eq!(
+        ids,
+        vec![
+            "infinite".to_string(),
+            "negative".to_string(),
+            "overflow".to_string(),
+            "valid".to_string()
+        ]
+    );
 }
 
 #[test]
