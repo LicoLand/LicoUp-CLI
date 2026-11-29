@@ -75,7 +75,7 @@ fn wait_for_private_lock_marker(path: &Path) -> Result<()> {
             }
             Some(_) => return recover_private_lock_marker(path),
             None if Instant::now() < deadline => thread::sleep(INITIALIZATION_POLL),
-            None => return Err(anyhow!("private lock file is missing: {}", path.display())),
+            None => return Err(anyhow!("private lock file is missing")),
         }
     }
 }
@@ -99,7 +99,7 @@ pub(super) fn recover_private_lock_marker(path: &Path) -> Result<()> {
     }
     let mut file = options
         .open(path)
-        .map_err(|_| anyhow!("private lock file could not be opened: {}", path.display()))?;
+        .map_err(|_| anyhow!("private lock file could not be opened"))?;
     validation::validate_open_state_marker(path, &file)?;
     file.seek(SeekFrom::Start(0))?;
     let mut content = Vec::new();
