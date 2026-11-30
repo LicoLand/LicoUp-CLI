@@ -68,6 +68,9 @@ and the Release publishes all three archives with one combined `SHA256SUMS`.
 Pull requests and manual dispatches run the same Linux x64 and Windows x64 build
 path without publishing.
 
+The Ubuntu build installs `pkg-config` and `libdbus-1-dev` for the Linux
+Secret Service backend. The macOS and Windows builds do not use these packages.
+
 ## License
 
 AGPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

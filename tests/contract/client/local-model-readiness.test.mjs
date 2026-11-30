@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -114,7 +115,7 @@ test("environment overrides replace the config without appearing in the report",
   mode = "ok";
   const { file, directory } = configFile({ model: "config-model" });
   try {
-    const secret = "synthetic-key-never-printed";
+    const secret = `test-key-${randomUUID()}`;
     const result = await run(file, {
       LICOUP_LOCAL_LLM_OPENAI_MODEL: "env-model",
       LICOUP_LOCAL_LLM_OPENAI_API_KEY: secret,

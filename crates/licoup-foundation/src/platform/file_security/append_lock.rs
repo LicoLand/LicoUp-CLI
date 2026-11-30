@@ -1,14 +1,11 @@
 use anyhow::{Result, anyhow, ensure};
 use std::fs::{self, OpenOptions};
-#[cfg(not(unix))]
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
-#[cfg(not(unix))]
-use super::sync;
-use super::{marker, policy, validation};
+use super::{marker, policy, sync, validation};
 
 pub fn append_private_line(path: &Path, line: &str) -> Result<()> {
     ensure!(
@@ -40,10 +37,14 @@ pub fn open_private_lock_file(path: &Path) -> Result<fs::File> {
 /// ERROR_SHARING_VIOLATION (32) or ERROR_LOCK_VIOLATION (33) while another
 /// handle holds an exclusive lock on the file. Advisory locking never produces
 /// either code, so the check is inert on Unix.
+fn io_lock_file_held_exclusively(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(32) | Some(33))
+}
+
 fn lock_file_held_exclusively(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<std::io::Error>()
-        .is_some_and(|io| matches!(io.raw_os_error(), Some(32) | Some(33)))
+        .is_some_and(io_lock_file_held_exclusively)
 }
 
 fn wait_for_private_lock_marker(path: &Path) -> Result<()> {
@@ -72,11 +73,59 @@ fn wait_for_private_lock_marker(path: &Path) -> Result<()> {
             {
                 thread::sleep(INITIALIZATION_POLL);
             }
-            Some(_) => return Err(anyhow!("private lock file marker is invalid")),
+            Some(_) => return recover_private_lock_marker(path),
             None if Instant::now() < deadline => thread::sleep(INITIALIZATION_POLL),
             None => return Err(anyhow!("private lock file is missing")),
         }
     }
+}
+
+/// A lock file whose content is neither the private marker nor a pending
+/// prefix of it is stale initialization state — a creator that died between
+/// `create` and `write`, or a superseded marker generation — not a live lock.
+/// Re-initialize the marker in place: the file lock coordinates the inode,
+/// never its bytes, so the rewrite neither overtakes a lease holder nor is
+/// blocked by one. A single bounded write plus one truncate converges under
+/// concurrent recoverers (identical bytes, identical length), and a torn read
+/// either lands on a marker prefix — which the caller's pending window covers
+/// — or re-enters this same recovery.
+pub(super) fn recover_private_lock_marker(path: &Path) -> Result<()> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nix::libc::O_NOFOLLOW);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|_| anyhow!("private lock file could not be opened"))?;
+    validation::validate_open_state_marker(path, &file)?;
+    file.seek(SeekFrom::Start(0))?;
+    let mut content = Vec::new();
+    if let Err(error) = Read::by_ref(&mut file)
+        .take(policy::PRIVATE_STATE_FILE_MAX_BYTES.saturating_add(1))
+        .read_to_end(&mut content)
+    {
+        if io_lock_file_held_exclusively(&error) {
+            // A held Windows byte-range lock proves a live lock owner. Its
+            // marker state is not stale, so recovery must leave the file
+            // untouched rather than abort the command.
+            return Ok(());
+        }
+        return Err(error.into());
+    }
+    ensure!(
+        content.len() <= policy::PRIVATE_STATE_FILE_MAX_BYTES as usize,
+        "private state file exceeds its bounded size"
+    );
+    if content.as_slice() == policy::PRIVATE_LOCK_MARKER {
+        return Ok(());
+    }
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(policy::PRIVATE_LOCK_MARKER)?;
+    file.set_len(policy::PRIVATE_LOCK_MARKER.len() as u64)?;
+    sync::file(&mut file)
 }
 
 #[cfg(unix)]
@@ -188,4 +237,19 @@ fn append_private_line_platform(path: &Path, line: &str) -> Result<()> {
     validation::validate_open_state_marker(path, &file)?;
     writeln!(file, "{line}")?;
     sync::file(&mut file)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn windows_held_lock_error_codes_are_recognized() {
+        for code in [32, 33] {
+            assert!(super::io_lock_file_held_exclusively(
+                &std::io::Error::from_raw_os_error(code)
+            ));
+        }
+        assert!(!super::io_lock_file_held_exclusively(
+            &std::io::Error::from_raw_os_error(5)
+        ));
+    }
 }

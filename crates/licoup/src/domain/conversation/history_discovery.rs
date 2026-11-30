@@ -34,12 +34,14 @@ pub(crate) struct HistoryDiscovery {
 enum HistoryWalkItem {
     Path {
         path: PathBuf,
+        store_root: PathBuf,
         source_kind: String,
         explicitly_selected: bool,
         depth: usize,
     },
     Directory {
         path: PathBuf,
+        store_root: PathBuf,
         entries: fs::ReadDir,
         source_kind: String,
         explicitly_selected: bool,
@@ -58,6 +60,7 @@ pub(crate) fn discover_history_files(
         .rev()
         .map(|root| HistoryWalkItem::Path {
             path: root.path.clone(),
+            store_root: root.path.clone(),
             source_kind: root.source_kind.clone(),
             explicitly_selected: root.explicitly_selected,
             depth: 0,
@@ -67,12 +70,14 @@ pub(crate) fn discover_history_files(
         match item {
             HistoryWalkItem::Path {
                 path,
+                store_root,
                 source_kind,
                 explicitly_selected,
                 depth,
             } => discover_path(
                 adapter,
                 &path,
+                &store_root,
                 &source_kind,
                 explicitly_selected,
                 &options,
@@ -82,6 +87,7 @@ pub(crate) fn discover_history_files(
             ),
             HistoryWalkItem::Directory {
                 path,
+                store_root,
                 mut entries,
                 source_kind,
                 explicitly_selected,
@@ -92,6 +98,7 @@ pub(crate) fn discover_history_files(
                         discovery.directory_entries_seen.saturating_add(1);
                     pending.push(HistoryWalkItem::Directory {
                         path,
+                        store_root: store_root.clone(),
                         entries,
                         source_kind: source_kind.clone(),
                         explicitly_selected,
@@ -99,6 +106,7 @@ pub(crate) fn discover_history_files(
                     });
                     pending.push(HistoryWalkItem::Path {
                         path: entry.path(),
+                        store_root,
                         source_kind,
                         explicitly_selected,
                         depth: child_depth,
@@ -112,6 +120,7 @@ pub(crate) fn discover_history_files(
                     }));
                     pending.push(HistoryWalkItem::Directory {
                         path,
+                        store_root,
                         entries,
                         source_kind,
                         explicitly_selected,
@@ -180,6 +189,7 @@ fn retain_newest_deepseek_generations(candidates: &mut Vec<HistoryFileCandidate>
 fn discover_path(
     adapter: HistoryAdapter,
     path: &Path,
+    store_root: &Path,
     source_kind: &str,
     explicitly_selected: bool,
     options: &HistoryDiscoveryOptions,
@@ -228,6 +238,23 @@ fn discover_path(
         return;
     }
     if metadata.is_dir() {
+        // The Hermes store root is the agent's whole application home
+        // (`{home}/.hermes`): toolchains, vendored runtimes, caches, checkouts
+        // and log trees sit beside the session-bearing layout. Descending
+        // those subtrees reads hundreds of thousands of non-session artifacts
+        // per call and burns CPU for the process lifetime, so browse and
+        // exact reads descend only where Hermes persists conversations —
+        // `sessions/` and profile islands (`profiles/<name>`). Root-level
+        // files (the shared `state.db`, imported `<id>.jsonl`) are unaffected:
+        // directory admission only ever gates descent.
+        if adapter == HistoryAdapter::Hermes
+            && !explicitly_selected
+            && depth > 0
+            && !hermes_store_directory_admitted(store_root, path)
+        {
+            record_skip(discovery, path, "excluded_non_history_directory");
+            return;
+        }
         // Directed exact lookup visits only deterministic layout paths: once a
         // tree-identity store puts conversation directories at a known depth,
         // siblings that no requested identity can name are skipped without
@@ -257,6 +284,7 @@ fn discover_path(
         };
         pending.push(HistoryWalkItem::Directory {
             path: path.to_path_buf(),
+            store_root: store_root.to_path_buf(),
             entries,
             source_kind: source_kind.to_owned(),
             explicitly_selected,
@@ -388,6 +416,25 @@ fn exact_directory_can_be_pruned(
         .filter_map(|component| component.as_os_str().to_str())
         .any(|component| exact_session_ids.iter().any(|id| component == id));
     !any_id_in_path
+}
+
+/// Whether a directory under a Hermes store root may hold session artifacts:
+/// `sessions/` request dumps (and anything nested beneath them) plus profile
+/// islands — `profiles/<name>` files are read for each island's own
+/// `state.db`, and `profiles/<name>/sessions/` keeps the island's dumps.
+/// Every other subtree is application machinery, not history.
+fn hermes_store_directory_admitted(store_root: &Path, directory: &Path) -> bool {
+    let Ok(relative) = directory.strip_prefix(store_root) else {
+        return false;
+    };
+    let mut components = relative
+        .components()
+        .filter_map(|component| component.as_os_str().to_str());
+    match components.next() {
+        Some("sessions") => true,
+        Some("profiles") => components.nth(1).is_none_or(|name| name == "sessions"),
+        _ => false,
+    }
 }
 
 fn excluded_history_path_reason(path: &Path) -> Option<&'static str> {
@@ -908,6 +955,89 @@ mod tests {
                 .path
                 .ends_with("rollout-2026-08-01T00-00-00-wanted.jsonl")
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn hermes_store_walk_stays_inside_the_session_layout() {
+        let root = temp_root("hermes-store-layout");
+        fs::create_dir_all(root.join("sessions")).unwrap();
+        fs::create_dir_all(root.join("profiles/island/sessions")).unwrap();
+        fs::create_dir_all(root.join("profiles/island/cache")).unwrap();
+        fs::create_dir_all(root.join("tools/venv/lib")).unwrap();
+        fs::create_dir_all(root.join("logs")).unwrap();
+        fs::write(root.join("state.db"), b"fixture").unwrap();
+        fs::write(root.join("imported-session.jsonl"), b"{}\n").unwrap();
+        fs::write(root.join("sessions/dump.json"), b"{}\n").unwrap();
+        fs::write(root.join("profiles/island/state.db"), b"fixture").unwrap();
+        fs::write(root.join("profiles/island/sessions/dump.json"), b"{}\n").unwrap();
+        fs::write(root.join("profiles/island/cache/state.json"), b"{}\n").unwrap();
+        fs::write(root.join("tools/venv/lib/module.json"), b"{}\n").unwrap();
+        fs::write(root.join("logs/gateway.log"), b"log\n").unwrap();
+        let discovery = discover_history_files(
+            HistoryAdapter::Hermes,
+            &[HistoryRoot {
+                path: root.clone(),
+                source_kind: "hermes-home".to_owned(),
+                explicitly_selected: false,
+            }],
+            HistoryDiscoveryOptions::default(),
+        );
+        let mut admitted = discovery
+            .candidates
+            .iter()
+            .map(|candidate| {
+                candidate
+                    .path
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string()
+            })
+            .collect::<Vec<_>>();
+        admitted.sort();
+        assert_eq!(
+            admitted,
+            vec![
+                "imported-session.jsonl",
+                "profiles/island/sessions/dump.json",
+                "profiles/island/state.db",
+                "sessions/dump.json",
+                "state.db",
+            ]
+        );
+        for pruned in ["tools", "logs", "profiles/island/cache"] {
+            assert!(
+                discovery.skipped.iter().any(|entry| {
+                    entry.get("reason").and_then(Value::as_str)
+                        == Some("excluded_non_history_directory")
+                        && entry
+                            .get("path")
+                            .and_then(Value::as_str)
+                            .is_some_and(|path| path.ends_with(pruned))
+                }),
+                "{pruned} must be pruned without descending"
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn hermes_explicitly_selected_root_keeps_the_full_walk() {
+        let root = temp_root("hermes-selected-root");
+        fs::create_dir_all(root.join("archive")).unwrap();
+        fs::write(root.join("archive/dump.json"), b"{}\n").unwrap();
+        let discovery = discover_history_files(
+            HistoryAdapter::Hermes,
+            &[HistoryRoot {
+                path: root.clone(),
+                source_kind: "override-root".to_owned(),
+                explicitly_selected: true,
+            }],
+            HistoryDiscoveryOptions::default(),
+        );
+        assert_eq!(discovery.candidates.len(), 1);
+        assert!(discovery.candidates[0].path.ends_with("archive/dump.json"));
         fs::remove_dir_all(root).unwrap();
     }
 

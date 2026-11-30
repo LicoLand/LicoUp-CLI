@@ -142,8 +142,12 @@ fn example_project_keyword_uses_strict_current_project_archive() {
         PathBuf::from(result["collectionPath"].as_str().unwrap()),
         destination.join("exampleproject").join(COLLECTION_JSON)
     );
-    let records =
-        read_index_records(&destination.join("exampleproject").join(CONVERSATION_INDEX_JSONL)).unwrap();
+    let records = read_index_records(
+        &destination
+            .join("exampleproject")
+            .join(CONVERSATION_INDEX_JSONL),
+    )
+    .unwrap();
     assert_eq!(records.len(), 1);
     assert_eq!(records[0]["native_session_id"], "example-project-session");
 }

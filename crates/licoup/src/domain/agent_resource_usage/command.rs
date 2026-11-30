@@ -141,8 +141,8 @@ mod tests {
 
     #[test]
     fn scan_reports_running_and_idle_agents_from_injected_snapshots() {
-        let state_root = std::env::temp_dir()
-            .join(format!("licoup-resource-scan-{}", uuid::Uuid::new_v4()));
+        let state_root =
+            std::env::temp_dir().join(format!("licoup-resource-scan-{}", uuid::Uuid::new_v4()));
         let params = json!({
             "stateRoot": state_root,
             "targetsJson": injected_targets_json(),
@@ -173,8 +173,10 @@ mod tests {
 
     #[test]
     fn scan_supports_none_io_counters() {
-        let state_root = std::env::temp_dir()
-            .join(format!("licoup-resource-scan-none-{}", uuid::Uuid::new_v4()));
+        let state_root = std::env::temp_dir().join(format!(
+            "licoup-resource-scan-none-{}",
+            uuid::Uuid::new_v4()
+        ));
         let params = json!({
             "stateRoot": state_root,
             "targetsJson": injected_targets_json(),

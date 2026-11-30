@@ -558,7 +558,7 @@ fn encode_component(value: &str) -> String {
 mod tests {
     use std::{
         collections::BTreeMap,
-        sync::{Arc, Mutex},
+        sync::{Arc, Mutex, OnceLock},
     };
 
     use serde_json::{Value, json};
@@ -576,7 +576,10 @@ mod tests {
         seal_history_object,
     };
 
-    const TOKEN: &str = "synthetic-bearer-token";
+    fn synthetic_token() -> &'static str {
+        static TOKEN: OnceLock<String> = OnceLock::new();
+        TOKEN.get_or_init(|| format!("test-bearer-{}", uuid::Uuid::new_v4()))
+    }
 
     struct PanicKeys;
 
@@ -638,7 +641,8 @@ mod tests {
     #[test]
     fn append_list_and_open_follow_the_trusted_history_contract() {
         let (config, server) = synthetic_endpoint();
-        let mut store = OneDriveHistoryStore::new(config, TOKEN, Arc::clone(&server)).unwrap();
+        let mut store =
+            OneDriveHistoryStore::new(config, synthetic_token(), Arc::clone(&server)).unwrap();
         let (first_entry, first_bytes) = fixture_entry(
             "conversation/c1/revision/e1",
             json!({"id":"c1","revision":"e1","parts":["hello"]}),
@@ -695,11 +699,15 @@ mod tests {
         );
 
         assert!(
-            !format!("{store:?}").contains(TOKEN),
+            !format!("{store:?}").contains(synthetic_token()),
             "the adapter never prints its bearer token"
         );
         let requests = server.requests();
-        assert!(requests.iter().all(|request| request.bearer_token == TOKEN));
+        assert!(
+            requests
+                .iter()
+                .all(|request| request.bearer_token == synthetic_token())
+        );
         assert!(
             requests
                 .iter()
@@ -712,7 +720,8 @@ mod tests {
     #[test]
     fn immutable_conflicts_compare_the_existing_value() {
         let (config, server) = synthetic_endpoint();
-        let mut store = OneDriveHistoryStore::new(config, TOKEN, Arc::clone(&server)).unwrap();
+        let mut store =
+            OneDriveHistoryStore::new(config, synthetic_token(), Arc::clone(&server)).unwrap();
         let (entry, bytes) = fixture_entry(
             "conversation/c1/revision/e1",
             json!({"id":"c1","revision":"e1"}),
@@ -747,7 +756,8 @@ mod tests {
     #[test]
     fn missing_objects_are_explicitly_unavailable_and_never_substituted() {
         let (config, server) = synthetic_endpoint();
-        let mut store = OneDriveHistoryStore::new(config, TOKEN, Arc::clone(&server)).unwrap();
+        let mut store =
+            OneDriveHistoryStore::new(config, synthetic_token(), Arc::clone(&server)).unwrap();
         let (entry, bytes) = fixture_entry(
             "conversation/c1/revision/e1",
             json!({"id":"c1","revision":"e1"}),
@@ -773,7 +783,8 @@ mod tests {
     #[test]
     fn malformed_manifest_pages_are_rejected_without_inventing_a_manifest() {
         let (config, server) = synthetic_endpoint();
-        let store = OneDriveHistoryStore::new(config, TOKEN, Arc::clone(&server)).unwrap();
+        let store =
+            OneDriveHistoryStore::new(config, synthetic_token(), Arc::clone(&server)).unwrap();
         let unsorted_page = json!({
             "version": "inventory-0",
             "segments": [{
@@ -822,7 +833,8 @@ mod tests {
     #[test]
     fn a_frozen_version_that_is_no_longer_current_is_stale() {
         let (config, server) = synthetic_endpoint();
-        let mut store = OneDriveHistoryStore::new(config, TOKEN, Arc::clone(&server)).unwrap();
+        let mut store =
+            OneDriveHistoryStore::new(config, synthetic_token(), Arc::clone(&server)).unwrap();
         let (first_entry, first_bytes) = fixture_entry(
             "conversation/c1/revision/e1",
             json!({"id":"c1","revision":"e1"}),
@@ -868,7 +880,8 @@ mod tests {
             Err(HistoryStoreError::AccessRequired)
         );
 
-        let mut store = OneDriveHistoryStore::new(config, TOKEN, Arc::clone(&server)).unwrap();
+        let mut store =
+            OneDriveHistoryStore::new(config, synthetic_token(), Arc::clone(&server)).unwrap();
         server.fail_transport();
         assert_eq!(
             store.list_manifest_page(None),
@@ -962,7 +975,7 @@ mod tests {
             Self {
                 state: Mutex::new(SyntheticServerState {
                     root_url: config.root_url(),
-                    token: TOKEN.to_owned(),
+                    token: synthetic_token().to_owned(),
                     version: "inventory-0".to_owned(),
                     version_counter: 0,
                     page_size: 1,

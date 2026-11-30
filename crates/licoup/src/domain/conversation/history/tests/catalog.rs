@@ -626,6 +626,230 @@ fn kilo_catalog_filters_sub_sessions_and_archived_but_keeps_old() {
 }
 
 #[test]
+fn hermes_catalog_reads_sessions_table_and_prunes_application_trees() {
+    let home = temp_dir("hermes-catalog");
+    let store = home.join(".hermes");
+    fs::create_dir_all(&store).unwrap();
+    let connection = Connection::open(store.join("state.db")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE sessions (
+                id TEXT PRIMARY KEY, title TEXT, display_name TEXT, model TEXT,
+                cwd TEXT, started_at REAL, last_activity_at REAL,
+                message_count INTEGER, ended_at REAL, archived INTEGER
+             );",
+        )
+        .unwrap();
+    // The fields hold no transcript payload: a container decode of the store
+    // yields nothing, so only the sessions-table catalog can list these rows.
+    connection
+        .execute(
+            "INSERT INTO sessions VALUES
+             ('ses_live','Live task',NULL,'model-x','/workspace/a',1795374000.0,1795374060.0,7,NULL,0),
+             ('ses_done','Done task',NULL,'model-y','/workspace/b',1795287000.0,1795287785.0,3,1795287900.0,0)",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+    let tools = store.join("tools/node_modules/junk");
+    fs::create_dir_all(&tools).unwrap();
+    fs::write(tools.join("blob.json"), "{}").unwrap();
+
+    let listed = conversation_list(&json!({
+        "agent": "hermes",
+        "homeDir": display_path(&home),
+        "limit": 20
+    }))
+    .unwrap();
+
+    let mut ids = session_ids(&listed);
+    ids.sort();
+    assert_eq!(ids, vec!["ses_done".to_string(), "ses_live".to_string()]);
+    let sessions = listed["sessions"].as_array().unwrap();
+    let live = sessions
+        .iter()
+        .find(|session| session["nativeSessionId"] == "ses_live")
+        .unwrap();
+    assert_eq!(live["title"], "Live task");
+    assert_eq!(live["model"], "model-x");
+    assert_eq!(live["messageCount"], 7);
+    assert_eq!(live["running"], true);
+    let done = sessions
+        .iter()
+        .find(|session| session["nativeSessionId"] == "ses_done")
+        .unwrap();
+    assert_eq!(done["messageCount"], 3);
+    assert!(done.get("running").is_none());
+    let skipped = listed["sources"]["skipped"].as_array().unwrap();
+    assert!(skipped.iter().any(|entry| {
+        entry["reason"] == "excluded_non_history_directory"
+            && entry["path"].as_str().unwrap().ends_with("tools")
+    }));
+}
+
+#[test]
+fn hermes_shared_store_unscoped_query_decodes_every_session() {
+    let home = temp_dir("hermes-shared-store-query");
+    let store = home.join(".hermes");
+    fs::create_dir_all(&store).unwrap();
+    let connection = Connection::open(store.join("state.db")).unwrap();
+    connection
+        .execute("CREATE TABLE chat_sessions (key TEXT, value TEXT)", [])
+        .unwrap();
+    for index in 0..24usize {
+        let term = if index % 5 == 0 {
+            "needle-terms"
+        } else {
+            "routine"
+        };
+        let conversation = json!({
+            "sessionId": format!("syn-{index:03}"),
+            "title": format!("synthetic session {index}"),
+            "messages": [
+                {"role": "user", "text": format!("question {index} {term}"), "createdAt": "2026-03-01T08:00:00Z"},
+                {"role": "agent", "text": format!("answer {index}"), "model": "m-1"}
+            ]
+        });
+        connection
+            .execute(
+                "INSERT INTO chat_sessions VALUES (?1, ?2)",
+                (format!("syn-{index:03}"), conversation.to_string()),
+            )
+            .unwrap();
+    }
+    drop(connection);
+
+    // Default browse falls back to the existing container decoder when the
+    // sessions-table catalog rejects this older `chat_sessions`-only shape.
+    let browse = conversation_list(&json!({
+        "agent": "hermes",
+        "homeDir": display_path(&home),
+        "limit": 40
+    }))
+    .unwrap();
+    let mut browse_ids = session_ids(&browse);
+    browse_ids.sort();
+    assert_eq!(browse_ids.len(), 24);
+    assert!(browse_ids.iter().all(|id| id.starts_with("syn-")));
+
+    // A text match leaves the browse catalog and decodes the whole shared
+    // container; every session still resolves with its own records.
+    let matched = conversation_list(&json!({
+        "agent": "hermes",
+        "homeDir": display_path(&home),
+        "matchTerm": "needle-terms",
+        "limit": 40
+    }))
+    .unwrap();
+    let sessions = matched["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 5);
+    for session in sessions {
+        assert!(
+            serde_json::to_string(session)
+                .unwrap()
+                .contains("needle-terms")
+        );
+    }
+
+    // An explicit-root unscoped read decodes the same store end to end.
+    let unscoped = conversation_list(&json!({
+        "agent": "hermes",
+        "homeDir": display_path(&home),
+        "historyRoot": display_path(&store),
+        "limit": 40
+    }))
+    .unwrap();
+    let mut ids = session_ids(&unscoped);
+    ids.sort();
+    assert_eq!(ids.len(), 24);
+    assert!(ids.iter().all(|id| id.starts_with("syn-")));
+}
+
+#[cfg(unix)]
+#[test]
+fn hermes_catalog_does_not_open_linked_or_excluded_state_databases() {
+    use std::os::unix::fs::symlink;
+
+    let home = temp_dir("hermes-catalog-linked-store");
+    let store = home.join(".hermes");
+    fs::create_dir_all(&store).unwrap();
+    let external = temp_dir("hermes-catalog-external-store");
+    let external_db = external.join("state.db");
+    let connection = Connection::open(&external_db).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE sessions (
+                id TEXT PRIMARY KEY, title TEXT, display_name TEXT, model TEXT,
+                cwd TEXT, started_at REAL, last_activity_at REAL,
+                message_count INTEGER, ended_at REAL
+             );",
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO sessions VALUES ('linked','Linked task',NULL,'m','/w',1.0,2.0,1,NULL)",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+    symlink(&external_db, store.join("state.db")).unwrap();
+    symlink(external.as_ref(), store.join("profiles")).unwrap();
+
+    let listed = conversation_list(&json!({
+        "agent": "hermes",
+        "homeDir": display_path(&home),
+        "limit": 20
+    }))
+    .unwrap();
+    assert!(session_ids(&listed).is_empty());
+}
+
+#[test]
+fn hermes_catalog_invalid_real_timestamps_do_not_drop_sessions() {
+    let home = temp_dir("hermes-catalog-invalid-times");
+    let store = home.join(".hermes");
+    fs::create_dir_all(&store).unwrap();
+    let connection = Connection::open(store.join("state.db")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE sessions (
+                id TEXT PRIMARY KEY, title TEXT, display_name TEXT, model TEXT,
+                cwd TEXT, started_at REAL, last_activity_at REAL,
+                message_count INTEGER, ended_at REAL
+             );",
+        )
+        .unwrap();
+    connection
+        .execute_batch(
+            "INSERT INTO sessions VALUES
+             ('overflow','Overflow',NULL,'m','/w',1e20,1795374060.0,1,NULL),
+             ('negative','Negative',NULL,'m','/w',-12.5,1795374060.0,1,NULL),
+             ('infinite','Infinite',NULL,'m','/w',1e999,1795374060.0,1,NULL),
+             ('valid','Valid',NULL,'m','/w',1795374000.0,1795374060.0,1,NULL);",
+        )
+        .unwrap();
+    drop(connection);
+
+    let listed = conversation_list(&json!({
+        "agent": "hermes",
+        "homeDir": display_path(&home),
+        "limit": 20
+    }))
+    .unwrap();
+    let mut ids = session_ids(&listed);
+    ids.sort();
+    assert_eq!(
+        ids,
+        vec![
+            "infinite".to_string(),
+            "negative".to_string(),
+            "overflow".to_string(),
+            "valid".to_string()
+        ]
+    );
+}
+
+#[test]
 fn openagent_explicit_parent_folds_identically_in_browse_and_exact_reads() {
     let home = temp_dir("openagent-parent-parity");
     let data_dir = home.join(".local/share/opencode");
