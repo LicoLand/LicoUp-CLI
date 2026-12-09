@@ -91,7 +91,9 @@ pub(super) fn stage_selected_artifact(
     let (final_path, partial_path) = staged_artifact_paths(&root, &selection.artifact)?;
     if final_path.exists() {
         validate_staged_regular_file(&root, &final_path)?;
-        if sha256_file_exact(&final_path, selection.artifact.size)? == selection.artifact.sha256 {
+        if sha256_file_exact(&final_path, selection.artifact.size)
+            .is_ok_and(|digest| digest == selection.artifact.sha256)
+        {
             return Ok(StagedArtifact { resumed: true });
         }
         fs::remove_file(&final_path)

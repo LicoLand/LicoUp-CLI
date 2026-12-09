@@ -95,7 +95,8 @@ fn extract_zip(file: fs::File, extraction_root: &Path, expanded_limit: u64) -> R
             entry_count <= MAX_ARCHIVE_ENTRIES,
             "client update archive contains too many entries"
         );
-        let unix_type = entry.unix_mode().unwrap_or(0) & 0o170000;
+        let unix_mode = entry.unix_mode();
+        let unix_type = unix_mode.unwrap_or(0) & 0o170000;
         let is_symlink = unix_type == 0o120000;
         ensure!(
             entry.is_file() || entry.is_dir() || is_symlink,
@@ -116,6 +117,7 @@ fn extract_zip(file: fs::File, extraction_root: &Path, expanded_limit: u64) -> R
         if entry.is_dir() {
             fs::create_dir_all(&destination)
                 .context("failed to create client update archive directory")?;
+            apply_extracted_dir_permissions(&destination)?;
             continue;
         }
         if is_symlink {
@@ -143,8 +145,41 @@ fn extract_zip(file: fs::File, extraction_root: &Path, expanded_limit: u64) -> R
             written == entry.size(),
             "client update archive entry size does not match its declared size"
         );
+        drop(output);
+        apply_extracted_file_permissions(&destination, unix_mode)?;
     }
     create_contained_links(extraction_root, links)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn apply_extracted_dir_permissions(destination: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::set_permissions(destination, fs::Permissions::from_mode(0o755))
+        .context("failed to set client update archive directory permissions")
+}
+
+#[cfg(not(unix))]
+fn apply_extracted_dir_permissions(_destination: &Path) -> Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn apply_extracted_file_permissions(destination: &Path, unix_mode: Option<u32>) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mode = if unix_mode.unwrap_or(0) & 0o111 != 0 {
+        0o755
+    } else {
+        0o644
+    };
+    fs::set_permissions(destination, fs::Permissions::from_mode(mode))
+        .context("failed to set client update archive file permissions")
+}
+
+#[cfg(not(unix))]
+fn apply_extracted_file_permissions(_destination: &Path, _unix_mode: Option<u32>) -> Result<()> {
     Ok(())
 }
 

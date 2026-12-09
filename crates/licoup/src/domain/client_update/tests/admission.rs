@@ -103,6 +103,37 @@ fn client_update_status_reports_idle_only_while_the_host_owns_no_unfinished_work
 }
 
 #[test]
+fn client_update_verify_projects_live_host_maintenance_admission() {
+    let fixture = UpdateFixture::new();
+    let host = HostDataRoot::new(fixture.root.join("data"));
+    let params = fixture.checked_params(fixture.manifest());
+    download(&params).unwrap();
+
+    let verified_idle = verify(&params).unwrap();
+    assert_eq!(verified_idle["phase"], "verified");
+    assert_eq!(verified_idle["productionReady"], true);
+    assert_eq!(verified_idle["allowsMaintenance"], true);
+    assert_eq!(verified_idle["admission"]["decision"], "idle");
+    assert_redacted(&verified_idle, &fixture.root);
+
+    let (store, dispatch_id, event_id) = host.admit_unfinished_dispatch();
+    let verified_blocked = verify(&params).unwrap();
+    assert_eq!(verified_blocked["phase"], "verified");
+    assert_eq!(verified_blocked["productionReady"], false);
+    assert_eq!(verified_blocked["allowsMaintenance"], false);
+    assert_eq!(verified_blocked["admission"]["decision"], "blocked");
+    assert_redacted(&verified_blocked, &fixture.root);
+
+    store.finalize_event(&event_id).unwrap();
+    store
+        .update_dispatch(&dispatch_id, DispatchState::Running, None, None)
+        .unwrap();
+    store
+        .update_dispatch(&dispatch_id, DispatchState::Completed, None, None)
+        .unwrap();
+}
+
+#[test]
 fn client_update_status_reports_a_held_barrier_as_locked() {
     let fixture = UpdateFixture::new();
     let _host = HostDataRoot::new(fixture.root.join("data"));

@@ -1,7 +1,8 @@
 // Build the two-member USTAR contract consumed by the desktop packager.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -15,12 +16,60 @@ const targets = {
   'win32:x64': 'x86_64-pc-windows-msvc',
 };
 
+function releaseBuildEnv() {
+  const env = { ...process.env };
+  const inherited = env.CARGO_ENCODED_RUSTFLAGS
+    ? env.CARGO_ENCODED_RUSTFLAGS.split('\x1f').filter(Boolean)
+    : (env.RUSTFLAGS ? env.RUSTFLAGS.trim().split(/\s+/u).filter(Boolean) : []);
+  delete env.RUSTFLAGS;
+  const home = os.homedir();
+  const cargoHome = env.CARGO_HOME || (home ? path.join(home, '.cargo') : '');
+  const rustupHome = env.RUSTUP_HOME || (home ? path.join(home, '.rustup') : '');
+  const resolvedRoot = path.resolve(root);
+  const realRoot = realpathSync(resolvedRoot);
+  // Ordered general -> specific because rustc evaluates --remap-path-prefix
+  // rules in reverse order (later flags win).
+  const pairs = [
+    [home, '/builder'],
+    [cargoHome, '/cargo'],
+    [rustupHome, '/rustup'],
+    [resolvedRoot, '/workspace'],
+    [realRoot, '/workspace'],
+  ];
+  const seen = new Set();
+  const remaps = [];
+  for (const [from, to] of pairs) {
+    if (!from || seen.has(from)) continue;
+    seen.add(from);
+    remaps.push(`--remap-path-prefix=${from}=${to}`);
+  }
+  env.CARGO_ENCODED_RUSTFLAGS = [...inherited, ...remaps].join('\x1f');
+  return env;
+}
+
+function assertNoHostPaths(bytes) {
+  const resolvedRoot = path.resolve(root);
+  const realRoot = realpathSync(resolvedRoot);
+  const home = os.homedir();
+  for (const forbidden of new Set([resolvedRoot, realRoot, home].filter((v) => v && v.length > 1))) {
+    if (bytes.includes(Buffer.from(forbidden, 'utf8'))) {
+      throw new Error('CLI release binary contains host filesystem path material');
+    }
+  }
+}
+
 function buildBinary(target) {
   // Ask Cargo for its actual artifact rather than assuming a target-dir.
   const run = spawnSync('cargo', [
     'build', '--locked', '--release', '-p', 'licoup', '--bin', 'licoup',
     '--target', target, '--message-format=json-render-diagnostics',
-  ], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  ], {
+    cwd: root,
+    env: releaseBuildEnv(),
+    stdio: ['ignore', 'pipe', 'inherit'],
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
   if (run.error) throw run.error;
   if (run.status !== 0) throw new Error('CLI release build failed');
   for (const line of run.stdout.trim().split('\n')) {
@@ -63,6 +112,7 @@ function main() {
   const name = target.includes('-windows-') ? 'licoup.exe' : 'licoup';
   const bytes = readFileSync(values.binary ?? buildBinary(target));
   if (!bytes.length) throw new Error('empty CLI release binary');
+  if (!values.binary) assertNoHostPaths(bytes);
   const contract = Buffer.from(`${JSON.stringify({ cliVersion, target })}\n`);
   const archive = gzipSync(Buffer.concat([
     ...member(name, bytes, 0o755), ...member('contract.json', contract, 0o644), Buffer.alloc(1024),

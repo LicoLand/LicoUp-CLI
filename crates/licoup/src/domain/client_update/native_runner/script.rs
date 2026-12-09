@@ -56,7 +56,7 @@ fn validate_arg(value: &str, index: usize) -> Result<()> {
         "client update script argument {index} is invalid"
     );
     ensure!(
-        value.bytes().all(|byte| (0x20..=0x7e).contains(&byte)),
+        value.chars().all(|ch| !ch.is_control()),
         "client update script argument {index} contains unsupported characters"
     );
     for forbidden in [

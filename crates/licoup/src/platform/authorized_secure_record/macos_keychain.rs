@@ -20,6 +20,7 @@ use crate::platform::user_presence::UserPresenceSession;
 
 const SERVICE_PREFIX: &str = "land.lico.licoup.authorized-ledger.v1";
 const EXPECTED_BUNDLE_IDENTIFIER: &str = "land.lico.licoup";
+const EXPECTED_CUSTODY_BUNDLE_IDENTIFIER: &str = "land.lico.licoup.custody";
 const PROOF_SCHEMA: &str = "licoup.authorized-secure-ledger-proof.v1";
 
 #[link(name = "Security", kind = "framework")]
@@ -332,19 +333,25 @@ impl PersistentReferenceProof {
 
 fn expected_access_group() -> Result<String> {
     let application_identifier = entitlement_string("com.apple.application-identifier")?;
+    let groups = entitlement_string_array("keychain-access-groups")?;
+    resolve_expected_access_group(&application_identifier, &groups)
+}
+
+fn resolve_expected_access_group(
+    application_identifier: &str,
+    groups: &[String],
+) -> Result<String> {
+    let prefix = application_identifier
+        .strip_suffix(EXPECTED_CUSTODY_BUNDLE_IDENTIFIER)
+        .or_else(|| application_identifier.strip_suffix(EXPECTED_BUNDLE_IDENTIFIER))
+        .filter(|prefix| !prefix.is_empty() && prefix.ends_with('.'))
+        .ok_or_else(|| anyhow!("authorized_secure_record_application_identity_invalid"))?;
+    let expected_group = format!("{prefix}{EXPECTED_BUNDLE_IDENTIFIER}");
     ensure!(
-        application_identifier
-            .strip_suffix(EXPECTED_BUNDLE_IDENTIFIER)
-            .is_some_and(|prefix| prefix.ends_with('.')),
-        "authorized_secure_record_application_identity_invalid"
-    );
-    ensure!(
-        entitlement_string_array("keychain-access-groups")?
-            .iter()
-            .any(|value| value == &application_identifier),
+        groups.iter().any(|value| value == &expected_group),
         "authorized_secure_record_keychain_access_group_unavailable"
     );
-    Ok(application_identifier)
+    Ok(expected_group)
 }
 
 fn entitlement_value(name: &str) -> Result<CFTypeRef> {
@@ -416,3 +423,24 @@ fn proof_account(generation: u64) -> String {
 
 #[allow(dead_code)]
 fn _assert_cf_type_id(_: CFTypeID) {}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_expected_access_group;
+
+    #[test]
+    fn resolve_expected_access_group_accepts_outer_app_and_custody_helper() {
+        let groups = vec!["TEAMID1234.land.lico.licoup".to_string()];
+        assert_eq!(
+            resolve_expected_access_group("TEAMID1234.land.lico.licoup", &groups).unwrap(),
+            "TEAMID1234.land.lico.licoup"
+        );
+        assert_eq!(
+            resolve_expected_access_group("TEAMID1234.land.lico.licoup.custody", &groups).unwrap(),
+            "TEAMID1234.land.lico.licoup"
+        );
+        assert!(resolve_expected_access_group("TEAMID1234.other.bundle", &groups).is_err());
+        assert!(resolve_expected_access_group("land.lico.licoup", &groups).is_err());
+        assert!(resolve_expected_access_group("TEAMID1234.land.lico.licoup", &[]).is_err());
+    }
+}

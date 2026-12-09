@@ -10,6 +10,7 @@ use super::{
 
 pub fn verify(params: &Value) -> Result<Value> {
     let (selection, _) = verify_staged_selection(params)?;
+    let (_, production_ready, admission) = super::status::maintenance_admission();
     Ok(json!({
         "ok": true,
         "mode": CLIENT_UPDATE_MODE,
@@ -24,7 +25,9 @@ pub fn verify(params: &Value) -> Result<Value> {
         "artifactReceipt": selection.receipt(),
         "manifestVerified": true,
         "digestMatched": true,
-        "productionReady": false,
+        "productionReady": production_ready,
+        "allowsMaintenance": production_ready,
+        "admission": admission,
         "publicMetadataOnly": true,
     }))
 }

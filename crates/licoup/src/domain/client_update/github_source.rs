@@ -204,11 +204,13 @@ pub(super) fn download_github(params: &Value) -> Result<Value> {
     let (final_path, partial_path) = staged_artifact_paths(&root, artifact)?;
     if final_path.exists() {
         super::staging::validate_staged_regular_file(&root, &final_path)?;
-        ensure!(
-            super::canonical::sha256_file_exact(&final_path, artifact.size)? == artifact.sha256,
-            "client update staged artifact digest does not match signed metadata"
-        );
-        return Ok(download_result_json(selection, true));
+        if super::canonical::sha256_file_exact(&final_path, artifact.size)
+            .is_ok_and(|digest| digest == artifact.sha256)
+        {
+            return Ok(download_result_json(selection, true));
+        }
+        fs::remove_file(&final_path)
+            .context("failed to remove stale staged client update artifact")?;
     }
     if partial_path.exists() {
         fs::remove_file(&partial_path)

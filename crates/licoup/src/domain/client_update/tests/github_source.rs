@@ -554,6 +554,70 @@ fn client_update_github_download_stages_verified_artifact_bytes() {
 }
 
 #[test]
+fn client_update_github_download_replaces_stale_staged_artifact_from_older_release() {
+    let fixture = UpdateFixture::new();
+    fs::create_dir_all(&fixture.staging).unwrap();
+    licoup_foundation::platform::file_security::ensure_private_dir(&fixture.staging).unwrap();
+    // Pre-populate staging with an older release archive of a different byte length
+    // sharing the canonical public asset filename.
+    fs::write(
+        fixture.staging.join("LicoUp-macos-arm64-update.zip"),
+        b"stale-v0.3.1-update-archive-with-different-length",
+    )
+    .unwrap();
+    let artifact_body = "fresh-v0.3.2-update-archive".to_string();
+    let state_root = fixture.root.join("state");
+    let server = serve(|base| {
+        let artifact = json!({
+            "targetId": TARGET_ID,
+            "platform": "test",
+            "osFamily": "test",
+            "arch": "test",
+            "installerStrategy": "portable-replacement",
+            "url": format!("{base}/LicoUp-macos-arm64-update.zip"),
+            "fileName": "LicoUp-macos-arm64-update.zip",
+            "size": artifact_body.len(),
+            "sha256": sha256_hex(artifact_body.as_bytes()),
+        });
+        let manifest = fixture
+            .sign_manifest(fixture.unsigned_manifest(json!([release("999.0.0", artifact),])));
+        vec![
+            FixtureRoute {
+                path: "/repos/LicoLand/LicoUp/releases/latest".to_string(),
+                reply: FixtureReply::Body(github_release_json(&format!("{base}/manifest.json"))),
+            },
+            FixtureRoute {
+                path: "/manifest.json".to_string(),
+                reply: FixtureReply::Body(serde_json::to_string(&manifest).unwrap()),
+            },
+            FixtureRoute {
+                path: "/LicoUp-macos-arm64-update.zip".to_string(),
+                reply: FixtureReply::Body(artifact_body.clone()),
+            },
+        ]
+    });
+
+    let mut params = github_params(&server, &fixture, &state_root);
+    let checked = super::super::github_source::check_github(&params).unwrap();
+    assert_eq!(checked["updateAvailable"], true);
+    params.as_object_mut().unwrap().remove("targetReleaseTrack");
+
+    let downloaded = super::super::github_source::download_github(&params).unwrap();
+    assert_eq!(downloaded["ok"], true);
+    assert_eq!(downloaded["phase"], "downloaded");
+    assert_eq!(downloaded["resumed"], false);
+    assert_eq!(
+        downloaded["artifactSha256"],
+        sha256_hex(artifact_body.as_bytes())
+    );
+    assert_eq!(
+        fs::read(fixture.staging.join("LicoUp-macos-arm64-update.zip")).unwrap(),
+        artifact_body.as_bytes()
+    );
+    server.finish();
+}
+
+#[test]
 fn client_update_github_download_rejects_size_mismatch() {
     let fixture = UpdateFixture::new();
     let artifact_body = String::from_utf8(fs::read(&fixture.source).unwrap()).unwrap();

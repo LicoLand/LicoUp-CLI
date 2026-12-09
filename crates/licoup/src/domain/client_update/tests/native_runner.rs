@@ -64,7 +64,7 @@ fn client_update_macos_authenticity_requires_same_developer_id_and_platform_trus
             let output = if args.iter().any(|arg| arg == "--requirements") {
                 "designated => anchor apple generic and identifier \"land.lico.licoup\" and certificate leaf[subject.OU] = TEAM123456\n"
             } else if args.iter().any(|arg| arg == "--verbose=4") {
-                "Identifier=land.lico.licoup\nTeamIdentifier=TEAM123456\nAuthority=Developer ID Application: Synthetic (TEAM123456)\nflags=0x10000(runtime)\nTimestamp=Aug 11, 2026 at 12:00:00\n"
+                "Identifier=land.lico.licoup\nTeamIdentifier=TEAM123456\nCodeDirectory v=20500 size=637 flags=0x10000(runtime) hashes=1+2 location=embedded\nAuthority=Developer ID Application: Synthetic (TEAM123456)\nTimestamp=Aug 11, 2026 at 12:00:00\n"
             } else {
                 ""
             };
@@ -104,7 +104,7 @@ fn client_update_macos_authenticity_requires_same_developer_id_and_platform_trus
             let output = if args.iter().any(|arg| arg == "--requirements") {
                 "designated => anchor apple generic and identifier \"land.lico.licoup\"\n"
             } else if args.iter().any(|arg| arg == "--verbose=4") {
-                "Identifier=land.lico.licoup\nTeamIdentifier=TEAM123456\nAuthority=Apple Development: Synthetic\nflags=0x10000(runtime)\nTimestamp=Aug 11, 2026 at 12:00:00\n"
+                "Identifier=land.lico.licoup\nTeamIdentifier=TEAM123456\nCodeDirectory v=20500 size=637 flags=0x10000(runtime) hashes=1+2 location=embedded\nAuthority=Apple Development: Synthetic\nTimestamp=Aug 11, 2026 at 12:00:00\n"
             } else {
                 ""
             };
@@ -210,10 +210,18 @@ fn client_update_native_runner_rejects_injected_argv_values() {
             "argv value must be rejected: {value:?}"
         );
     }
-    // Absolute paths with spaces and drive letters are accepted.
+    // Absolute paths with spaces, non-ASCII UTF-8 segments, and drive letters are accepted.
     let separator = char::from(92);
     let windows_fixture = format!("C:{separator}fixture-root{separator}Lico{separator}App");
-    assert!(validate_script_paths(&["/fixture-root/LicoUp data/App", &windows_fixture]).is_ok());
+    assert!(
+        validate_script_paths(&[
+            "/fixture-root/LicoUp data/App",
+            "/fixture-root/用户目录/LicoUp.app",
+            &windows_fixture,
+        ])
+        .is_ok()
+    );
+    assert!(validate_script_paths(&["/fixture-root/line\nbreak"]).is_err());
 }
 
 #[test]

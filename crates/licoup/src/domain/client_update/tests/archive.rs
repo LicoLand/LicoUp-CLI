@@ -127,9 +127,53 @@ fn client_update_zip_extraction_rejects_escaping_symbolic_link_entries() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+#[test]
+#[cfg(unix)]
+fn client_update_zip_extraction_preserves_executable_permissions_and_strips_unsafe_bits() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temporary_root("licoup-update-zip-perms");
+    let archive_path = root.join("client-update.zip");
+    write_zip_entries(
+        &archive_path,
+        &[
+            ZipEntry::Directory("LicoUp.app/Contents/MacOS".to_string()),
+            ZipEntry::FileWithMode(
+                "LicoUp.app/Contents/MacOS/LicoUp".to_string(),
+                b"#!/bin/sh\nexit 0\n".to_vec(),
+                0o4777,
+            ),
+            ZipEntry::FileWithMode(
+                "LicoUp.app/Contents/Info.plist".to_string(),
+                b"plist".to_vec(),
+                0o0666,
+            ),
+        ],
+    );
+    let selection = selection_for(&archive_path, "client-update.zip");
+    let extraction = root.join("expanded");
+    fs::create_dir_all(&extraction).unwrap();
+    extract_signed_archive(&selection, &archive_path, &extraction).unwrap();
+    let exec_mode = fs::metadata(extraction.join("LicoUp.app/Contents/MacOS/LicoUp"))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o7777;
+    let plist_mode = fs::metadata(extraction.join("LicoUp.app/Contents/Info.plist"))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o7777;
+    assert_eq!(exec_mode, 0o755);
+    assert_eq!(plist_mode, 0o644);
+    fs::remove_dir_all(&root).unwrap();
+}
+
 enum ZipEntry {
     Directory(String),
     File(String, Vec<u8>),
+    #[cfg(unix)]
+    FileWithMode(String, Vec<u8>, u32),
     Symlink(String, String),
 }
 
@@ -142,6 +186,13 @@ fn write_zip_entries(path: &Path, entries: &[ZipEntry]) {
             ZipEntry::Directory(name) => writer.add_directory(name, options).unwrap(),
             ZipEntry::File(name, content) => {
                 writer.start_file(name, options).unwrap();
+                writer.write_all(content).unwrap();
+            }
+            #[cfg(unix)]
+            ZipEntry::FileWithMode(name, content, mode) => {
+                writer
+                    .start_file(name, options.unix_permissions(*mode))
+                    .unwrap();
                 writer.write_all(content).unwrap();
             }
             ZipEntry::Symlink(name, target) => writer.add_symlink(name, target, options).unwrap(),

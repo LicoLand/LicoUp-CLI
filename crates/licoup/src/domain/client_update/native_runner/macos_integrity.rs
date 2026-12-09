@@ -195,7 +195,13 @@ fn parse_code_identity(output: &str) -> Result<CodeIdentity> {
             team_identifier = Some(value.trim().to_string());
         } else if let Some(value) = line.strip_prefix("Authority=") {
             developer_id_application |= value.starts_with("Developer ID Application:");
-        } else if line.starts_with("flags=") {
+        } else if line.starts_with("flags=")
+            || (line.starts_with("CodeDirectory ") && line.contains("flags="))
+        {
+            // codesign --display reports the slot flags on the CodeDirectory
+            // line itself (flags=0x10000(runtime)); older tools printed a
+            // standalone flags= line. Accept either spelling so a correctly
+            // hardened candidate is not rejected.
             hardened_runtime |= line.contains("runtime");
         } else if let Some(value) = line.strip_prefix("Timestamp=") {
             secure_timestamp |= !value.trim().is_empty() && value.trim() != "none";

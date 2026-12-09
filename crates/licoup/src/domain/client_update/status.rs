@@ -66,7 +66,7 @@ pub fn status(params: &Value) -> Result<Value> {
 /// is the same fail-closed default the client already applies to a host that did
 /// not answer. Blockers are the bounded facts the decision owner publishes —
 /// owner, kind, scope, identity and stored state — never paths or payloads.
-fn maintenance_admission() -> (&'static str, bool, Value) {
+pub(super) fn maintenance_admission() -> (&'static str, bool, Value) {
     let admission =
         licoup_foundation::platform::paths::portable_data_dir_read_only().and_then(|data_root| {
             super::reconcile_startup_handoff(&data_root)?;
