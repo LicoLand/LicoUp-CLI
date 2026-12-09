@@ -146,3 +146,27 @@ or `backup import`, use a **separate** child with `argv = ["serve","--stdio",
 exclusive access. Send one request and close stdin. Use the normal child for
 `data.home.status`. An environment-managed root cannot be relocated by changing
 the saved locator.
+
+## Resource samples and update replacement
+
+`resource-usage scan [--state-root <path>] [--client-pid <pid>]
+[--targets-json <array>] --json` samples the host, client and Agents in one
+pass. Over stdio use the same tokens with `cli.execute`:
+
+```jsonl
+{"jsonrpc":"2.0","id":"usage","method":"cli.execute","params":{"args":["resource-usage","scan","--client-pid","4242","--targets-json","[{\"target\":\"codex\",\"label\":\"Codex\"}]","--json"]}}
+```
+
+The command document (`result.json` over RPC) has `ok`, `schemaVersion:1`,
+`generatedAt`, `host:{totalMemoryBytes:number|null}`, `client`, `agents`, and
+`summary`. `client` is null for a missing or unspecified process; otherwise
+it has `pid`, `name`, `rssBytes` and, when available, cumulative
+`diskReadBytes` and `diskWriteBytes`. Agent summary totals exclude the separate
+client sample. An explicit candidate list, even `[]`, skips rediscovery.
+Without `--client-pid`, a live scan uses `LICOUP_CLIENT_PID` when set.
+
+For `update apply`, pass `--gui-pid <pid>` to identify the client to wait for.
+The same option is admitted through `cli.execute`; otherwise the updater uses
+`LICOUP_CLIENT_PID`, then its parent. A candidate claims its receipt on normal
+startup only after replacement; a rejected candidate leaves restoration to
+the launcher.

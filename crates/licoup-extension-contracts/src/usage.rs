@@ -4,7 +4,11 @@
 //! refusal rules are owned by the published `token-usage-detector` crate. This
 //! module keeps the contract path extensions already import
 //! (`licoup_extension_contracts::usage`) as one re-export, so the host and the
-//! detector read the same types rather than a second copy.
+//! detector read the same types rather than a second copy. The contract keeps
+//! stamping its own released `licoup.usage-observation.v1` identifier at the
+//! extension boundary while the host-neutral owner stamps
+//! `metera.usage-observation.v1`; consumers re-stamp the schema field when
+//! projecting across the boundary.
 //!
 //! The rules that shape the vocabulary — a source never names its own binding,
 //! a correction is a new revision rather than an offset, and an unknown count
@@ -21,11 +25,22 @@ pub use token_usage_detector::usage::*;
 
 #[cfg(test)]
 mod tests {
-    /// The contract's published identifier and the owner's identifier are one
-    /// value: a payload accepted at the crate path is the payload the owner's
-    /// validator accepts.
+    /// The contract keeps publishing its released `licoup.*` identifier at the
+    /// extension boundary while the owner stays host-neutral: one observation
+    /// vocabulary, one versioned suffix, two boundary stamps. A consumer that
+    /// projects between them re-stamps the schema field at its own boundary;
+    /// neither side renames the other's published identifier.
     #[test]
-    fn the_reexport_and_the_owner_publish_one_wire_schema() {
-        assert_eq!(crate::wire::USAGE, token_usage_detector::usage::wire::USAGE);
+    fn the_contract_and_the_host_neutral_owner_share_one_vocabulary() {
+        assert_eq!(crate::wire::USAGE, "licoup.usage-observation.v1");
+        let owner = token_usage_detector::usage::wire::USAGE;
+        assert!(
+            !owner.contains("licoup"),
+            "the owner must stay host-neutral, got {owner}"
+        );
+        assert!(
+            owner.ends_with(".usage-observation.v1"),
+            "owner must publish the same versioned vocabulary, got {owner}"
+        );
     }
 }

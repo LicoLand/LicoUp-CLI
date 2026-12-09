@@ -65,6 +65,30 @@ pub(super) fn merge_model_catalog_value_into(
     }
 }
 
+/// Merge adapter-owned observations using the same identity, display-name
+/// and source rules as the host's other catalog inputs.
+pub(super) fn merge_adapter_rows(
+    entries: &mut BTreeMap<String, ModelCatalogEntry>,
+    rows: Vec<a4aa::catalog::CatalogModelRow>,
+    source: &str,
+) -> usize {
+    let before = entries.len();
+    for row in rows {
+        if let Some(entry) = add_model_catalog_entry_with_provider(
+            entries,
+            &row.id,
+            row.display_name.as_deref(),
+            row.provider_id.as_deref(),
+            None,
+            source,
+            BTreeSet::new(),
+        ) {
+            entry.extend_reasoning_efforts(row.reasoning_efforts);
+        }
+    }
+    entries.len() - before
+}
+
 pub(super) fn add_model_catalog_entry(
     entries: &mut BTreeMap<String, ModelCatalogEntry>,
     name: &str,

@@ -1451,7 +1451,7 @@ mod tests {
         assert_eq!(lane_family(RuntimeAdapter::OpenCode), "serve-http");
         assert_eq!(lane_family(RuntimeAdapter::KiloCode), "serve-http");
         assert_eq!(lane_family(RuntimeAdapter::Pi), "rpc");
-        assert_eq!(lane_family(RuntimeAdapter::Cursor), "cli");
+        assert_eq!(lane_family(RuntimeAdapter::Cursor), "unavailable");
         assert_eq!(lane_family(RuntimeAdapter::Antigravity), "cli");
     }
 
@@ -1465,7 +1465,7 @@ mod tests {
     }
 
     #[test]
-    fn open_resume_accepts_claude_and_cursor_binding() {
+    fn open_resume_accepts_claude_but_refuses_retired_cursor() {
         let claude = open_or_resume(&json!({
             "agent": "claude-code",
             "sessionId": "native-1"
@@ -1482,14 +1482,16 @@ mod tests {
             "sessionId": "native-2"
         }))
         .unwrap();
-        assert_eq!(cursor["ok"], true);
-        assert_eq!(cursor["openMode"], "resume");
-        assert_eq!(cursor["laneFamily"], "cli");
-        assert_eq!(cursor["capabilities"]["exactResume"], true);
+        assert_eq!(cursor["ok"], false);
+        assert_eq!(cursor["laneFamily"], "unavailable");
+        assert_eq!(
+            cursor["error"]["code"],
+            "official_conversation_transport_unavailable"
+        );
     }
 
     #[test]
-    fn antigravity_open_binds_cli_lane_like_cursor() {
+    fn antigravity_open_binds_cli_lane() {
         let fresh = open_or_resume(&json!({"agent": "antigravity"})).unwrap();
         assert_eq!(fresh["ok"], true);
         assert_eq!(fresh["openMode"], "new");

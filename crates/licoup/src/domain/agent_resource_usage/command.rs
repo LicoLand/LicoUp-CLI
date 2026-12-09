@@ -1,124 +1,65 @@
-//! Public `resource-usage scan` orchestration.
+//! Local target discovery and desktop client identity for Metera's resource report.
 
-use super::matcher::match_processes_to_targets;
-use super::process_snapshot::{ProcessSnapshot, current_process_snapshots, snapshots_from_params};
 use crate::domain::targets;
+use agent_statistics::resource::scan_with_discovery;
 use anyhow::Result;
-use serde_json::{Value, json};
-use std::time::{SystemTime, UNIX_EPOCH};
+use serde_json::Value;
+use std::borrow::Cow;
 
-pub const RESOURCE_USAGE_SCHEMA_VERSION: u64 = 1;
+/// The client environment applies only to live scans without an explicit PID.
+/// Keep injected snapshots borrowed; they can be much larger than the report.
+fn effective_params(params: &Value, env_pid: impl FnOnce() -> Option<String>) -> Cow<'_, Value> {
+    if [
+        "clientPid",
+        "client-pid",
+        "processes",
+        "processSnapshotJson",
+    ]
+    .iter()
+    .all(|key| params.get(key).is_none())
+        && let Some(pid) = env_pid()
+    {
+        let mut params = Value::Object(params.as_object().cloned().unwrap_or_default());
+        params["clientPid"] = Value::String(pid);
+        return Cow::Owned(params);
+    }
+    Cow::Borrowed(params)
+}
 
 /// Scans running agent processes and reports their resource usage.
-#[cfg_attr(not(test), allow(unused_imports))]
 pub fn scan(params: &Value) -> Result<Value> {
-    let target_scan =
-        targets::scan_targets_with_params(&crate::target_port::agent_target_port(), params)?;
-    let candidates = injected_targets(params).unwrap_or_else(|| {
-        target_scan
-            .get("candidates")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-    });
-    let mut matched = Vec::new();
-    for candidate in candidates {
-        let Some(target) = candidate.get("target").and_then(Value::as_str) else {
-            continue;
-        };
-        let label = candidate
-            .get("label")
-            .and_then(Value::as_str)
-            .unwrap_or(target)
-            .to_string();
-        let binary_path = candidate
-            .get("binaryPath")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        matched.push((target.to_string(), label, binary_path));
-    }
-
-    let snapshots = snapshots_from_params(params).unwrap_or_else(current_process_snapshots);
-    let agents = match_processes_to_targets(&matched, &snapshots);
-
-    let agent_values = agents
-        .into_iter()
-        .map(|agent| {
-            let processes = agent
-                .processes
-                .iter()
-                .map(process_to_json)
-                .collect::<Vec<_>>();
-            json!({
-                "target": agent.target,
-                "label": agent.label,
-                "running": !processes.is_empty(),
-                "processes": processes,
-                "totalRssBytes": agent.total_rss_bytes(),
-                "totalDiskReadBytes": agent.total_disk_read_bytes(),
-                "totalDiskWriteBytes": agent.total_disk_write_bytes(),
-            })
-        })
-        .collect::<Vec<_>>();
-
-    let total_rss: u64 = agent_values
-        .iter()
-        .filter_map(|agent| agent.get("totalRssBytes").and_then(Value::as_u64))
-        .sum();
-
-    Ok(json!({
-        "ok": true,
-        "schemaVersion": RESOURCE_USAGE_SCHEMA_VERSION,
-        "generatedAt": timestamp_rfc3339(),
-        "agents": agent_values,
-        "summary": {
-            "agentCount": agent_values.len(),
-            "runningAgentCount": agent_values
-                .iter()
-                .filter(|agent| agent.get("running") == Some(&Value::Bool(true)))
-                .count(),
-            "totalRssBytes": total_rss
-        }
-    }))
-}
-
-/// Injected target candidates for deterministic tests. Returns None when
-/// absent so production scans use the live target discovery.
-fn injected_targets(params: &Value) -> Option<Vec<Value>> {
-    let value = params.get("targetsJson")?;
-    let value = value.as_str()?;
-    serde_json::from_str(value).ok()
-}
-
-fn process_to_json(process: &ProcessSnapshot) -> Value {
-    let mut value = json!({
-        "pid": process.pid,
-        "name": process.name,
-        "rssBytes": process.rss_bytes,
-    });
-    if let Some(read) = process.disk_read_bytes {
-        value["diskReadBytes"] = json!(read);
-    }
-    if let Some(write) = process.disk_write_bytes {
-        value["diskWriteBytes"] = json!(write);
-    }
-    value
-}
-
-fn timestamp_rfc3339() -> String {
-    let duration = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    let seconds = duration.as_secs() as i64;
-    let nanos = duration.subsec_nanos();
-    // RFC3339 without external time formatting machinery.
-    format!("{seconds}.{nanos:09}Z")
+    let params = effective_params(params, || std::env::var("LICOUP_CLIENT_PID").ok());
+    scan_with_discovery(&params, || {
+        targets::scan_targets_with_params(&crate::target_port::agent_target_port(), &params)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn client_pid_fallback_is_live_only_and_validated_by_metera() {
+        let live = json!({"targets": []});
+        let invalid = effective_params(&live, || Some("invalid".into()));
+        assert_eq!(
+            scan(&invalid).unwrap_err().to_string(),
+            "invalid client pid"
+        );
+        for key in [
+            "clientPid",
+            "client-pid",
+            "processes",
+            "processSnapshotJson",
+        ] {
+            let params = json!({key: null});
+            assert_eq!(
+                &*effective_params(&params, || panic!("unexpected environment lookup")),
+                &params
+            );
+        }
+    }
 
     fn injected_targets_json() -> String {
         serde_json::to_string(&[
@@ -140,6 +81,42 @@ mod tests {
     }
 
     #[test]
+    fn explicit_targets_skip_discovery_and_client_has_independent_counters() {
+        for (key, targets, pid_key, pid) in [
+            ("targets", json!([]), "client-pid", json!("20")),
+            ("targetsJson", json!([]), "clientPid", json!(20)),
+            ("targetsJson", json!("[]"), "clientPid", json!("20")),
+        ] {
+            let process = snapshot(20, "LicoUp", 104857600);
+            let mut params = json!({"processSnapshotJson": [process.clone()]});
+            params[key] = targets;
+            params[pid_key] = pid;
+            let report =
+                scan_with_discovery(&params, || panic!("unexpected target discovery")).unwrap();
+            assert_eq!(report["client"], process);
+            assert_eq!(report["summary"]["totalRssBytes"], 0);
+            assert!(report["host"].get("totalMemoryBytes").is_some());
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            assert!(report["host"]["totalMemoryBytes"].as_u64().unwrap() > 0);
+        }
+    }
+
+    #[test]
+    fn missing_client_process_is_null_and_invalid_pid_is_rejected() {
+        let mut params = json!({"processSnapshotJson": [], "targets": []});
+        for pid in [None, Some(json!(20))] {
+            if let Some(pid) = pid {
+                params["clientPid"] = pid;
+            }
+            assert_eq!(scan(&params).unwrap()["client"], Value::Null);
+        }
+        for pid in [json!(1), json!(-1), json!("no")] {
+            params["clientPid"] = pid;
+            assert!(scan(&params).is_err());
+        }
+    }
+
+    #[test]
     fn scan_reports_running_and_idle_agents_from_injected_snapshots() {
         let state_root =
             std::env::temp_dir().join(format!("licoup-resource-scan-{}", uuid::Uuid::new_v4()));
@@ -154,7 +131,10 @@ mod tests {
         let report = scan(&params).unwrap();
         let _ = std::fs::remove_dir_all(&state_root);
         assert_eq!(report["ok"], true);
-        assert_eq!(report["schemaVersion"], 1);
+        assert_eq!(
+            report["schemaVersion"],
+            agent_statistics::resource::RESOURCE_USAGE_SCHEMA_VERSION
+        );
         let agents = report["agents"].as_array().unwrap();
         assert_eq!(agents.len(), 3);
         let codex = agents.iter().find(|a| a["target"] == "codex").unwrap();

@@ -234,7 +234,7 @@ pub(crate) fn load_session_catalog(
         HistoryAdapter::Hermes => hermes_catalog(&roots, cutoff, &mut catalog),
         HistoryAdapter::DeepSeekHarness => deepseek_catalog(&roots, cutoff, &mut catalog),
         HistoryAdapter::Antigravity => antigravity_catalog(&roots, cutoff, &mut catalog),
-        HistoryAdapter::Devin => devin_catalog(&roots, cutoff, &mut catalog),
+        HistoryAdapter::Devin => devin_catalog(&roots, &mut catalog),
         _ => generic_file_catalog(adapter, &roots, cutoff, &mut catalog),
     }
     sort_and_dedupe_catalog(adapter, &mut catalog.sessions);
@@ -564,8 +564,13 @@ fn hydrate_catalog_page(
             // entry, means the entry identity does not name a conversation in it
             // — an index key, a config record, or workflow bookkeeping. A stub
             // there would put an empty row in the browse list.
-            if catalog_entry_content_source(entry)
-                .is_some_and(|unit| units_with_content.contains(&unit))
+            if (adapter == HistoryAdapter::Factory
+                && entry
+                    .source_path
+                    .extension()
+                    .is_some_and(|ext| ext == "jsonl"))
+                || catalog_entry_content_source(entry)
+                    .is_some_and(|unit| units_with_content.contains(&unit))
             {
                 skipped.push(json!({
                     "path": entry.source_path.to_string_lossy(),
@@ -1164,7 +1169,11 @@ fn projection_cache_key(
         CatalogHydration::File(path) => Some(ProjectionCacheKey {
             adapter_id,
             source_kind,
-            kind: "file".to_string(),
+            kind: if matches!(adapter, HistoryAdapter::Devin | HistoryAdapter::Factory) {
+                "acop-file".to_string()
+            } else {
+                "file".to_string()
+            },
             sources: catalog_source_fingerprints(path)?,
             authority: None,
             scope,
@@ -1758,66 +1767,40 @@ fn openagent_catalog(
 /// can reach tens of gigabytes, so listing never touches `message_nodes`.
 /// Rows arrive already ordered by `idx_sessions_activity`; message content is
 /// hydrated later, scoped to the page the caller renders.
-fn devin_catalog(roots: &[HistoryRoot], cutoff: SystemTime, catalog: &mut SessionCatalog) {
-    let _ = cutoff;
+fn devin_catalog(roots: &[HistoryRoot], catalog: &mut SessionCatalog) {
     for root in roots {
         if root.source_kind != "devin-cli-sessions" {
             continue;
         }
         let db_path = root.path.join("sessions.db");
-        match read_devin_session_entries(&db_path) {
-            Ok(entries) => {
+        match acop_devin::list_session_summaries(&db_path, Some(100)) {
+            Ok(summaries) => {
                 catalog.files_seen += 1;
-                catalog.sessions.extend(entries);
+                catalog.sessions.extend(summaries.into_iter().map(|s| {
+                    CatalogSession {
+                        native_session_id: s.id,
+                        source_path: db_path.clone(),
+                        source_kind: root.source_kind.clone(),
+                        title: s.title,
+                        created_at: s.created_at.and_then(epoch_to_system_time),
+                        updated_at: s.last_activity_at.and_then(epoch_to_system_time),
+                        working_directory: s
+                            .working_directory
+                            .as_deref()
+                            .and_then(bounded_project_workspace),
+                        message_count: None,
+                        model: s.model,
+                        running: false,
+                        hydrate: CatalogHydration::File(db_path.clone()),
+                    }
+                }));
             }
-            Err(skip) => {
-                if db_path.exists() {
-                    catalog.skipped.push(skip);
-                }
-            }
+            Err(_) if db_path.exists() => catalog
+                .skipped
+                .push(json!({"path": db_path, "reason": "devin_sessions_read_failed"})),
+            Err(_) => {}
         }
     }
-}
-
-fn read_devin_session_entries(db_path: &Path) -> std::result::Result<Vec<CatalogSession>, Value> {
-    let fail = |reason: &str| json!({"path": db_path.to_string_lossy(), "reason": reason});
-    let connection =
-        open_read_only_connection(db_path).ok_or_else(|| fail("devin_sessions_open_failed"))?;
-    let mut statement = connection
-        .prepare(
-            "SELECT id, title, working_directory, model, created_at, last_activity_at \
-             FROM sessions WHERE hidden = 0 ORDER BY last_activity_at DESC LIMIT 100",
-        )
-        .map_err(|_| fail("devin_sessions_read_failed"))?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok(CatalogSession {
-                native_session_id: row.get::<_, String>(0)?,
-                source_path: db_path.to_path_buf(),
-                source_kind: "devin-cli-sessions".to_string(),
-                title: row
-                    .get::<_, Option<String>>(1)?
-                    .filter(|value| !value.trim().is_empty()),
-                created_at: row.get::<_, Option<i64>>(4)?.and_then(epoch_to_system_time),
-                updated_at: row.get::<_, Option<i64>>(5)?.and_then(epoch_to_system_time),
-                working_directory: row
-                    .get::<_, Option<String>>(2)?
-                    .as_deref()
-                    .and_then(bounded_project_workspace),
-                message_count: None,
-                model: row
-                    .get::<_, Option<String>>(3)?
-                    .filter(|value| !value.trim().is_empty()),
-                running: false,
-                hydrate: CatalogHydration::File(db_path.to_path_buf()),
-            })
-        })
-        .map_err(|_| fail("devin_sessions_read_failed"))?;
-    let mut entries = Vec::new();
-    for row in rows {
-        entries.push(row.map_err(|_| fail("devin_sessions_read_failed"))?);
-    }
-    Ok(entries)
 }
 
 fn read_openagent_sessions(
@@ -3235,6 +3218,40 @@ fn push_generic_file_catalog_session(
     catalog: &mut SessionCatalog,
 ) {
     if candidate.modified_at < cutoff {
+        return;
+    }
+    if adapter == HistoryAdapter::Factory
+        && candidate.path.extension().is_some_and(|ext| ext == "jsonl")
+    {
+        let path = candidate.path;
+        let Ok(Some(header)) = acop_factory::probe_session_header(&path) else {
+            catalog
+                .skipped
+                .push(json!({"path": path, "reason": "catalog_source_header_unreadable"}));
+            return;
+        };
+        catalog.sessions.push(CatalogSession {
+            native_session_id: header
+                .id
+                .unwrap_or_else(|| acop_factory::codec().session_id(&path)),
+            source_path: path.clone(),
+            source_kind: candidate.source_kind,
+            title: header.title,
+            created_at: header
+                .first_timestamp
+                .as_deref()
+                .and_then(rfc3339_to_system_time),
+            updated_at: header
+                .last_timestamp
+                .as_deref()
+                .and_then(rfc3339_to_system_time)
+                .or(Some(candidate.modified_at)),
+            working_directory: header.cwd.as_deref().and_then(bounded_project_workspace),
+            message_count: None,
+            model: None,
+            running: false,
+            hydrate: CatalogHydration::File(path),
+        });
         return;
     }
     let Ok(metadata) = fs::metadata(&candidate.path) else {

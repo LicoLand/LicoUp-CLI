@@ -37,6 +37,18 @@ pub struct CallerContext {
     pub authenticated: bool,
 }
 
+impl From<fairliny_registrar::CallerContext> for CallerContext {
+    fn from(mut caller: fairliny_registrar::CallerContext) -> Self {
+        Self {
+            provider_id: caller.provider_id,
+            conversation_id: caller.attributes.remove("conversationId"),
+            membership_id: caller.attributes.remove("membershipId"),
+            parent_dispatch_id: caller.attributes.remove("parentDispatchId"),
+            authenticated: caller.authenticated,
+        }
+    }
+}
+
 /// A reusable native CLI session. A bounded transport pool lets independent
 /// admissions progress while PersistentTurn execution stays in the host.
 struct CliClient {
@@ -176,6 +188,9 @@ impl McpApplication for SubagentMcpApplication {
     fn tool_catalog(&self) -> Vec<Value> {
         self.catalog.as_ref().clone()
     }
+    fn has_tool(&self, name: &str) -> bool {
+        REMOTE_TOOL_NAMES.contains(&name)
+    }
     fn validate_tool_arguments(&self, name: &str, arguments: &Map<String, Value>) -> bool {
         REMOTE_TOOL_NAMES.contains(&name)
             && self
@@ -190,13 +205,34 @@ impl McpApplication for SubagentMcpApplication {
         name: &str,
         arguments: &Map<String, Value>,
     ) -> Result<Value, McpApplicationError> {
-        if !context.caller.authenticated || !REMOTE_TOOL_NAMES.contains(&name) {
+        // Registrar's generic Err is an flr.error.v1. A product failure has
+        // its own public schema; isError tells the engine to mark the MCP
+        // result as failed without wrapping it in a different envelope.
+        Ok(self
+            .invoke_native(context.caller, name, arguments)
+            .unwrap_or_else(|e| {
+                json!({
+                    "isError": true, "schemaVersion": "licoup.mcp.error.v1", "reasonCode": e.code,
+                    "stage": e.stage, "retryable": e.retryable, "recovery": e.recovery,
+                })
+            }))
+    }
+}
+
+impl SubagentMcpApplication {
+    fn invoke_native(
+        &self,
+        caller: &CallerContext,
+        name: &str,
+        arguments: &Map<String, Value>,
+    ) -> Result<Value, McpApplicationError> {
+        if !caller.authenticated || !REMOTE_TOOL_NAMES.contains(&name) {
             return Err(McpApplicationError::permanent(
                 "remote_operation_not_allowed",
                 "admission",
             ));
         }
-        let request = cli_invocation(name, arguments, context.caller);
+        let request = cli_invocation(name, arguments, caller);
         // A slow inventory/admission call cannot occupy the cancellation
         // session. HTTP admission bounds the normal pool to eight sessions and
         // reserves one separate control slot. No domain scheduling lives here.
@@ -330,13 +366,17 @@ mod tests {
             })
         );
 
-        let scoped = CallerContext {
+        let scoped = fairliny_registrar::CallerContext {
             provider_id: "cursor".to_owned(),
-            conversation_id: Some("conversation:one".to_owned()),
-            membership_id: Some("membership:worker".to_owned()),
-            parent_dispatch_id: Some("dispatch:parent".to_owned()),
+            attributes: [
+                ("conversationId".into(), "conversation:one".into()),
+                ("membershipId".into(), "membership:worker".into()),
+                ("parentDispatchId".into(), "dispatch:parent".into()),
+            ]
+            .into(),
             authenticated: true,
-        };
+        }
+        .into();
         let request = cli_invocation(
             "lico_subagent_delegate",
             &Map::from_iter([("prompt".to_owned(), json!("ordinary text"))]),

@@ -3,8 +3,11 @@ use anyhow::Result;
 
 pub(super) fn handle_resource_usage_scan(command: AdmittedCommand) -> Result<CliExecution> {
     let params = admitted_params(
-        &[("stateRoot", command.option_text("state-root"))],
-        &[],
+        &[
+            ("stateRoot", command.option_text("state-root")),
+            ("clientPid", command.option_text("client-pid")),
+        ],
+        &[("targetsJson", command.option_json("targets-json"))],
         &[],
     );
     Ok(CliExecution::Json(

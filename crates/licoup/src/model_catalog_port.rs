@@ -357,9 +357,10 @@ mod tests {
 
         // The inventory's declarations, not a copied list.
         let labels = (port.agent_wrapper_labels)();
-        for agent in ["codex", "cursor", "claude-code", "kilo-code"] {
+        for agent in ["codex", "claude-code", "kilo-code"] {
             assert!(labels.iter().any(|label| label == agent), "{agent}");
         }
+        assert!(!labels.iter().any(|label| label == "cursor"));
 
         // No owner publishes a credential mapping, so no access is claimed.
         assert_eq!(

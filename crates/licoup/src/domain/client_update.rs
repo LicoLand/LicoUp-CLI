@@ -11,6 +11,7 @@ mod constants;
 mod dispatch;
 mod download;
 mod github_source;
+mod handoff;
 mod keys;
 mod metadata;
 mod native_runner;
@@ -35,6 +36,7 @@ pub use check::check;
 pub use constants::{CLIENT_UPDATE_MANIFEST_SCHEMA, CLIENT_UPDATE_MODE};
 pub use dispatch::dispatch;
 pub use download::download;
+pub use handoff::reconcile_startup_handoff;
 pub use status::status;
 pub use verify::verify;
 

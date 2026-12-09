@@ -61,9 +61,7 @@ fn native_adapters_cache_estimates_when_native_counters_are_absent() {
     .unwrap();
     assert_fallback(&scan_agent(&home, &state, "copilot", true));
 
-    // Cursor never estimates from local conversation text: its ledger is
-    // hosted, so an unavailable session fails closed instead of inventing
-    // tokens from a workspace store.
+    // Local conversation text cannot re-enable a retired agent or yield estimates.
     let cursor_workspace =
         home.join("Library/Application Support/Cursor/User/workspaceStorage/workspace");
     fs::create_dir_all(&cursor_workspace).unwrap();
@@ -100,8 +98,8 @@ fn native_adapters_cache_estimates_when_native_counters_are_absent() {
     }
     drop(connection);
     let cursor = scan_agent(&home, &state, "cursor", true);
-    assert_eq!(cursor["agents"][0]["history"]["totalTokens"], 0);
-    assert_eq!(cursor["agents"][0]["confidence"], "unavailable");
+    assert_eq!(cursor["agents"], json!([]));
+    assert_eq!(cursor["summary"]["totalTokens"], 0);
 
     let pi_sessions = home.join(".pi/agent/sessions");
     fs::create_dir_all(&pi_sessions).unwrap();

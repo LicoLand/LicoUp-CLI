@@ -14,28 +14,11 @@ default = []
 test-support = ["a4aa/test-support"]
 
 [dependencies]
-# `a4aa` owns agent cards, launch specs and the lanes its declared capability
-# surfaces execute on; it is named in this crate and nowhere else in LicoUp.
+# `a4aa` and `a4aa-dialects` own agent cards, launch specs and capability
+# probes; they are named in this crate and nowhere else in LicoUp.
 a4aa = { workspace = true }
-# Every published dialect card LicoUp has an Agent target for. `a4aa-kiro`
-# stays unlisted until a target declares it.
-a4aa-antigravity.workspace = true
-a4aa-claude.workspace = true
-a4aa-codex.workspace = true
-a4aa-command-code.workspace = true
-a4aa-copilot.workspace = true
-a4aa-cursor.workspace = true
-a4aa-devin.workspace = true
-a4aa-dsh.workspace = true
-a4aa-factory.workspace = true
-a4aa-grok.workspace = true
-a4aa-hermes.workspace = true
-a4aa-kilo-code.workspace = true
-a4aa-kimi-code.workspace = true
-a4aa-open-claw.workspace = true
-a4aa-opencode.workspace = true
-a4aa-pi.workspace = true
-serde_json.workspace = true
-# Lane probes run the a4aa async engine; synchronous callers enter through
-# `block_in_place` on an ambient runtime or a scoped current-thread one.
+a4aa-dialects.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+serde_json.workspace = true

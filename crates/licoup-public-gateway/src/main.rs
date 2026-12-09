@@ -42,5 +42,5 @@ fn main() -> ExitCode {
             }
         };
     }
-    connector::main()
+    connector::run(&args)
 }

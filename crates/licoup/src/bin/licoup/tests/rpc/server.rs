@@ -538,3 +538,35 @@ fn persistent_rpc_dispatches_after_post_by_identity_and_returns_the_entry_handle
     drop(service);
     let _ = fs::remove_dir_all(portable);
 }
+
+#[test]
+fn resource_scan_cli_and_stdio_return_the_same_client_sample_shape() {
+    let root = temp_cli_dir("resource-scan-rpc");
+    let args = vec![
+        "resource-usage".to_owned(),
+        "scan".into(),
+        "--client-pid".into(),
+        std::process::id().to_string(),
+        "--state-root".into(),
+        root.display().to_string(),
+        "--targets-json".into(),
+        "[]".into(),
+    ];
+    let licoup::ffi::commands::CliExecution::Json(local) =
+        licoup::ffi::commands::execute_cli(args.clone()).unwrap()
+    else {
+        panic!("expected JSON")
+    };
+    let input =
+        rpc_input(&[json!({"jsonrpc":"2.0","id":1,"method":"cli.execute","params":{"args":args}})]);
+    let _guard = PortableDataDirOverrideGuard::set(Some(root.clone()));
+    let output = serve_stdio_rpc(input, Vec::new(), execute_rpc_cli).unwrap();
+    let frames = rpc_output(output);
+    let rpc = &frames[0]["result"]["json"];
+    assert_eq!(rpc["client"]["pid"], std::process::id());
+    assert_eq!(rpc["client"]["pid"], local["client"]["pid"]);
+    assert_eq!(rpc["host"], local["host"]);
+    assert_eq!(rpc["summary"], local["summary"]);
+    assert_eq!(rpc["agents"], json!([]));
+    let _ = fs::remove_dir_all(root);
+}

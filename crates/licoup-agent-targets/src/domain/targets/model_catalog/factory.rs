@@ -1,4 +1,6 @@
+use super::merge::merge_adapter_rows;
 use super::*;
+use a4aa_factory::models::{collect_cached_provider_models, collect_settings_models};
 
 pub(super) const FACTORY_SETTINGS_SOURCE: &str = "factory-settings";
 pub(super) const FACTORY_CACHE_SOURCE: &str = "factory-model-cache";
@@ -25,10 +27,11 @@ pub(super) fn collect_factory_model_catalog(
             .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
         {
             Some(document) => {
-                let before = entries.len();
-                collect_factory_settings_models(&document, entries, &mut default_model);
+                let catalog = collect_settings_models(&document);
+                default_model = catalog.default_model;
+                let added = merge_adapter_rows(entries, catalog.models, FACTORY_SETTINGS_SOURCE);
                 sources.insert(FACTORY_SETTINGS_SOURCE.to_string());
-                if entries.len() == before && default_model.is_none() {
+                if added == 0 && default_model.is_none() {
                     diagnostics.push(json!({"source": FACTORY_SETTINGS_SOURCE, "status": "empty"}));
                 }
             }
@@ -52,126 +55,16 @@ pub(super) fn collect_factory_model_catalog(
         else {
             continue;
         };
-        let before = entries.len();
-        collect_factory_cached_models(&document, entries);
-        if entries.len() > before {
+        if merge_adapter_rows(
+            entries,
+            collect_cached_provider_models(&document),
+            FACTORY_CACHE_SOURCE,
+        ) > 0
+        {
             sources.insert(FACTORY_CACHE_SOURCE.to_string());
         }
     }
     default_model
-}
-
-/// One configured Factory model reference. `custom:<provider>/<model>` rows
-/// name the provider explicitly; bare ids are provider-neutral.
-fn add_factory_model(entries: &mut BTreeMap<String, ModelCatalogEntry>, raw: &str, source: &str) {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed == "current-model" {
-        return;
-    }
-    let reference = trimmed.strip_prefix("custom:").unwrap_or(trimmed);
-    let (provider_id, name) = match reference.split_once('/') {
-        Some((provider, model)) if !provider.trim().is_empty() && !model.trim().is_empty() => {
-            (Some(provider.trim()), model.trim())
-        }
-        _ => (None, reference),
-    };
-    add_model_catalog_entry_with_provider(
-        entries,
-        name,
-        None,
-        provider_id,
-        None,
-        source,
-        BTreeSet::new(),
-    );
-}
-
-fn collect_factory_settings_models(
-    document: &Value,
-    entries: &mut BTreeMap<String, ModelCatalogEntry>,
-    default_model: &mut Option<String>,
-) {
-    let configured_default = document
-        .get("sessionDefaultSettings")
-        .and_then(|settings| settings.get("model"))
-        .and_then(Value::as_str)
-        .and_then(sanitize_model_name);
-    if let Some(default) = configured_default {
-        add_factory_model(entries, &default.clone(), FACTORY_SETTINGS_SOURCE);
-        if default_model.is_none() {
-            *default_model = Some(default);
-        }
-    }
-    if let Some(choices) = document
-        .get("modelProviderChoices")
-        .and_then(Value::as_object)
-    {
-        for (key, value) in choices {
-            add_factory_model(entries, key, FACTORY_SETTINGS_SOURCE);
-            if let Some(reference) = value.as_str() {
-                add_factory_model(entries, reference, FACTORY_SETTINGS_SOURCE);
-            }
-        }
-    }
-    for key in ["missionOrchestratorModel"] {
-        if let Some(model) = document.get(key).and_then(Value::as_str) {
-            add_factory_model(entries, model, FACTORY_SETTINGS_SOURCE);
-        }
-    }
-    for (section, keys) in [
-        (
-            "missionModelSettings",
-            ["workerModel", "validationWorkerModel"].as_slice(),
-        ),
-        (
-            "subagentModelSettings",
-            ["heavyModel", "mediumModel", "lightModel"].as_slice(),
-        ),
-    ] {
-        let Some(settings) = document.get(section) else {
-            continue;
-        };
-        for key in keys {
-            if let Some(model) = settings.get(key).and_then(Value::as_str) {
-                add_factory_model(entries, model, FACTORY_SETTINGS_SOURCE);
-            }
-        }
-    }
-}
-
-/// The connected-provider cache rows. The cache schema evolves with Factory;
-/// both the object map (`{"<id>": {...}}`) and the array-of-object forms are
-/// read defensively so a shape change degrades to fewer rows rather than a
-/// parse failure.
-fn collect_factory_cached_models(
-    document: &Value,
-    entries: &mut BTreeMap<String, ModelCatalogEntry>,
-) {
-    let Some(available) = document.get("availableModels") else {
-        return;
-    };
-    match available {
-        Value::Object(map) => {
-            for (id, row) in map {
-                add_factory_model(entries, id, FACTORY_CACHE_SOURCE);
-                for key in ["id", "model", "name"] {
-                    if let Some(model) = row.get(key).and_then(Value::as_str) {
-                        add_factory_model(entries, model, FACTORY_CACHE_SOURCE);
-                    }
-                }
-            }
-        }
-        Value::Array(rows) => {
-            for row in rows {
-                for key in ["id", "model", "name"] {
-                    if let Some(model) = row.get(key).and_then(Value::as_str) {
-                        add_factory_model(entries, model, FACTORY_CACHE_SOURCE);
-                    }
-                }
-            }
-        }
-        _ => {}
-    }
 }
 
 #[cfg(test)]
@@ -199,8 +92,9 @@ mod tests {
     #[test]
     fn parses_settings_models_and_default() {
         let mut entries = BTreeMap::new();
-        let mut default = None;
-        collect_factory_settings_models(&synthetic_settings(), &mut entries, &mut default);
+        let catalog = collect_settings_models(&synthetic_settings());
+        let default = catalog.default_model;
+        merge_adapter_rows(&mut entries, catalog.models, FACTORY_SETTINGS_SOURCE);
         assert_eq!(default.as_deref(), Some("gemini-test-carbon"));
         let names = entries
             .values()
@@ -227,15 +121,16 @@ mod tests {
     #[test]
     fn parses_connected_provider_cache_rows() {
         let mut entries = BTreeMap::new();
-        collect_factory_cached_models(
-            &json!({
+        merge_adapter_rows(
+            &mut entries,
+            collect_cached_provider_models(&json!({
                 "checkedAt": 1,
                 "availableModels": {
                     "gemini-cache-one": {"id": "gemini-cache-one"},
                     "gemini-cache-two": {},
                 },
-            }),
-            &mut entries,
+            })),
+            FACTORY_CACHE_SOURCE,
         );
         let names = entries
             .values()
@@ -305,6 +200,25 @@ mod tests {
                 .values()
                 .any(|entry| entry.name == "gemini-cache-one")
         );
+        // The picker row is provider-scoped but the configured default is
+        // the exact native selector, not its unqualified model component.
+        fs::write(
+            factory.join("settings.json"),
+            json!({"sessionDefaultSettings": {"model": "  custom:chatgpt/gpt-test-sol  "}})
+                .to_string(),
+        )
+        .unwrap();
+        entries.clear();
+        let default = collect_factory_model_catalog(
+            &json!({"homeDir": dir}),
+            &mut entries,
+            &mut sources,
+            &mut diagnostics,
+        );
+        assert_eq!(default.as_deref(), Some("custom:chatgpt/gpt-test-sol"));
+        assert!(entries.values().any(|entry| entry.name == "gpt-test-sol"
+            && entry.provider_id.as_deref() == Some("chatgpt")
+            && entry.sources.contains(FACTORY_SETTINGS_SOURCE)));
         fs::remove_dir_all(dir).unwrap();
     }
 }

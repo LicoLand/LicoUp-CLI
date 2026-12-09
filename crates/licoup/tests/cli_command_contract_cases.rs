@@ -1591,6 +1591,38 @@ fn run_lico_client_conversation_rpc(args: Vec<String>, portable_root: &Path) -> 
 }
 
 #[test]
+fn stdio_boot_claims_installed_candidate_before_first_resource_scan() {
+    use licoup::domain::work_admission::{MaintenanceOperation, WorkAdmission};
+    let root = temporary_directory("licoup-candidate-boot");
+    licoup_foundation::platform::file_security::ensure_private_dir(&root).unwrap();
+    WorkAdmission::open(&root)
+        .begin_maintenance(MaintenanceOperation::ClientReplacement)
+        .unwrap();
+    let handoff = root.join(".licoup-update-handoff");
+    let backup = root.join(".licoup-update-backup");
+    fs::create_dir(&backup).unwrap();
+    fs::write(backup.join("old"), b"old").unwrap();
+    let receipt = json!({"version":"0.0.1-alpha", "targetReleaseTrack":"nightly", "receiptId": format!("sha256:{}", "a".repeat(64))});
+    fs::write(&handoff, receipt.to_string()).unwrap();
+    let mut args = strings([
+        "resource-usage",
+        "scan",
+        "--targets-json",
+        "[]",
+        "--client-pid",
+    ]);
+    args.push(std::process::id().to_string());
+    let output = run_lico_client_conversation_rpc(args, &root);
+    assert!(output.status.success());
+    let report = &rpc_response(&output)["result"]["json"];
+    assert_eq!(report["client"]["pid"], std::process::id());
+    assert_eq!(report["agents"], json!([]));
+    assert!(!backup.exists() && !handoff.exists());
+    assert!(WorkAdmission::open(&root).barrier().unwrap().is_none());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn persistent_conversation_rpc_accepts_a_request_after_its_first_response() {
     let portable_root = temporary_directory("licoup-conversation-rpc-sequential");
     let home = SyntheticCliHome::new(Some(&portable_root));
@@ -3199,7 +3231,11 @@ fn options_for_route(path: &str) -> Vec<OptionAuthority> {
             boolean_option("force-refresh"),
             value_option("state-root", Text, false),
         ],
-        "resource-usage scan" => &[value_option("state-root", Text, false)],
+        "resource-usage scan" => &[
+            value_option("state-root", Text, false),
+            value_option("client-pid", Text, false),
+            value_option("targets-json", Json, false),
+        ],
         "adapter antigravity authorize" => &[value_option("binary-path", Text, false)],
         "adapter subagent-mcp status" | "adapter subagent-mcp plan" => &[
             value_option("agent-id", Text, true),

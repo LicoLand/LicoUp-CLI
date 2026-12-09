@@ -165,7 +165,6 @@ fn client_update_native_runner_scripts_use_only_bundled_tools() {
             "Start-Process",
             "-PassThru",
             "$handoff.rejected",
-            "'claimed'",
         ] {
             assert!(
                 script.contains(required),
@@ -184,7 +183,6 @@ fn client_update_native_runner_scripts_use_only_bundled_tools() {
         "HANDOFF=\"$7\"",
         "REJECTED=\"$HANDOFF.rejected\"",
         "/usr/bin/open -W",
-        "'\"state\":\"claimed\"'",
     ] {
         assert!(macos_apply.contains(required));
     }

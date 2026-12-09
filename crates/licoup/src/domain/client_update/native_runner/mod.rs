@@ -42,11 +42,22 @@ pub(super) fn apply_live(
     let platform_authenticity_verified =
         macos_integrity::verify_platform_update_authenticity(&plan)?;
     let data_root = super::params::live_data_root(params)?;
-    let handoff_path = data_root.join(".licoup-update-handoff");
-    let backup_path = data_root.join(".licoup-update-backup");
-    std::fs::create_dir_all(&backup_path).context("client update backup directory failed")?;
-    std::fs::write(&handoff_path, selection.receipt().to_string())
-        .context("client update handoff marker failed")?;
+    use super::handoff::{BACKUP, HANDOFF, prepare};
+    let handoff_path = data_root.join(HANDOFF);
+    let backup_path = data_root.join(BACKUP);
+    match fs::create_dir(&backup_path) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            ensure!(
+                fs::symlink_metadata(&backup_path)?.is_dir()
+                    && fs::read_dir(&backup_path)?.next().is_none(),
+                "client update backup is not an empty directory"
+            );
+        }
+        Err(err) => return Err(err).context("client update backup directory failed"),
+    }
+    let ticket = prepare(&data_root, selection.receipt())?;
+    plan.ticket_path = Some(ticket.clone());
     plan.handoff_path = Some(handoff_path.clone());
     plan.backup_path = Some(backup_path);
     let dispatch =
@@ -55,8 +66,11 @@ pub(super) fn apply_live(
         // Dispatch failed before ownership could pass to the candidate. The
         // current binary remains authoritative and may clear this pre-handoff
         // claim; after successful dispatch only forward repair is allowed.
-        licoup_foundation::platform::file_security::remove_private_state_marker(&handoff_path)
-            .context("failed to clear the pre-dispatch client update handoff")?;
+        let _lock = super::handoff::lock(&data_root)?;
+        if licoup_foundation::platform::file_security::remove_private_state_marker(&ticket)? {
+            licoup_foundation::platform::file_security::remove_private_state_marker(&handoff_path)
+                .context("failed to clear the pre-dispatch client update handoff")?;
+        }
         return Err(error);
     }
     Ok(json!({
@@ -121,6 +135,9 @@ fn validate_plan_args(plan: &ApplyPlan, action: ScriptAction) -> Result<()> {
     }
     if let Some(path) = plan.handoff_path.as_ref() {
         path_args.push(path.to_string_lossy().to_string());
+    }
+    if let Some(ticket) = &plan.ticket_path {
+        path_args.push(ticket.to_string_lossy().into_owned());
     }
     let path_refs: Vec<&str> = path_args.iter().map(String::as_str).collect();
     validate_script_paths(&path_refs)?;
@@ -210,6 +227,13 @@ fn script_argv(plan: &ApplyPlan, action: ScriptAction) -> Result<Vec<String>> {
                 .ok_or_else(|| anyhow!("client update handoff path is missing"))?
                 .to_string_lossy()
                 .to_string(),
+        );
+        args.push(
+            plan.ticket_path
+                .as_ref()
+                .context("client update claim ticket is missing")?
+                .to_string_lossy()
+                .into_owned(),
         );
     }
     Ok(args)

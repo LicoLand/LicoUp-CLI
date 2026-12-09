@@ -1,28 +1,17 @@
-//! LicoUp Public Gateway: the public-facing optional services.
+//! LicoUp's optional Subagents service and Telegram channel bindings.
 //!
-//! Two independently packaged capabilities live here:
-//!
-//! * the MCP surface — `wire` and `server` are the service-neutral MCP engine
-//!   (JSON-RPC framing, initialization, tool listing, cancellation and calls);
-//!   the optional `service` feature adds the `org.licoland.feature.mcp`
-//!   package payload: the five-tool subagent catalog, the CLI client behind
-//!   it, the authenticated loopback endpoint, the service process control and
-//!   the `connector` module mapping one stdio frame to one authenticated
-//!   request;
-//! * `telegram` — the optional `org.licoland.channel.telegram` communication
-//!   channel's product binding: it composes the `a4mc-telegram` dialect
-//!   (transport, update loop, pairing, commands, sends) with this host's
-//!   ports — bot-token custody and the [`lane`] answers the composing host
-//!   installs once per process.
-//!
-//! Only the public CLI process contract crosses into LicoUp; no scheduler,
-//! history store or kernel source is linked.
+//! Registrar owns the service-neutral MCP engine, framing, authenticated
+//! loopback transport and lifecycle. With the `service` feature this host
+//! binds them to the Subagents catalog and the public native CLI.
+//! [`telegram`] composes the `a4mc-telegram` dialect with token custody and
+//! the conversation port in [`lane`].
 
 pub mod lane;
-mod server;
 pub mod telegram;
-pub mod wire;
-pub use server::*;
+pub use fairliny_registrar::{
+    McpApplication, McpApplicationError, McpServerDefinition, McpServerEngine, McpSessionState,
+    McpStdioFrame, McpToolCallContext, read_stdio_frame, wire,
+};
 pub use wire::*;
 
 #[cfg(feature = "service")]
@@ -31,17 +20,27 @@ pub mod application;
 pub mod lifecycle;
 #[cfg(feature = "service")]
 pub mod private_state;
-#[cfg(feature = "service")]
-pub mod transport;
-#[cfg(all(feature = "service", any(windows, test)))]
-mod windows_private_state;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::{Map, Value};
-    mod server;
-    fn object(value: Value) -> Map<String, Value> {
-        value.as_object().unwrap().clone()
+/// Drive a local MCP session on the calling thread. The in-process CLI
+/// borrows a non-`Send` stdout lock; Registrar's concurrent stdio driver
+/// requires `Write + Send`. Framing and dispatch are Registrar's in both cases.
+pub fn serve_stdio<A: McpApplication, R: std::io::BufRead, W: std::io::Write>(
+    engine: &McpServerEngine<A>,
+    caller: &A::CallerContext,
+    mut reader: R,
+    mut writer: W,
+) -> anyhow::Result<W> {
+    let session = McpSessionState::default();
+    let limit = engine.definition().max_message_bytes;
+    loop {
+        let response = match read_stdio_frame(&mut reader, limit) {
+            McpStdioFrame::Eof => return Ok(writer),
+            McpStdioFrame::Invalid(response) => Some(response),
+            McpStdioFrame::Message(message) => engine.handle(&session, caller, message),
+        };
+        if let Some(response) = response {
+            writer.write_all(&encode_stdio_line(&response, limit)?)?;
+            writer.flush()?;
+        }
     }
 }

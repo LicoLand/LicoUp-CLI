@@ -155,21 +155,21 @@ fn project(
         let current_counters = reading
             .counters
             .iter()
-            .map(|counter| (counter.key.as_str(), counter))
+            .map(|counter| (counter.id.as_str(), counter))
             .collect::<BTreeMap<_, _>>();
         let mut allocations_by_counter = BTreeMap::<&str, Vec<&UsageAllocation>>::new();
         for allocation in &reading.allocations {
             allocations_by_counter
-                .entry(&allocation.counter_key)
+                .entry(&allocation.counter_id)
                 .or_default()
                 .push(allocation);
         }
         for counter in advance.counters {
             let current = current_counters
-                .get(counter.key.as_str())
+                .get(counter.id.as_str())
                 .context("stored_usage_counter_missing")?;
             let allocations = allocations_by_counter
-                .get(counter.key.as_str())
+                .get(counter.id.as_str())
                 .context("stored_usage_allocation_missing")?;
             ensure!(!allocations.is_empty(), "stored_usage_allocation_missing");
             if counter.delta == current.counts {

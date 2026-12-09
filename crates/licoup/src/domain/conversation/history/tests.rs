@@ -1,3 +1,4 @@
+mod acop_native_stores;
 mod catalog;
 mod cursor_openagent;
 mod generic;

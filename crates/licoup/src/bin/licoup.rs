@@ -76,6 +76,10 @@ fn main() -> Result<()> {
     } else {
         Some(licoup_foundation::platform::data_home_access::acquire_process_data_home_access()?)
     };
+    if _data_home_access.is_some() {
+        let root = licoup_foundation::platform::paths::portable_data_dir_read_only()?;
+        licoup::domain::client_update::reconcile_startup_handoff(&root)?;
+    }
     // The domain asks environment ports instead of inspecting the host itself.
     // This process installs the answers it can truthfully give; a port whose
     // installation fails stays fail-closed rather than fabricating a fact.

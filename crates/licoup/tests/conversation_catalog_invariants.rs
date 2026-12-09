@@ -78,22 +78,26 @@ fn env_home_path() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
 }
 
+fn history_request(home: &Path, agent: &str) -> Value {
+    let mut params = json!({"agent": agent, "homeDir": home});
+    if agent == "cursor" {
+        // Retired from automatic discovery; explicitly selected transcripts remain readable.
+        params["root"] = json!(home.join(".cursor/projects"));
+        params["historyRootKind"] = json!("cursor-cli-projects");
+    }
+    params
+}
+
 fn browse(home: &Path, agent: &str) -> Value {
-    conversation_list(&json!({
-        "agent": agent,
-        "homeDir": home.to_string_lossy().to_string(),
-        "limit": 20
-    }))
-    .unwrap()
+    let mut params = history_request(home, agent);
+    params["limit"] = json!(20);
+    conversation_list(&params).unwrap()
 }
 
 fn exact_read(home: &Path, agent: &str, session_id: &str) -> Value {
-    conversation_list(&json!({
-        "agent": agent,
-        "homeDir": home.to_string_lossy().to_string(),
-        "sessionIds": [session_id]
-    }))
-    .unwrap()
+    let mut params = history_request(home, agent);
+    params["sessionIds"] = json!([session_id]);
+    conversation_list(&params).unwrap()
 }
 
 fn read_lazy_child_messages(
@@ -440,52 +444,6 @@ fn claude_delegated(project: &Path, session_id: &str, task_id: &str, records: Ve
 
 // -- Cursor ----------------------------------------------------------------
 
-fn cursor_chat_meta(home: &Path, conversation_id: &str, cwd: Option<&str>) {
-    let chat_dir = home.join(".cursor/chats/ab12cd34").join(conversation_id);
-    fs::create_dir_all(&chat_dir).unwrap();
-    let mut meta = json!({
-        "createdAtMs": now_millis() - 60_000,
-        "updatedAtMs": now_millis(),
-        "hasConversation": true
-    });
-    if let Some(cwd) = cwd {
-        meta["cwd"] = json!(cwd);
-    }
-    fs::write(chat_dir.join("meta.json"), meta.to_string()).unwrap();
-}
-
-fn cursor_ide_store(home: &Path, conversation_id: &str, title: &str, workspace: &str) {
-    let store = home
-        .join("Library/Application Support/Cursor/User/workspaceStorage")
-        .join("store-a");
-    fs::create_dir_all(&store).unwrap();
-    let db = store.join("state.vscdb");
-    let connection = Connection::open(&db).unwrap();
-    connection
-        .execute(
-            "CREATE TABLE cursorDiskKV (key TEXT NOT NULL, value BLOB NOT NULL)",
-            [],
-        )
-        .unwrap();
-    let composer = json!({
-        "composerId": conversation_id,
-        "name": title,
-        "createdAt": now_millis() - 120_000,
-        "lastUpdatedAt": now_millis(),
-        "fullConversationHeadersOnly": [{"bubbleId": "bubble-1", "type": 1}],
-        "workspaceIdentifier": {"uri": {"path": workspace}}
-    });
-    connection
-        .execute(
-            "INSERT INTO cursorDiskKV VALUES (?1, ?2)",
-            rusqlite::params![
-                format!("composerData:{conversation_id}"),
-                serde_json::to_vec(&composer).unwrap()
-            ],
-        )
-        .unwrap();
-}
-
 fn cursor_project(home: &Path, project_label: &str) -> PathBuf {
     let project = home.join(".cursor/projects").join(project_label);
     fs::create_dir_all(&project).unwrap();
@@ -579,38 +537,40 @@ fn kimi_wire(session_dir: &Path, prompt: &str) {
 
 #[test]
 fn one_conversation_recorded_in_several_locations_is_one_row() {
-    // Cursor writes the same conversation into the CLI chat store
-    // (metadata-only), the IDE composer store (`state.vscdb`), and the CLI
-    // project transcript tree. Dedupe must key on the native identity alone,
-    // never identity plus source path; a source-path key leaves the same
-    // conversation in two or three rows.
+    // The Codex index and both rollout copies describe one native identity.
     let home = temp_root("multi-store-one-row");
     let conversation_id = "11111111-1111-4111-8111-111111111111";
 
-    cursor_chat_meta(&home, conversation_id, None);
-    cursor_ide_store(
+    let rollout = codex_rollout(
         &home,
-        conversation_id,
-        "Cursor IDE title",
-        "/workspace/from-ide",
-    );
-    let project = cursor_project(&home, "Users-fixture-LicoUp");
-    cursor_transcript(
-        &project,
         conversation_id,
         "Multi-store prompt",
         "Multi-store reply",
     );
+    let copy_dir = home.join(".codex/sessions/2026/08/02");
+    fs::create_dir_all(&copy_dir).unwrap();
+    fs::copy(&rollout, copy_dir.join(rollout.file_name().unwrap())).unwrap();
+    codex_state_db(
+        &home,
+        &[CodexStateThread {
+            id: conversation_id,
+            rollout_path: &rollout,
+            title: "Indexed thread title",
+            cwd: "/workspace/catalog",
+            model: "gpt-test",
+            nickname: None,
+            role: None,
+            first_user_message: None,
+        }],
+        &[],
+    );
 
-    let listed = browse(&home, "cursor");
+    let listed = browse(&home, "codex");
     assert_eq!(listed["page"]["totalSessions"], 1);
     assert_eq!(session_ids(&listed), vec![conversation_id.to_string()]);
     let row = &listed["sessions"][0];
-    assert_eq!(
-        row["workingDirectory"], "/workspace/from-ide",
-        "metadata carried by any recorded copy reaches the kept row"
-    );
-    assert_eq!(row["title"], "Cursor IDE title");
+    assert_eq!(row["workingDirectory"], "/workspace/catalog");
+    assert_eq!(row["model"], "gpt-test", "only the index records the model");
 }
 
 // ---------------------------------------------------------------------------
@@ -913,29 +873,48 @@ fn a_delegate_claiming_the_parent_identity_is_identified_as_the_child() {
 
 #[test]
 fn the_richest_source_wins_and_metadata_carries_over_from_discarded_copies() {
-    // Cursor records the same conversation in the metadata-only chat store
-    // (which knows the project directory) and the CLI project transcript tree
-    // (which holds the content). The rich transcript must win the row while
-    // the metadata only that copy had is absorbed. Letting recency alone pick
-    // the winner keeps the smallest fragment.
+    // Copilot's IDE store knows the workspace; its separate transcript has the content.
     let home = temp_root("rich-source-wins");
     let conversation_id = "11111111-1111-4111-8111-111111111111";
-    cursor_chat_meta(&home, conversation_id, Some("/workspace/from-chat-meta"));
-    let project = cursor_project(&home, "Users-fixture-LicoUp");
-    cursor_transcript(
-        &project,
-        conversation_id,
-        "Rich source prompt",
-        "Rich source reply",
-    );
+    let store = home.join("Library/Application Support/Code/User/workspaceStorage/store-a");
+    let transcripts = store.join("GitHub.copilot-chat/transcripts");
+    fs::create_dir_all(&transcripts).unwrap();
+    let transcript = transcripts.join(format!("{conversation_id}.jsonl"));
+    fs::write(
+        &transcript,
+        [
+            json!({"type": "session.start", "data": {"sessionId": conversation_id}}),
+            json!({"type": "user.message", "data": {"content": "Rich source prompt"}}),
+            json!({"type": "assistant.message", "data": {"content": "Rich source reply"}}),
+        ]
+        .map(|event| event.to_string())
+        .join("\n"),
+    )
+    .unwrap();
+    let connection = Connection::open(store.join("state.vscdb")).unwrap();
+    connection
+        .execute_batch("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)")
+        .unwrap();
+    let metadata = json!({"chatSessions": [{
+        "sessionId": conversation_id,
+        "cwd": "/workspace/from-chat-meta",
+        "updatedAt": now_millis() + 60_000
+    }]});
+    connection
+        .execute(
+            "INSERT INTO ItemTable VALUES ('github.copilot-chat.chatSessions', ?1)",
+            [metadata.to_string()],
+        )
+        .unwrap();
 
-    let listed = browse(&home, "cursor");
+    let listed = browse(&home, "copilot");
     let rows = listed["sessions"].as_array().unwrap();
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
     assert_eq!(row["nativeSessionId"], conversation_id);
     assert_eq!(
-        row["sourceKind"], "cursor-cli-projects",
+        row["sourcePath"],
+        json!(transcript),
         "the entry with content wins over the metadata-only copy"
     );
     assert!(

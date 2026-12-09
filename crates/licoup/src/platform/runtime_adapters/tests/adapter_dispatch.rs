@@ -691,21 +691,23 @@ fn declared_capability_requirements_pass_admission() {
 #[test]
 fn an_admitted_turn_carries_the_exact_text_and_native_identity() {
     let fixture = AttachmentFixture::new();
-    let capture = fixture.directory.join("argv.bin");
-    let binary = fixture.directory.join("cursor-agent");
+    let binary = fixture.directory.join("claude");
     executable_script(
         &binary,
-        &format!(
-            "#!/bin/sh\nfor argument in \"$@\"; do printf '%s\\0' \"$argument\"; done > {}\n",
-            capture.display()
-        ),
+        r#"#!/bin/sh
+while [ "$#" -ge 2 ]; do
+    if [ "$1" = "--resume" ]; then printf '%s' "$2" > resume-id; break; fi
+    shift
+done
+IFS= read -r message && printf '%s' "$message" > input.json
+"#,
     );
     let text = "  exact synthetic prompt  \n";
     let session = "native-session:exact-1";
-    let result = send_message(
+    send_message(
         &crate::target_port::agent_target_port(),
         &json!({
-            "agent": "cursor",
+            "agent": "claude-code",
             "text": text,
             "sessionId": session,
             "binary": binary.to_string_lossy(),
@@ -714,23 +716,11 @@ fn an_admitted_turn_carries_the_exact_text_and_native_identity() {
     )
     .expect("the synthetic turn must pass dispatch admission");
 
-    assert!(
-        capture.exists(),
-        "the synthetic driver was not launched: {}",
-        result["error"]["code"]
-    );
-    let recorded = fs::read(&capture).expect("the driver must have been launched");
-    let arguments = recorded
-        .split(|byte| *byte == 0)
-        .filter(|argument| !argument.is_empty())
-        .map(|argument| String::from_utf8_lossy(argument).into_owned())
-        .collect::<Vec<_>>();
-    assert!(
-        arguments.iter().any(|argument| argument == text),
-        "the dispatched text must match the arranged text byte for byte: {arguments:?}"
-    );
-    assert!(
-        arguments.iter().any(|argument| argument == session),
-        "the bound native session identity must be dispatched unchanged: {arguments:?}"
+    let message: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.directory.join("input.json")).unwrap()).unwrap();
+    assert_eq!(message["message"]["content"][0]["text"], text);
+    assert_eq!(
+        fs::read_to_string(fixture.directory.join("resume-id")).unwrap(),
+        session
     );
 }

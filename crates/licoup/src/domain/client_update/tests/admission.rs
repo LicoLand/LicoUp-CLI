@@ -136,3 +136,105 @@ fn client_update_status_reports_a_held_barrier_as_locked() {
     assert_eq!(reopened["productionReady"], true);
     assert_eq!(reopened["admission"]["decision"], "idle");
 }
+
+fn pending_handoff(fixture: &UpdateFixture, version: &str, track: &str) -> HostDataRoot {
+    use crate::domain::work_admission::{MaintenanceOperation, WorkAdmission};
+    let host = HostDataRoot::new(fixture.root.join("data"));
+    WorkAdmission::open(&host.root)
+        .begin_maintenance(MaintenanceOperation::ClientReplacement)
+        .unwrap();
+    fs::create_dir(host.root.join(".licoup-update-backup")).unwrap();
+    super::super::handoff::prepare(
+        &host.root,
+        json!({"receiptId":sha256_hex(b"synthetic"),"version":version,"targetReleaseTrack":track}),
+    )
+    .unwrap();
+    host
+}
+
+#[test]
+fn candidate_startup_retires_backup_receipt_and_replacement_barrier() {
+    let fixture = UpdateFixture::new();
+    let host = pending_handoff(&fixture, "0.0.1-alpha", "nightly");
+    fs::write(host.root.join(".licoup-update-backup/old-install"), b"old").unwrap();
+    for _ in 0..2 {
+        super::super::reconcile_startup_handoff(&host.root).unwrap();
+        let status = status_of(&fixture);
+        assert_eq!(status["phase"], "idle");
+        assert_eq!(status["allowsMaintenance"], true);
+        assert_eq!(status["admission"]["decision"], "idle");
+    }
+    for marker in [
+        ".licoup-update-backup",
+        ".licoup-update-handoff",
+        ".licoup-update-handoff.rejected",
+        "client-state/maintenance-admission.json",
+    ] {
+        assert!(!host.root.join(marker).exists());
+    }
+}
+
+#[test]
+fn pre_swap_status_neither_rejects_nor_claims_even_if_identity_matches() {
+    for version in ["0.0.1-alpha", "1.0.0"] {
+        let fixture = UpdateFixture::new();
+        let host = pending_handoff(&fixture, version, "nightly");
+        assert_eq!(status_of(&fixture)["admission"]["decision"], "closed");
+        assert!(host.root.join(".licoup-update-handoff").is_file());
+        assert!(!host.root.join(".licoup-update-handoff.rejected").exists());
+    }
+}
+
+#[test]
+fn rejected_candidate_waits_for_actual_restoration_before_releasing_barrier() {
+    for (version, track) in [("1.0.0", "nightly"), ("0.0.1-alpha", "stable")] {
+        let fixture = UpdateFixture::new();
+        let host = pending_handoff(&fixture, version, track);
+        let backup = host.root.join(".licoup-update-backup");
+        fs::write(backup.join("old-install"), b"old").unwrap();
+        assert!(super::super::reconcile_startup_handoff(&host.root).is_err());
+        let handoff = host.root.join(".licoup-update-handoff");
+        let rejected = host.root.join(".licoup-update-handoff.rejected");
+        assert!(rejected.is_file());
+        assert!(
+            host.root
+                .join("client-state/maintenance-admission.json")
+                .is_file()
+        );
+        // The launcher restores the previous installation, then publishes
+        // completion by moving its handoff over the rejection signal.
+        let receipt: Value = serde_json::from_slice(&fs::read(&handoff).unwrap()).unwrap();
+        let ticket = host.root.join(format!(
+            ".licoup-update-ticket-{}",
+            receipt["attemptId"].as_str().unwrap()
+        ));
+        fs::remove_file(ticket).unwrap();
+        fs::rename(backup, fixture.root.join("restored")).unwrap();
+        fs::rename(handoff, &rejected).unwrap();
+        assert_eq!(status_of(&fixture)["phase"], "idle");
+        assert!(!rejected.exists());
+    }
+}
+
+#[test]
+fn a_candidate_losing_the_rollback_race_cannot_discard_the_backup() {
+    let fixture = UpdateFixture::new();
+    let host = pending_handoff(&fixture, "0.0.1-alpha", "nightly");
+    let old = host.root.join(".licoup-update-backup/old-install");
+    fs::write(&old, b"old").unwrap();
+    let receipt: Value =
+        serde_json::from_slice(&fs::read(host.root.join(".licoup-update-handoff")).unwrap())
+            .unwrap();
+    let ticket = host.root.join(format!(
+        ".licoup-update-ticket-{}",
+        receipt["attemptId"].as_str().unwrap()
+    ));
+    fs::remove_file(ticket).unwrap();
+    assert!(super::super::reconcile_startup_handoff(&host.root).is_err());
+    assert_eq!(fs::read(old).unwrap(), b"old");
+    assert!(
+        host.root
+            .join("client-state/maintenance-admission.json")
+            .is_file()
+    );
+}

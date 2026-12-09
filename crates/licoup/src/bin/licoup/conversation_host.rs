@@ -510,21 +510,29 @@ fn shutdown_upload(_sender: &SendHalf) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn serve_host() -> Result<()> {
+fn acquire_startup_owner() -> Result<Option<HostOwnerLock>> {
     // Ownership is proven here, not read from the record. Take the lock before
     // touching the listener, so the takeover below can never race another host
     // deciding at the same moment that nobody owns this root. The lock lives
     // until this function returns, which is the whole service lifetime.
-    let _owner_lock = match HostOwnerLock::acquire()? {
-        Some(lock) => lock,
-        None => {
-            // A live host owns this root, whatever the record says. Our own is
-            // a quiet exit; another client's or generation's fails closed.
-            return match host_ownership() {
-                HostOwnership::Current => Ok(()),
-                _ => Err(anyhow!("conversation host listener already active")),
-            };
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(lock) = HostOwnerLock::acquire()? {
+            return Ok(Some(lock));
         }
+        if host_ownership() == HostOwnership::Current {
+            return Ok(None);
+        }
+        if Instant::now() >= deadline {
+            return Err(anyhow!("conversation host listener already active"));
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+pub(super) fn serve_host() -> Result<()> {
+    let Some(_owner_lock) = acquire_startup_owner()? else {
+        return Ok(());
     };
     let name = licoup::platform::conversation_host_transport::endpoint_name()?;
     let listener = match ListenerOptions::new()
@@ -845,6 +853,22 @@ mod tests {
     use super::*;
     use interprocess::local_socket::Stream;
     use std::io::BufRead as _;
+
+    #[test]
+    fn startup_owner_waits_for_a_draining_generation() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let prev =
+            licoup_foundation::platform::paths::set_portable_data_dir_override(Some(root.clone()));
+        let old = HostOwnerLock::acquire().unwrap().unwrap();
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            drop(old);
+        });
+        assert!(acquire_startup_owner().unwrap().is_some());
+        release.join().unwrap();
+        licoup_foundation::platform::paths::set_portable_data_dir_override(prev);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn runtime_bound_empty_service_retains_read_only_conversation_behavior() {

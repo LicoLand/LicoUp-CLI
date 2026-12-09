@@ -154,3 +154,17 @@ fn client_update_treats_migration_frontier_as_opaque_passthrough() {
         assert_eq!(result["migrationFrontier"], mutation);
     }
 }
+
+#[test]
+fn omitted_migration_frontier_is_null_in_report_and_receipt() {
+    let fixture = UpdateFixture::new();
+    let mut next = release("999.0.0", fixture.artifact(TARGET_ID));
+    next.as_object_mut().unwrap().remove("migrationFrontier");
+    let manifest = fixture.sign_manifest(fixture.unsigned_manifest(json!([next])));
+    let result = check(&fixture.params(manifest)).unwrap();
+    assert_eq!(result.get("migrationFrontier"), Some(&Value::Null));
+    assert_eq!(
+        result["artifactReceipt"].get("migrationFrontier"),
+        Some(&Value::Null)
+    );
+}

@@ -99,9 +99,12 @@ GUI_PID="$4"
 BUNDLE_ID="$5"
 BACKUP="$6"
 HANDOFF="$7"
+TICKET="$8"
 REJECTED="$HANDOFF.rejected"
 TARGET="$INSTALL_ROOT/$APP_DIR"
 STAGED_APP="$EXPANDED/$APP_DIR"
+# Before moving the installed app, any failure is a clean abort.
+trap '/bin/rm -f -- "$TICKET"; /bin/mv -f -- "$HANDOFF" "$REJECTED"' EXIT
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$TARGET" >/dev/null 2>&1
 CURRENT_REQUIREMENT=$(/usr/bin/codesign --display --requirements - "$TARGET" 2>&1)
 CURRENT_REQUIREMENT=${CURRENT_REQUIREMENT##*designated => }
@@ -112,13 +115,19 @@ CURRENT_REQUIREMENT=${CURRENT_REQUIREMENT##*designated => }
 while /bin/kill -0 "$GUI_PID" 2>/dev/null; do
   /bin/sleep 1
 done
-/bin/rm -rf -- "$BACKUP"
+/bin/rmdir -- "$BACKUP"
 /bin/mv -- "$TARGET" "$BACKUP"
+trap - EXIT
 restore_pre_claim() {
+  /bin/rm -- "$TICKET" 2>/dev/null || exit 0
+  if [ -n "${LAUNCHER_PID:-}" ] && /bin/kill -0 "$LAUNCHER_PID" 2>/dev/null; then
+    /usr/bin/osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
+    wait "$LAUNCHER_PID" 2>/dev/null || true
+  fi
+  [ -d "$BACKUP" ] || exit 1
   /bin/rm -rf -- "$TARGET"
-  if [ -e "$BACKUP" ]; then /bin/mv -- "$BACKUP" "$TARGET"; fi
-  /bin/rm -f -- "$HANDOFF"
-  /bin/rm -f -- "$REJECTED"
+  /bin/mv -- "$BACKUP" "$TARGET"
+  /bin/mv -f -- "$HANDOFF" "$REJECTED"
 }
 if ! /usr/bin/ditto "$STAGED_APP" "$TARGET"; then
   restore_pre_claim
@@ -129,17 +138,8 @@ fi
 /usr/bin/open -W "$TARGET" >/dev/null 2>&1 &
 LAUNCHER_PID=$!
 while :; do
-  if [ -e "$REJECTED" ]; then
-    /usr/bin/osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
-    wait "$LAUNCHER_PID" 2>/dev/null || true
-    restore_pre_claim
-    exit 1
-  fi
-  if [ ! -e "$HANDOFF" ] || /usr/bin/grep -q '"state":"claimed"' "$HANDOFF" 2>/dev/null; then
-    exit 0
-  fi
-  if ! /bin/kill -0 "$LAUNCHER_PID" 2>/dev/null; then
-    wait "$LAUNCHER_PID" 2>/dev/null || true
+  if [ ! -e "$TICKET" ] || [ ! -e "$HANDOFF" ]; then exit 0; fi
+  if [ -e "$REJECTED" ] || ! /bin/kill -0 "$LAUNCHER_PID" 2>/dev/null; then
     restore_pre_claim
     exit 1
   fi
@@ -157,18 +157,26 @@ EXPANDED="$2"
 GUI_PID="$3"
 BACKUP="$4"
 HANDOFF="$5"
+TICKET="$6"
 REJECTED="$HANDOFF.rejected"
 APP_NAME="licoup"
+trap '/bin/rm -f -- "$TICKET"; /bin/mv -f -- "$HANDOFF" "$REJECTED"' EXIT
 while /bin/kill -0 "$GUI_PID" 2>/dev/null; do
   /bin/sleep 1
 done
-/bin/rm -rf -- "$BACKUP"
+/bin/rmdir -- "$BACKUP"
 /bin/mv -- "$INSTALL_ROOT" "$BACKUP"
+trap - EXIT
 restore_pre_claim() {
+  /bin/rm -- "$TICKET" 2>/dev/null || exit 0
+  if [ -n "${NEW_PID:-}" ]; then
+    /bin/kill "$NEW_PID" 2>/dev/null || true
+    wait "$NEW_PID" 2>/dev/null || true
+  fi
+  [ -d "$BACKUP" ] || exit 1
   /bin/rm -rf -- "$INSTALL_ROOT"
-  if [ -e "$BACKUP" ]; then /bin/mv -- "$BACKUP" "$INSTALL_ROOT"; fi
-  /bin/rm -f -- "$HANDOFF"
-  /bin/rm -f -- "$REJECTED"
+  /bin/mv -- "$BACKUP" "$INSTALL_ROOT"
+  /bin/mv -f -- "$HANDOFF" "$REJECTED"
 }
 if ! /bin/cp -R "$EXPANDED" "$INSTALL_ROOT"; then
   restore_pre_claim
@@ -177,17 +185,8 @@ fi
 /usr/bin/nohup "$INSTALL_ROOT/$APP_NAME" >/dev/null 2>&1 &
 NEW_PID=$!
 while :; do
-  if [ -e "$REJECTED" ]; then
-    /bin/kill "$NEW_PID" 2>/dev/null || true
-    wait "$NEW_PID" 2>/dev/null || true
-    restore_pre_claim
-    exit 1
-  fi
-  if [ ! -e "$HANDOFF" ] || /bin/grep -q '"state":"claimed"' "$HANDOFF" 2>/dev/null; then
-    exit 0
-  fi
-  if ! /bin/kill -0 "$NEW_PID" 2>/dev/null; then
-    wait "$NEW_PID" 2>/dev/null || true
+  if [ ! -e "$TICKET" ] || [ ! -e "$HANDOFF" ]; then exit 0; fi
+  if [ -e "$REJECTED" ] || ! /bin/kill -0 "$NEW_PID" 2>/dev/null; then
     restore_pre_claim
     exit 1
   fi
@@ -204,48 +203,45 @@ $expanded = $args[1]
 $guiPid = [int]$args[2]
 $backup = $args[3]
 $handoff = $args[4]
+$ticket = $args[5]
 $rejected = "$handoff.rejected"
 $appName = 'licoup.exe'
 while ($null -ne (Get-Process -Id $guiPid -ErrorAction SilentlyContinue)) {
   Start-Sleep -Seconds 1
 }
-if (Test-Path -LiteralPath $backup) {
-  Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction Stop
+try {
+  [IO.Directory]::Delete($backup, $false)
+  Move-Item -LiteralPath $installRoot -Destination $backup -Force
+} catch {
+  Remove-Item -LiteralPath $ticket -Force
+  Move-Item -LiteralPath $handoff -Destination $rejected -Force
+  throw
 }
-Move-Item -LiteralPath $installRoot -Destination $backup -Force
 try {
   Copy-Item -LiteralPath $expanded -Destination $installRoot -Recurse -Force
   $candidate = Start-Process -FilePath (Join-Path $installRoot $appName) -WorkingDirectory $installRoot -PassThru
   while ($true) {
-    if (Test-Path -LiteralPath $rejected) {
-      Stop-Process -Id $candidate.Id -Force -ErrorAction SilentlyContinue
-      throw 'candidate rejected the update handoff'
-    }
-    if (-not (Test-Path -LiteralPath $handoff)) {
+    if (-not (Test-Path -LiteralPath $ticket) -or -not (Test-Path -LiteralPath $handoff)) {
       break
     }
-    try {
-      $handoffState = (Get-Content -LiteralPath $handoff -Raw | ConvertFrom-Json).state
-    } catch {
-      $handoffState = ''
-    }
-    if ($handoffState -eq 'claimed') {
-      break
-    }
-    if ($candidate.HasExited) {
-      throw 'candidate exited before claiming the update handoff'
+    if ((Test-Path -LiteralPath $rejected) -or $candidate.HasExited) {
+      throw 'candidate did not claim the update handoff'
     }
     Start-Sleep -Seconds 1
   }
 } catch {
+  try { Remove-Item -LiteralPath $ticket -Force -ErrorAction Stop }
+  catch [System.Management.Automation.ItemNotFoundException] { exit 0 }
+  if ($null -ne $candidate -and -not $candidate.HasExited) {
+    Stop-Process -Id $candidate.Id -Force -ErrorAction SilentlyContinue
+    $candidate.WaitForExit()
+  }
+  if (-not (Test-Path -LiteralPath $backup -PathType Container)) { throw }
   if (Test-Path -LiteralPath $installRoot) {
-    Remove-Item -LiteralPath $installRoot -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $installRoot -Recurse -Force -ErrorAction Stop
   }
-  if (Test-Path -LiteralPath $backup) {
-    Move-Item -LiteralPath $backup -Destination $installRoot -Force
-  }
-  Remove-Item -LiteralPath $handoff -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $rejected -Force -ErrorAction SilentlyContinue
+  Move-Item -LiteralPath $backup -Destination $installRoot -Force
+  Move-Item -LiteralPath $handoff -Destination $rejected -Force
   throw
 }
 "#;

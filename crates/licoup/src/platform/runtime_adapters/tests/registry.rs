@@ -259,10 +259,7 @@ fn management_catalog_projects_native_capabilities_and_adapter_plugins() {
         capability_kinds("hermes"),
         expected_kinds(&["cli", "acp", "tui-gateway"])
     );
-    assert_eq!(
-        capability_kinds("cursor"),
-        expected_kinds(&["desktop", "cli"])
-    );
+    assert!(!by_id.contains_key("cursor"));
     assert_eq!(capability_kinds("pi"), expected_kinds(&["cli", "rpc"]));
     assert_eq!(
         capability_kinds("deepseek-harness"),
@@ -306,7 +303,6 @@ fn management_catalog_projects_native_capabilities_and_adapter_plugins() {
     for agent in [
         "claude-code",
         "copilot",
-        "cursor",
         "hermes",
         "kilo-code",
         "kimi-code",
@@ -391,9 +387,7 @@ fn canonical_resources_are_the_only_runtime_profile_source() {
         json!(false)
     );
 
-    let cursor = registry.profile("cursor").unwrap();
-    assert_eq!(cursor.driver_status, "implemented");
-    assert_eq!(cursor.blocker, None);
+    assert!(registry.profile("cursor").is_none());
 
     let deepseek = registry.profile("deepseek-harness").unwrap();
     assert_eq!(deepseek.driver_status, "implemented");

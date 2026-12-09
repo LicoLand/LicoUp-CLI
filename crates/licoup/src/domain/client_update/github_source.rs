@@ -381,9 +381,10 @@ fn resolve_and_get_optional(agent: &Agent, url: &str, api: bool) -> Result<Optio
         } else {
             request = request.set("Accept", "*/*");
         }
-        let response = request
-            .call()
-            .map_err(|error| anyhow!("client update github fetch failed: {error}"))?;
+        let response = match request.call() {
+            Ok(response) | Err(ureq::Error::Status(_, response)) => response,
+            Err(error) => bail!("client update github fetch failed: {error}"),
+        };
         let status = response.status();
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
             let location = response

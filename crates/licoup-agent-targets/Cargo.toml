@@ -21,6 +21,8 @@ anyhow.workspace = true
 # (`a4aa::transport::ssh`) live in the shared adapter core; this crate's own
 # scan manifest and inventory project them onto LicoUp's surface.
 a4aa = { workspace = true }
+a4aa-devin.workspace = true
+a4aa-factory.workspace = true
 # The path, IO, process, environment and user-shell primitives every scan on
 # this machine stands on.
 licoup-foundation.workspace = true

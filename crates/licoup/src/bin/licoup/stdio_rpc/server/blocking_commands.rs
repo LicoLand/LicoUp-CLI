@@ -7,7 +7,7 @@ use licoup::ffi::commands::{AdmittedCommand, CliExecution, admit_cli_command};
 /// Neither wait may prevent this same host from receiving another RPC frame.
 pub(super) fn admit(args: &[String]) -> Result<Option<AdmittedCommand>> {
     let candidate = matches!(args, [family, operation, ..]
-        if family == "targets" && operation == "scan")
+        if (family == "targets" || family == "resource-usage") && operation == "scan")
         || matches!(args, [family, operation, ..]
             if family == "agent-usage" && (operation == "scan" || operation == "report"))
         || matches!(args, [family, operation, ..]
@@ -22,6 +22,7 @@ pub(super) fn admit(args: &[String]) -> Result<Option<AdmittedCommand>> {
     Ok(matches!(
         command.path(),
         ["targets", "scan"]
+            | ["resource-usage", "scan"]
             | ["agent-usage", "scan"]
             | ["agent-usage", "report"]
             | ["agent-hub", "catalog"]

@@ -16,11 +16,15 @@ use super::{
     structured_history_message,
 };
 use crate::domain::conversation::source_catalog::HistoryAdapter;
-use acop::codec::{Codec, Decoded, SessionRef};
+use acop::codec::{Codec, Decoded};
 use acop::model::Body;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
+
+const MAX_MATERIALIZED_MESSAGES: usize = 400;
+const DEVIN_BROWSE_PREVIEW_NODES: usize = 6;
+const DEVIN_RECENT_SESSIONS: usize = 10;
 
 /// The codec that owns this adapter's persisted-session store, when one
 /// exists. Codec ids come from the a4aa cards, which differ from the
@@ -34,6 +38,8 @@ pub(crate) fn codec_for(adapter: HistoryAdapter) -> Option<&'static dyn Codec> {
         HistoryAdapter::Copilot => acop_copilot::codec(),
         HistoryAdapter::Cursor => acop_cursor::codec(),
         HistoryAdapter::DeepSeekHarness => acop_dsh::codec(),
+        HistoryAdapter::Devin => acop_devin::codec(),
+        HistoryAdapter::Factory => acop_factory::codec(),
         HistoryAdapter::Hermes => acop_hermes::codec(),
         HistoryAdapter::KiloCode => acop_kilo_code::codec(),
         HistoryAdapter::KimiCode => acop_kimi_code::codec(),
@@ -56,10 +62,74 @@ pub(crate) fn sessions_from_store(
     metadata: &fs::Metadata,
     scan_config: &HistoryScanConfig,
 ) -> Vec<Value> {
+    let scope = scan_config.shared_store_session_scope();
+    if adapter == HistoryAdapter::Devin {
+        // A selected id is already the primary key. Never enumerate the shared
+        // database just to find that row, nor walk the branch beyond the cap.
+        let ids = match scope {
+            Some(ids) => ids.into_iter().collect(),
+            None => acop_devin::list_session_summaries(path, Some(DEVIN_RECENT_SESSIONS))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|summary| summary.id)
+                .collect::<Vec<_>>(),
+        };
+        let cap = if scan_config.has_single_session_filter() {
+            MAX_MATERIALIZED_MESSAGES
+        } else {
+            DEVIN_BROWSE_PREVIEW_NODES
+        };
+        return ids
+            .into_iter()
+            .filter_map(|id| {
+                let decoded = acop_devin::decode_session_bounded(path, &id, Some(cap)).ok()??;
+                project_session(
+                    adapter,
+                    path,
+                    source_kind,
+                    metadata,
+                    Some(&id),
+                    decoded,
+                    Some(cap),
+                )
+            })
+            .collect();
+    }
+    if adapter == HistoryAdapter::Factory && path.extension().is_some_and(|ext| ext == "jsonl") {
+        // One transcript per file. Browse has already probed the header; on
+        // an exact lookup a declared nonmatching id avoids decoding this file.
+        // A matching filename must still surface a conflicting declared id
+        // to the caller's exact-session mismatch check.
+        if let Some(id) = scan_config.single_session_id()
+            && !super::query::exact_hydration_locator_matches(path, id)
+            && acop_factory::probe_session_header(path)
+                .ok()
+                .flatten()
+                .and_then(|h| h.id)
+                .is_some_and(|declared| declared != id)
+        {
+            return Vec::new();
+        }
+        return codec
+            .decode(path)
+            .ok()
+            .and_then(|decoded| {
+                project_session(
+                    adapter,
+                    path,
+                    source_kind,
+                    metadata,
+                    None,
+                    decoded,
+                    Some(MAX_MATERIALIZED_MESSAGES),
+                )
+            })
+            .into_iter()
+            .collect();
+    }
     let Ok(refs) = codec.sessions_in_file(path) else {
         return Vec::new();
     };
-    let scope = scan_config.shared_store_session_scope();
     // `retain_requested_session_lineage`: the page scope names roots;
     // descendants of a scoped session join the fold through their
     // declared parent edge, transitively. Only container-addressed refs
@@ -106,8 +176,16 @@ pub(crate) fn sessions_from_store(
                 .ok()
                 .map(|decoded| (session, decoded))
         })
-        .map(|(session, decoded)| {
-            project_session(adapter, path, source_kind, metadata, &session, decoded)
+        .filter_map(|(session, decoded)| {
+            project_session(
+                adapter,
+                path,
+                source_kind,
+                metadata,
+                session.key.as_deref(),
+                decoded,
+                None,
+            )
         })
         .collect()
 }
@@ -117,14 +195,17 @@ fn project_session(
     path: &Path,
     source_kind: &str,
     metadata: &fs::Metadata,
-    session: &SessionRef,
+    session_key: Option<&str>,
     decoded: Decoded,
-) -> Value {
+    message_cap: Option<usize>,
+) -> Option<Value> {
+    let bounded_transcript = message_cap.is_some();
     let is_rollout = adapter == HistoryAdapter::Codex
         && decoded.conversation.records.iter().any(|record| {
             matches!(&record.body, Body::Meta { subtype, .. } if subtype == "session_meta")
         });
-    let mut messages = Vec::<Value>::new();
+    let mut messages = std::collections::VecDeque::<Value>::new();
+    let mut discarded = 0usize;
     let mut last_message = None::<usize>;
     let mut session_usage = None::<Value>;
     let mut turn_context_cwd = None::<String>;
@@ -146,6 +227,7 @@ fn project_session(
             0
         };
         previous_line = line;
+        let before = messages.len();
         match &record.body {
             Body::User { text, model, .. } => {
                 if let Some(mut message) = plain_history_message(
@@ -161,7 +243,7 @@ fn project_session(
                         message["model"] = json!(model);
                     }
                     last_message = Some(messages.len());
-                    messages.push(message);
+                    messages.push_back(message);
                 }
             }
             Body::Assistant { text, model } => {
@@ -188,12 +270,12 @@ fn project_session(
                         message["model"] = json!(model);
                     }
                     last_message = Some(messages.len());
-                    messages.push(message);
+                    messages.push_back(message);
                 }
             }
             Body::Reasoning { text } => {
                 last_message = Some(messages.len());
-                messages.push(structured_history_message(
+                messages.push_back(structured_history_message(
                     adapter,
                     path,
                     line,
@@ -210,7 +292,7 @@ fn project_session(
                 args,
             } => {
                 last_message = Some(messages.len());
-                messages.push(structured_history_message(
+                messages.push_back(structured_history_message(
                     adapter,
                     path,
                     line,
@@ -228,7 +310,7 @@ fn project_session(
                 is_error,
             } => {
                 last_message = Some(messages.len());
-                messages.push(structured_history_message(
+                messages.push_back(structured_history_message(
                     adapter,
                     path,
                     line,
@@ -261,11 +343,11 @@ fn project_session(
                         record.ts.clone(),
                     ) {
                         last_message = Some(messages.len());
-                        messages.push(message);
+                        messages.push_back(message);
                     }
                 } else {
                     last_message = Some(messages.len());
-                    messages.push(structured_history_message(
+                    messages.push_back(structured_history_message(
                         adapter,
                         path,
                         line,
@@ -278,6 +360,10 @@ fn project_session(
                 }
             }
             Body::Meta { subtype, data } => {
+                if adapter == HistoryAdapter::Factory && subtype == "session_start" {
+                    // The codec lifts id/title/cwd onto the conversation.
+                    continue;
+                }
                 // Rollout turn tracking: `turn_context` and `task_started`
                 // open the current turn, the closing lifecycle events end
                 // it — agent records inside carry `sourceTurnId`.
@@ -341,14 +427,13 @@ fn project_session(
                         "sourcePath": super::display_path(path),
                         "sourceFields": data,
                     });
-                    if let Some((table, row_key)) =
-                        session.key.as_deref().and_then(|key| key.split_once('/'))
+                    if let Some((table, row_key)) = session_key.and_then(|key| key.split_once('/'))
                     {
                         message["sourceTable"] = json!(table);
                         message["sourceKey"] = json!(row_key);
                     }
                     last_message = Some(messages.len());
-                    messages.push(message);
+                    messages.push_back(message);
                     continue;
                 }
                 if subtype == "usage" {
@@ -404,7 +489,7 @@ fn project_session(
                         continue;
                     }
                     last_message = Some(messages.len());
-                    messages.push(structured_history_message(
+                    messages.push_back(structured_history_message(
                         adapter,
                         path,
                         line,
@@ -424,7 +509,7 @@ fn project_session(
                     let kind = history_message_kind_from_semantic(item);
                     if kind != HistoryMessageKind::Text {
                         last_message = Some(messages.len());
-                        messages.push(structured_history_message(
+                        messages.push_back(structured_history_message(
                             adapter,
                             path,
                             line,
@@ -448,13 +533,13 @@ fn project_session(
                             record.ts.clone(),
                         ) {
                             last_message = Some(messages.len());
-                            messages.push(message);
+                            messages.push_back(message);
                         }
                     }
                     continue;
                 }
                 last_message = Some(messages.len());
-                messages.push(structured_history_message(
+                messages.push_back(structured_history_message(
                     adapter,
                     path,
                     line,
@@ -466,7 +551,30 @@ fn project_session(
                 ));
             }
         }
+        if let Some(cap) = message_cap
+            && messages.len() > before
+        {
+            // Retain native message IDs for stable exact-page cursors. Later
+            // blocks of a multi-block row already have distinct locator IDs.
+            if block_index == 0 {
+                if let Some(id) = &record.id {
+                    messages[before]["id"] = json!(id);
+                } else if adapter == HistoryAdapter::Factory {
+                    messages[before]["id"] =
+                        json!(format!("factory-message-{}", discarded + before));
+                }
+            }
+            if messages.len() > cap {
+                messages.pop_front();
+                discarded += 1;
+                last_message = last_message.and_then(|i| i.checked_sub(1));
+            }
+        }
     }
+    if bounded_transcript && messages.is_empty() {
+        return None;
+    }
+    let mut messages = Vec::from(messages);
     // Rollout-native conversations (a `session_meta` head is present)
     // source every visible record from `response_item` lines; the
     // legacy parser stamped that envelope type on each message and the
@@ -491,6 +599,9 @@ fn project_session(
         decoded.conversation.title.clone(),
     );
     if let Some(object) = value.as_object_mut() {
+        if bounded_transcript && let Some(title) = &decoded.conversation.title {
+            object.insert("title".to_string(), json!(title));
+        }
         let cwd = decoded
             .conversation
             .cwd
@@ -498,6 +609,9 @@ fn project_session(
             .or(turn_context_cwd.as_deref())
             .and_then(super::project_workspace::bounded_project_workspace);
         if let Some(cwd) = cwd {
+            if bounded_transcript {
+                object.insert("cwd".to_string(), json!(cwd));
+            }
             object
                 .entry("workingDirectory".to_string())
                 .or_insert_with(|| Value::String(cwd));
@@ -507,7 +621,7 @@ fn project_session(
         if let Some(created_at) = &decoded.conversation.created_at {
             object.insert("createdAt".to_string(), json!(created_at));
         }
-        if let Some(key) = &session.key {
+        if let Some(key) = session_key {
             object.insert("sourceSessionKey".to_string(), json!(key));
         }
         if let Some(updated_at) = &decoded.conversation.updated_at {
@@ -517,8 +631,10 @@ fn project_session(
             object.insert("usage".to_string(), usage);
         }
     }
-    stamp_session_lineage(adapter, path, &decoded, &mut value);
-    value
+    if !(bounded_transcript && adapter == HistoryAdapter::Factory) {
+        stamp_session_lineage(adapter, path, &decoded, &mut value);
+    }
+    Some(value)
 }
 
 /// Codex rollout bookkeeping records — only ever produced by the native
@@ -575,10 +691,11 @@ fn stamp_session_lineage(
         if let Some(kind) = data.get("subagentTypeName").and_then(Value::as_str) {
             object.insert("subagentType".to_string(), json!(kind));
         }
-        if let Some(title) = data
-            .get("subagentTitle")
-            .or_else(|| data.get("title"))
-            .and_then(Value::as_str)
+        if adapter != HistoryAdapter::Devin
+            && let Some(title) = data
+                .get("subagentTitle")
+                .or_else(|| data.get("title"))
+                .and_then(Value::as_str)
         {
             object.insert("subagentTitle".to_string(), json!(title));
         }

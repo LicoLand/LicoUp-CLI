@@ -2,8 +2,8 @@
 
 pub(crate) use super::history::HistoryScanConfig;
 use super::history::{
-    parse_devin_sessions_db, parse_factory_session_jsonl, parse_json_sessions,
-    parse_jsonl_sessions, parse_lico_agent_session, parse_sqlite_sessions, parse_text_session,
+    parse_json_sessions, parse_jsonl_sessions, parse_lico_agent_session, parse_sqlite_sessions,
+    parse_text_session,
 };
 use super::source_catalog::HistoryAdapter;
 use serde_json::Value;
@@ -12,8 +12,6 @@ use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum HistoryParserKind {
-    DevinSqlite,
-    FactoryJsonLines,
     LicoAgentJsonLines,
     GenericJsonLines,
     JsonDocument,
@@ -30,14 +28,6 @@ pub(crate) fn parse_history(
     scan_config: HistoryScanConfig,
 ) -> Vec<Value> {
     match parser {
-        HistoryParserKind::DevinSqlite => {
-            parse_devin_sessions_db(path, source_kind, metadata, &scan_config)
-        }
-        HistoryParserKind::FactoryJsonLines => {
-            parse_factory_session_jsonl(path, source_kind, metadata)
-                .map(|session| vec![session])
-                .unwrap_or_default()
-        }
         HistoryParserKind::LicoAgentJsonLines => {
             parse_lico_agent_session(path, source_kind, metadata)
                 .map(|session| vec![session])

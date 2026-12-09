@@ -25,6 +25,7 @@ pub(super) struct ApplyPlan {
     pub log_path: PathBuf,
     pub handoff_path: Option<PathBuf>,
     pub backup_path: Option<PathBuf>,
+    pub ticket_path: Option<PathBuf>,
     pub gui_pid: String,
     pub wait: bool,
 }
@@ -86,6 +87,7 @@ pub(super) fn build_apply_plan(
         log_path: staging_root.join(format!("apply-{binding}.log")),
         handoff_path: None,
         backup_path: None,
+        ticket_path: None,
         gui_pid: resolved_gui_pid(params)?,
         wait: bool_param(params, "waitForScript")?,
     })
@@ -165,12 +167,29 @@ fn ensure_guarded_target(target: &Path) -> Result<()> {
 }
 
 fn resolved_gui_pid(params: &Value) -> Result<String> {
-    if let Some(value) = json_text(params, &["guiPid", "gui-pid"]) {
+    configured_gui_pid(params, std::env::var("LICOUP_CLIENT_PID").ok().as_deref())?
+        .map_or_else(|| parent_gui_pid().map(|pid| pid.to_string()), Ok)
+}
+
+fn configured_gui_pid(params: &Value, env_pid: Option<&str>) -> Result<Option<String>> {
+    if let Some(param) = params.get("guiPid").or_else(|| params.get("gui-pid")) {
+        let value = if let Some(number) = param.as_u64() {
+            number.to_string()
+        } else {
+            param
+                .as_str()
+                .context("client update gui-pid is invalid")?
+                .trim()
+                .to_string()
+        };
         validate_pid(&value)?;
-        return Ok(value);
+        return Ok(Some(value));
     }
-    let pid = parent_gui_pid()?;
-    Ok(pid.to_string())
+    if let Some(value) = env_pid.map(str::trim).filter(|pid| !pid.is_empty()) {
+        validate_pid(value)?;
+        return Ok(Some(value.to_owned()));
+    }
+    Ok(None)
 }
 
 fn validate_pid(value: &str) -> Result<()> {
@@ -213,8 +232,8 @@ fn parent_gui_pid() -> Result<u32> {
     let mut found = None;
     if unsafe { Process32FirstW(snapshot, &mut entry) } != 0 {
         loop {
-            if entry.th32ParentProcessID == self_pid {
-                found = Some(entry.th32ProcessID);
+            if entry.th32ProcessID == self_pid && entry.th32ParentProcessID > 1 {
+                found = Some(entry.th32ParentProcessID);
                 break;
             }
             if unsafe { Process32NextW(snapshot, &mut entry) } == 0 {
@@ -233,4 +252,29 @@ pub(in crate::domain::client_update) fn ensure_guarded_target_for_test(
     target: &Path,
 ) -> Result<()> {
     ensure_guarded_target(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::configured_gui_pid;
+    use serde_json::json;
+
+    #[test]
+    fn validates_explicit_pid_before_environment_or_parent_fallback() {
+        for params in [json!({"guiPid":42}), json!({"gui-pid":" 42 "})] {
+            assert_eq!(
+                configured_gui_pid(&params, Some("bad")).unwrap().as_deref(),
+                Some("42")
+            );
+        }
+        assert_eq!(
+            configured_gui_pid(&json!({}), Some(" 43 "))
+                .unwrap()
+                .as_deref(),
+            Some("43")
+        );
+        assert!(configured_gui_pid(&json!({}), Some(" ")).unwrap().is_none());
+        assert!(configured_gui_pid(&json!({"guiPid":-1}), Some("43")).is_err());
+        assert!(configured_gui_pid(&json!({}), Some("1")).is_err());
+    }
 }

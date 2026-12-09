@@ -904,7 +904,7 @@ fn cli_param_key(raw: &str) -> String {
     output
 }
 
-const fn update_text_option(name: &'static str) -> OptionSpec {
+const fn optional_text_option(name: &'static str) -> OptionSpec {
     OptionSpec {
         name,
         arity: OptionArity::Value,
@@ -915,50 +915,59 @@ const fn update_text_option(name: &'static str) -> OptionSpec {
 }
 
 const UPDATE_CHECK_ROUTE_OPTIONS: &[OptionSpec] = &[
-    update_text_option("target-release-track"),
-    update_text_option("manifest-path"),
-    update_text_option("public-keys-path"),
-    update_text_option("revocation-path"),
-    update_text_option("source-path"),
-    update_text_option("source"),
-    update_text_option("repo"),
-    update_text_option("staging-root"),
-    update_text_option("state-root"),
-    update_text_option("execute"),
-    update_text_option("install-root"),
-    update_text_option("gui-pid"),
-    update_text_option("wait-for-script"),
+    optional_text_option("target-release-track"),
+    optional_text_option("manifest-path"),
+    optional_text_option("public-keys-path"),
+    optional_text_option("revocation-path"),
+    optional_text_option("source-path"),
+    optional_text_option("source"),
+    optional_text_option("repo"),
+    optional_text_option("staging-root"),
+    optional_text_option("state-root"),
+    optional_text_option("execute"),
+    optional_text_option("install-root"),
+    optional_text_option("gui-pid"),
+    optional_text_option("wait-for-script"),
+];
+
+const RESOURCE_SCAN_OPTIONS: &[OptionSpec] = &[
+    optional_text_option("state-root"),
+    optional_text_option("client-pid"),
+    OptionSpec {
+        value_kind: RequiredArgumentKind::Json,
+        ..optional_text_option("targets-json")
+    },
 ];
 
 const UPDATE_ROUTE_OPTIONS: &[OptionSpec] = &[
-    update_text_option("manifest-path"),
-    update_text_option("public-keys-path"),
-    update_text_option("revocation-path"),
-    update_text_option("source-path"),
-    update_text_option("source"),
-    update_text_option("repo"),
-    update_text_option("staging-root"),
-    update_text_option("state-root"),
-    update_text_option("execute"),
-    update_text_option("install-root"),
-    update_text_option("gui-pid"),
-    update_text_option("wait-for-script"),
+    optional_text_option("manifest-path"),
+    optional_text_option("public-keys-path"),
+    optional_text_option("revocation-path"),
+    optional_text_option("source-path"),
+    optional_text_option("source"),
+    optional_text_option("repo"),
+    optional_text_option("staging-root"),
+    optional_text_option("state-root"),
+    optional_text_option("execute"),
+    optional_text_option("install-root"),
+    optional_text_option("gui-pid"),
+    optional_text_option("wait-for-script"),
 ];
 
 const UPDATE_APPLY_ROUTE_OPTIONS: &[OptionSpec] = &[
-    update_text_option("manifest-path"),
-    update_text_option("public-keys-path"),
-    update_text_option("revocation-path"),
-    update_text_option("source-path"),
-    update_text_option("source"),
-    update_text_option("repo"),
-    update_text_option("staging-root"),
-    update_text_option("state-root"),
-    update_text_option("data-root"),
-    update_text_option("execute"),
-    update_text_option("install-root"),
-    update_text_option("gui-pid"),
-    update_text_option("wait-for-script"),
+    optional_text_option("manifest-path"),
+    optional_text_option("public-keys-path"),
+    optional_text_option("revocation-path"),
+    optional_text_option("source-path"),
+    optional_text_option("source"),
+    optional_text_option("repo"),
+    optional_text_option("staging-root"),
+    optional_text_option("state-root"),
+    optional_text_option("data-root"),
+    optional_text_option("execute"),
+    optional_text_option("install-root"),
+    optional_text_option("gui-pid"),
+    optional_text_option("wait-for-script"),
 ];
 
 const UPDATE_ROUTE_CONSTRAINTS: &[OptionConstraintSpec] = &[
@@ -2471,13 +2480,7 @@ fn build_command_table() -> CommandTable {
         handler_name: "handle_resource_usage_scan",
         path: &["resource-usage", "scan"],
         required_positionals: &[],
-        options: &[OptionSpec {
-            name: "state-root",
-            arity: OptionArity::Value,
-            repeatable: false,
-            value_kind: RequiredArgumentKind::Text,
-            required: false,
-        }],
+        options: RESOURCE_SCAN_OPTIONS,
         constraints: &[],
         cardinality: CommandCardinality::Options,
         handler: resource_usage::handle_resource_usage_scan,

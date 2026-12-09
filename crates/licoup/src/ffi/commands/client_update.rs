@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn update_check_admits_github_source_options() {
-        let result = execute_cli(vec![
+        let command = crate::ffi::commands::admit_cli_command(vec![
             "update".into(),
             "check".into(),
             "--source".into(),
@@ -142,11 +142,10 @@ mod tests {
             "LicoLand/LicoUp".into(),
             "--target-release-track".into(),
             "stable".into(),
-        ]);
-        // Reaches the domain layer: GitHub fetch is not expected to succeed
-        // here, so any outcome other than an admission rejection is proof of
-        // admission.
-        assert_ne!(admission_code(&result), Some("cli_option_unknown"));
+        ])
+        .unwrap();
+        assert_eq!(command.option_text("source"), Some("github"));
+        assert_eq!(command.option_text("target-release-track"), Some("stable"));
     }
 
     #[test]

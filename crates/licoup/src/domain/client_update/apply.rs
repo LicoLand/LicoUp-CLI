@@ -22,7 +22,7 @@
 //! Holding is not completing. On abort the barrier is released here, because
 //! ownership never left this process. On success ownership passes to the
 //! candidate, and the barrier is retired by the admission of the switched-to
-//! client (`domain::product_identity`), which is the only point that can
+//! client (`client_update::handoff`), which is the only point that can
 //! state the replacement finished.
 
 use anyhow::Result;
@@ -36,7 +36,9 @@ use super::{
     staging::reject_artifact_overrides,
     verify::verify_staged_selection,
 };
-use crate::domain::work_admission::{MaintenanceAdmission, MaintenanceOperation, WorkAdmission};
+use crate::domain::work_admission::{
+    AdmissionBarrier, MaintenanceAdmission, MaintenanceOperation, WorkAdmission,
+};
 
 /// The refusal this surface publishes when this host still owns unfinished work.
 ///
@@ -59,8 +61,8 @@ pub fn apply(params: &Value) -> Result<Value> {
         return Ok(planned(&selection));
     }
     let data_root = live_data_root(params)?;
-    let owner = match admit_replacement(&data_root) {
-        Replacement::Held { owner } => owner,
+    let (owner, barrier) = match admit_replacement(&data_root) {
+        Replacement::Held { owner, barrier } => (owner, barrier),
         Replacement::Refused { code, answer } => return Ok(refusal(&selection, code, answer)),
     };
     match super::native_runner::apply_live(&selection, &staged_path, params) {
@@ -71,9 +73,13 @@ pub fn apply(params: &Value) -> Result<Value> {
         // left with admission closed is the more serious fact, and the abort
         // travels as context on it.
         Err(error) => {
-            owner.release_admission().map_err(|release| {
-                release.context(format!("client update apply aborted: {error:#}"))
-            })?;
+            let _lock = super::handoff::lock(&data_root)?;
+            if !super::handoff::pending(&data_root)? && owner.barrier()?.as_ref() == Some(&barrier)
+            {
+                owner.release_admission().map_err(|release| {
+                    release.context(format!("client update apply aborted: {error:#}"))
+                })?;
+            }
             Err(error)
         }
     }
@@ -82,7 +88,10 @@ pub fn apply(params: &Value) -> Result<Value> {
 /// The maintenance verdict for one live apply.
 pub(super) enum Replacement {
     /// The decision admitted this switch, and the barrier is held for it.
-    Held { owner: WorkAdmission },
+    Held {
+        owner: WorkAdmission,
+        barrier: AdmissionBarrier,
+    },
     /// The decision refused this switch. `code` is the refusal this surface
     /// publishes; `answer` is the native decision the client reads, or null when
     /// no decision could be read at all.
@@ -97,16 +106,25 @@ pub(super) enum Replacement {
 /// refused: an unreadable answer is not an idle host.
 pub(super) fn admit_replacement(data_root: &Path) -> Replacement {
     let owner = WorkAdmission::open(data_root);
-    match owner.begin_maintenance(MaintenanceOperation::ClientReplacement) {
-        Ok(MaintenanceAdmission::Held(_)) => Replacement::Held { owner },
-        Ok(MaintenanceAdmission::AlreadyClosed(_)) => Replacement::Refused {
+    let attempt = (|| -> Result<_> {
+        let _lock = super::handoff::lock(data_root)?;
+        if super::handoff::pending(data_root)? {
+            return Ok(None);
+        }
+        owner
+            .begin_maintenance(MaintenanceOperation::ClientReplacement)
+            .map(Some)
+    })();
+    match attempt {
+        Ok(Some(MaintenanceAdmission::Held(barrier))) => Replacement::Held { owner, barrier },
+        Ok(None | Some(MaintenanceAdmission::AlreadyClosed(_))) => Replacement::Refused {
             code: ADMISSION_CLOSED,
             answer: json!({ "decision": "closed", "blockers": [], "truncated": false }),
         },
-        Ok(MaintenanceAdmission::Blocked {
+        Ok(Some(MaintenanceAdmission::Blocked {
             blockers,
             truncated,
-        }) => Replacement::Refused {
+        })) => Replacement::Refused {
             code: ADMISSION_BLOCKED,
             answer: json!({
                 "decision": "blocked",

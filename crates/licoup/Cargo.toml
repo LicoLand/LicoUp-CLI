@@ -75,7 +75,9 @@ acop-claude = { workspace = true }
 acop-codex = { workspace = true }
 acop-copilot = { workspace = true }
 acop-cursor = { workspace = true }
+acop-devin = { workspace = true }
 acop-dsh = { workspace = true }
+acop-factory = { workspace = true }
 acop-hermes = { workspace = true }
 acop-kilo-code = { workspace = true }
 acop-kimi-code = { workspace = true }
@@ -188,6 +190,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_Storage_FileSystem",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Threading",
+  "Win32_System_SystemInformation",
 ] }
 
 [target.'cfg(unix)'.dependencies]

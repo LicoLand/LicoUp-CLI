@@ -346,7 +346,7 @@ pub fn conversation_list(params: &Value) -> Result<Value> {
 /// identity. The parsed record still owns native identity; this locator is used
 /// only to distinguish a missing conversation from a selected unit that
 /// returned a different identity.
-fn exact_hydration_locator_matches(path: &Path, requested: &str) -> bool {
+pub(super) fn exact_hydration_locator_matches(path: &Path, requested: &str) -> bool {
     path.components()
         .filter_map(|component| component.as_os_str().to_str())
         .any(|component| component == requested)

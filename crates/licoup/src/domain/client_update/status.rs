@@ -36,6 +36,7 @@ pub fn status(params: &Value) -> Result<Value> {
         "targetReleaseTrack": target_release_track(params)?.as_str(),
         "runningVersion": product_version(params)?,
         "productionReady": production_ready,
+        "allowsMaintenance": production_ready,
         "admission": admission,
         "publicMetadataOnly": true,
         "storeCredentialsRequired": false,
@@ -58,15 +59,19 @@ pub fn status(params: &Value) -> Result<Value> {
 /// `blocked`, and only an idle answer reports the switch as production ready.
 ///
 /// The decision is read from this host's own data root through the read-only
-/// resolver, because this verb observes installed state and must not create or
-/// harden it. An answer this host cannot read is not permission: the caller is
+/// resolver, so observing a clean home does not create or harden it. Only a
+/// pending replacement authorizes handoff reconciliation. An answer this host
+/// cannot read is not permission: the caller is
 /// told nothing (`admission` is `null`) and the switch is reported locked, which
 /// is the same fail-closed default the client already applies to a host that did
 /// not answer. Blockers are the bounded facts the decision owner publishes —
 /// owner, kind, scope, identity and stored state — never paths or payloads.
 fn maintenance_admission() -> (&'static str, bool, Value) {
-    let admission = licoup_foundation::platform::paths::portable_data_dir_read_only()
-        .and_then(|data_root| WorkAdmission::open(data_root).admission());
+    let admission =
+        licoup_foundation::platform::paths::portable_data_dir_read_only().and_then(|data_root| {
+            super::reconcile_startup_handoff(&data_root)?;
+            WorkAdmission::open(data_root).admission()
+        });
     match admission {
         Ok(admission) if admission.decision.allows_maintenance() => {
             ("idle", true, json!(admission))
