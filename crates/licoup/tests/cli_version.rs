@@ -1,7 +1,7 @@
 use std::{
     fs,
     path::PathBuf,
-    process::Command,
+    process::{Command, Output},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -13,22 +13,27 @@ impl Drop for IsolatedHome {
     }
 }
 
-#[test]
-fn version_flag_reports_the_package_version_without_opening_data_home() {
+fn run_with_isolated_home(args: &[&str]) -> (Output, IsolatedHome) {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system clock must be after the Unix epoch")
         .as_nanos();
     let home = IsolatedHome(
-        std::env::temp_dir().join(format!("licoup-version-{}-{nonce}", std::process::id())),
+        std::env::temp_dir().join(format!("licoup-process-{}-{nonce}", std::process::id())),
     );
     assert!(!home.0.exists(), "test data home must start absent");
 
     let output = Command::new(env!("CARGO_BIN_EXE_licoup"))
-        .arg("--version")
+        .args(args)
         .env("LICOUP_HOME", &home.0)
         .output()
         .expect("packaged CLI binary must launch");
+    (output, home)
+}
+
+#[test]
+fn version_flag_reports_the_package_version_without_opening_data_home() {
+    let (output, home) = run_with_isolated_home(&["--version"]);
 
     assert!(
         output.status.success(),
@@ -42,5 +47,23 @@ fn version_flag_reports_the_package_version_without_opening_data_home() {
     assert!(
         !home.0.exists(),
         "version command must not initialize its data home"
+    );
+}
+
+#[test]
+fn serve_help_is_available_without_opening_data_home() {
+    let (output, home) = run_with_isolated_home(&["serve", "--help"]);
+
+    assert!(
+        output.status.success(),
+        "serve help failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Usage: licoup serve --stdio"));
+    assert!(stdout.contains("JSON-RPC 2.0"));
+    assert!(
+        !home.0.exists(),
+        "serve help must not initialize its data home"
     );
 }

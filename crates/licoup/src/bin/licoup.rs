@@ -51,6 +51,12 @@ fn main() -> Result<()> {
         println!("licoup {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    if args.as_slice() == ["serve", "--help"] {
+        println!(
+            "Usage: licoup serve --stdio\nServe the native JSON-RPC 2.0 interface over standard input/output."
+        );
+        return Ok(());
+    }
     // Process-mode entries: the single `licoup` binary also carries the Lico
     // Agent runtime, the LLM gateway service process and the migration tool.
     // They dispatch before command admission and each acquires its own
