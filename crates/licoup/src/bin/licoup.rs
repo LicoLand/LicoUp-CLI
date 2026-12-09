@@ -47,6 +47,10 @@ fn main() -> Result<()> {
         .target(env_logger::Target::Stderr)
         .init();
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if args.as_slice() == ["--version"] {
+        println!("licoup {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     // Process-mode entries: the single `licoup` binary also carries the Lico
     // Agent runtime, the LLM gateway service process and the migration tool.
     // They dispatch before command admission and each acquires its own
