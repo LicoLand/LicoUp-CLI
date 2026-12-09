@@ -11,6 +11,7 @@ pub use crate::platform::conversation_host_client::HostOutput;
 
 /// Normalize user-facing commands into their canonical CLI routes.
 ///
+/// `resource scan` is a short alias for `resource-usage scan`.
 /// `state get`/`state set` accept `--collection <name>` as an alternative to
 /// the positional collection argument, and `--stdin` instead of a positional
 /// document payload. Trailing `--json` is stripped (it only affects output
@@ -20,6 +21,9 @@ pub fn normalize(args: Vec<String>) -> Result<Vec<String>> {
     // Strip trailing --json (output formatting flag, not a routing token)
     if result.last().is_some_and(|a| a == "--json") {
         result.pop();
+    }
+    if result.len() >= 2 && result[0] == "resource" && result[1] == "scan" {
+        result[0] = "resource-usage".to_owned();
     }
     // Normalize state get/set --collection into positional
     if result.len() >= 2 && result[0] == "state" {
@@ -191,6 +195,19 @@ mod tests {
     use super::*;
     use crate::contracts::conversation_protocol::CONVERSATION_PROTOCOL_METHODS;
     use crate::ffi::commands::admit_cli_command;
+
+    #[test]
+    fn resource_scan_alias_admits_the_canonical_resource_usage_route() {
+        let args = normalize(
+            ["resource", "scan", "--json"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        )
+        .expect("resource scan alias must normalize");
+        assert_eq!(args, vec!["resource-usage", "scan"]);
+        assert!(admit_cli_command(args).is_ok());
+    }
 
     fn admitted(method: &str, params: &str) -> AdmittedCommand {
         admit_cli_command(

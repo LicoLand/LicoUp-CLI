@@ -67,3 +67,16 @@ fn serve_help_is_available_without_opening_data_home() {
         "serve help must not initialize its data home"
     );
 }
+
+#[test]
+fn resource_scan_alias_returns_json_from_isolated_data_home() {
+    let (output, _home) = run_with_isolated_home(&["resource", "scan", "--json"]);
+
+    assert!(
+        output.status.success(),
+        "resource scan failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice::<serde_json::Value>(&output.stdout)
+        .expect("resource scan --json must print valid JSON");
+}

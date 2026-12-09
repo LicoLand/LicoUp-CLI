@@ -2484,7 +2484,7 @@ fn build_command_table() -> CommandTable {
         constraints: &[],
         cardinality: CommandCardinality::Options,
         handler: resource_usage::handle_resource_usage_scan,
-        help: "",
+        help: "Short alias: `resource scan`",
     });
     table.register_command(CommandSpec {
         source_module: "client_update.rs",
