@@ -27,29 +27,18 @@ fn windows_default_config_paths_use_appdata_not_macos_application_support() {
     let home = windows_test_path("C:", &["Profile", "lico"]);
     let app_data = home.join("AppData").join("Roaming");
     let code = default_config_path_for_platform("code", "windows", &home, &app_data).unwrap();
-    let cursor = default_config_path_for_platform("cursor", "windows", &home, &app_data).unwrap();
     let opencode =
         default_config_path_for_platform("opencode", "windows", &home, &app_data).unwrap();
     let kilo = default_config_path_for_platform("kilo-code", "windows", &home, &app_data).unwrap();
     let codex = default_config_path_for_platform("codex", "windows", &home, &app_data).unwrap();
 
-    for path in [&code, &cursor, &opencode, &kilo] {
+    for path in [&code, &opencode, &kilo] {
         let display = path.to_string_lossy();
         assert!(display.contains("AppData"));
         assert!(!display.contains("Library"));
         assert!(!display.contains("Application Support"));
     }
     assert!(code.ends_with(Path::new("Code").join("User").join("settings.json")));
-    assert!(
-        cursor.ends_with(
-            Path::new("Cursor")
-                .join("User")
-                .join("globalStorage")
-                .join("saoudrizwan.claude-dev")
-                .join("settings")
-                .join("cline_mcp_settings.json")
-        )
-    );
     assert!(opencode.ends_with(Path::new("opencode").join("opencode.jsonc")));
     assert!(kilo.ends_with(Path::new("kilo").join("kilo.json")));
     assert_eq!(codex, home.join(".codex").join("config.toml"));
@@ -59,35 +48,17 @@ fn windows_default_config_paths_use_appdata_not_macos_application_support() {
 fn windows_directory_detection_preserves_the_resolved_appdata_root() {
     let home = temp_test_dir("windows-appdata-detection");
     let app_data = home.join("AppData").join("Roaming");
-    let cursor_state = app_data.join("Cursor");
-    fs::create_dir_all(&cursor_state).unwrap();
+    let kilo_state = app_data
+        .join("Code")
+        .join("User")
+        .join("globalStorage")
+        .join("kilocode.kilo-code");
+    fs::create_dir_all(&kilo_state).unwrap();
 
     assert_eq!(
-        default_detection_path_for_platform("cursor", "windows", &home, &app_data),
-        Some(cursor_state)
+        default_detection_path_for_platform("kilo-code", "windows", &home, &app_data),
+        Some(kilo_state)
     );
-}
-
-#[test]
-fn cursor_detection_keeps_desktop_state_and_acp_cli_candidates_separate() {
-    let home = temp_test_dir("cursor-persistent-detection");
-    let app_data = home.join("Library").join("Application Support");
-    let cursor_state = app_data.join("Cursor");
-    fs::create_dir_all(&cursor_state).unwrap();
-
-    assert!(
-        default_detection_paths_for_platform("cursor", "macos", &home, &app_data)
-            .contains(&cursor_state)
-    );
-    assert_eq!(
-        default_detection_path_for_platform("cursor", "macos", &home, &app_data),
-        None
-    );
-    let cursor = target_def("cursor").unwrap();
-    assert_eq!(cursor.label, "Cursor CLI");
-    assert_eq!(cursor.binary_names, &["cursor-agent", "cursor"]);
-    assert!(!cursor.process_names.contains(&"agent"));
-    assert!(cursor.process_names.contains(&"cursor"));
 }
 
 #[test]

@@ -215,14 +215,12 @@ mod tests {
                 .label,
             "Codex CLI"
         );
-        assert_eq!(
-            supported
-                .iter()
-                .find(|entry| entry.id == "cursor")
-                .unwrap()
-                .label,
-            "Cursor CLI"
-        );
+        // Retired agents never resurface in the supported catalog, while the
+        // scan-driven desktop lanes the compatibility list owns do.
+        assert!(!supported.iter().any(|entry| entry.id == "cursor"));
+        assert!(!supported.iter().any(|entry| entry.id == "lico-agent"));
+        assert!(supported.iter().any(|entry| entry.id == "devin"));
+        assert!(supported.iter().any(|entry| entry.id == "factory"));
     }
 
     #[test]

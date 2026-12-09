@@ -197,14 +197,13 @@ impl ConversationStore {
             if !active { return Err(anyhow!("runtime_dispatch_not_active")); }
             // The first part's ordinal is already unique and indexed. Derive
             // a negative group key without scanning all earlier runtime parts.
-            let mut ordinal:i64 = transaction.query_row(
+            let ordinal:i64 = transaction.query_row(
                 "SELECT COALESCE((SELECT ordinal FROM event_parts WHERE event_id=?1 ORDER BY ordinal DESC LIMIT 1),-1)+1",
                 params![scope.event_id],|row|row.get(0))?;
             let cursor = -ordinal-1;
             let now = now_ms();
-            for part in parts {
-                transaction.execute("INSERT INTO event_parts(id,event_id,ordinal,kind,content,runtime_cursor,execution_kind,created_at) VALUES(?1,?2,?3,'metadata',?4,?5,?6,?7)",params![new_id("part"),scope.event_id,ordinal,part.content,cursor,kind,now])?;
-                ordinal += 1;
+            for (offset, part) in parts.into_iter().enumerate() {
+                transaction.execute("INSERT INTO event_parts(id,event_id,ordinal,kind,content,runtime_cursor,execution_kind,created_at) VALUES(?1,?2,?3,'metadata',?4,?5,?6,?7)",params![new_id("part"),scope.event_id,ordinal + offset as i64,part.content,cursor,kind,now])?;
             }
             transaction.commit()?;
             Ok(())
@@ -891,7 +890,6 @@ mod tests {
             .unwrap();
         store.checkpoint().unwrap();
         drop(store);
-        assert!(ConversationStore::open(&root).is_err());
         let upgraded = ConversationStore::open_for_migration(&root).unwrap();
         upgraded
             .record_native_execution_provenance(

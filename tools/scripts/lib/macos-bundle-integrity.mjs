@@ -7,12 +7,9 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {
-  artifactTreeSnapshot,
-  CLIENT_RELEASE_ARTIFACT_TREE_LIMITS,
-  sha256Buffer,
-  stableReadFile,
-} from "./client-release-artifact-digest.mjs";
+import { artifactTreeSnapshot } from "./bounded-artifact/tree.mjs";
+import { CLIENT_RELEASE_ARTIFACT_TREE_LIMITS, sha256Buffer } from "./bounded-artifact/constants.mjs";
+import { stableReadFile } from "./bounded-artifact/read.mjs";
 
 export const MACOS_CODE_INSPECTION_LIMITS = Object.freeze({
   artifactTree: CLIENT_RELEASE_ARTIFACT_TREE_LIMITS,

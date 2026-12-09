@@ -97,6 +97,7 @@ fn recover_private_lock_marker(path: &Path) -> Result<()> {
         .open(path)
         .map_err(|_| anyhow!("private lock file could not be opened: {}", path.display()))?;
     validation::validate_open_state_marker(path, &file)?;
+    ensure_unshared_lock_file(&file)?;
     file.seek(SeekFrom::Start(0))?;
     let mut content = Vec::new();
     Read::by_ref(&mut file)
@@ -113,6 +114,43 @@ fn recover_private_lock_marker(path: &Path) -> Result<()> {
     file.write_all(policy::PRIVATE_LOCK_MARKER)?;
     file.set_len(policy::PRIVATE_LOCK_MARKER.len() as u64)?;
     sync::file(&mut file)
+}
+
+/// Recovery rewrites and truncates the opened file in place, so the file must
+/// answer to exactly this one name: each additional hard link would carry the
+/// marker rewrite into another private file's contents.
+fn ensure_unshared_lock_file(file: &fs::File) -> Result<()> {
+    #[cfg(unix)]
+    let links = {
+        use std::os::unix::fs::MetadataExt;
+        file.metadata()?.nlink()
+    };
+    #[cfg(windows)]
+    let links = {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        let mut information: BY_HANDLE_FILE_INFORMATION = unsafe {
+            // SAFETY: a zeroed BY_HANDLE_FILE_INFORMATION is a valid initial
+            // value for the out-parameter below.
+            std::mem::zeroed()
+        };
+        let result = unsafe {
+            // SAFETY: `file` owns a live handle and `information` is a
+            // correctly sized, writable out-parameter.
+            GetFileInformationByHandle(file.as_raw_handle(), &mut information)
+        };
+        ensure!(result != 0, "private lock file identity could not be read");
+        u64::from(information.nNumberOfLinks)
+    };
+    #[cfg(not(any(unix, windows)))]
+    let links = {
+        let _ = file;
+        1
+    };
+    ensure!(links == 1, "private lock file is linked to another name");
+    Ok(())
 }
 
 #[cfg(unix)]

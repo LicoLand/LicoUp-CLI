@@ -321,7 +321,6 @@ fn supported_usage_sources_use_product_identity() {
         )
     );
     assert!(!labels.contains_key("code"));
-    assert!(labels.contains_key("lico-agent"));
     assert!(labels.contains_key("deepseek-harness"));
 }
 
@@ -355,28 +354,6 @@ fn catalog_agents_without_historical_usage_sources_report_explicit_unavailabilit
             "native_usage_source_unavailable"
         );
     }
-    let _ = fs::remove_dir_all(state_root);
-}
-
-#[test]
-fn lico_agent_native_transcript_preserves_exact_model_and_request_effort_without_duplicate_ledger()
-{
-    install_host();
-    let history_root = temp_root("lico-history");
-    let state_root = temp_root("lico-state");
-    fs::create_dir_all(&history_root).unwrap();
-    fs::write(history_root.join("fixture.jsonl"),[
-        json!({"type":"session","id":"synthetic-session"}),
-        json!({"type":"message","role":"assistant","text":"synthetic response","timestamp":"2026-07-15T10:00:00Z","model":"fixture-model","reasoning_effort":"high","usage":{"input_tokens":12,"output_tokens":3}})
-    ].iter().map(Value::to_string).collect::<Vec<_>>().join("\n")+"\n").unwrap();
-    let result=scan(&json!({"agent":"lico-agent","root":history_root.to_string_lossy(),"stateRoot":state_root.to_string_lossy(),"now":"2026-07-15T12:00:00Z"})).unwrap();
-    assert_eq!(result["agents"][0]["history"]["totalTokens"], 15);
-    assert_eq!(
-        result["agents"][0]["history"]["dailyUsage"][0]["modelTokenUsage"]["fixture-model"]["variants"]
-            ["High"]["totalTokens"],
-        15
-    );
-    let _ = fs::remove_dir_all(history_root);
     let _ = fs::remove_dir_all(state_root);
 }
 

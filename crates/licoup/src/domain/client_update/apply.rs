@@ -22,7 +22,7 @@
 //! Holding is not completing. On abort the barrier is released here, because
 //! ownership never left this process. On success ownership passes to the
 //! candidate, and the barrier is retired by the admission of the switched-to
-//! client (`domain::client_state_migration`), which is the only point that can
+//! client (`domain::product_identity`), which is the only point that can
 //! state the replacement finished.
 
 use anyhow::Result;

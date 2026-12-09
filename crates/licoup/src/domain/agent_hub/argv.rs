@@ -72,9 +72,12 @@ impl ArgvRunner for ProcessArgvRunner {
 }
 
 #[cfg(test)]
+pub type RecordedCommand = (String, Vec<String>);
+
+#[cfg(test)]
 #[derive(Clone, Debug, Default)]
 pub struct RecordingArgvRunner {
-    pub commands: std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<String>)>>>,
+    pub commands: std::sync::Arc<std::sync::Mutex<Vec<RecordedCommand>>>,
     pub status: i32,
 }
 
@@ -143,7 +146,7 @@ pub fn validate_program_args(program: &str, args: &[String], kind: ArgvKind) -> 
         ensure!(
             !args
                 .iter()
-                .any(|arg| arg == "-c" || arg == "/c" || arg == "-Command" || arg == "-c"),
+                .any(|arg| arg == "-c" || arg == "/c" || arg == "-Command"),
             "argv_forbidden"
         );
         ensure!(

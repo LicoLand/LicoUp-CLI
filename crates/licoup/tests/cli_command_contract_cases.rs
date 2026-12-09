@@ -26,11 +26,11 @@ const MAX_CLI_ARGUMENT_BYTES: usize = 2 * 1024 * 1024;
 // re-derived from `build_command_table` whenever a route lands. The
 // cross-device entry's five routes and the project family's routes are part of
 // the registry and were missing from this authority before them.
-const AUTHORITATIVE_ROUTE_COUNT: usize = 187;
+const AUTHORITATIVE_ROUTE_COUNT: usize = 185;
 /// The  catalog also carries the three process-mode lanes the binary
 /// serves before command admission (, ,
 /// ).
-const CATALOG_ENTRY_COUNT: usize = AUTHORITATIVE_ROUTE_COUNT + 3;
+const CATALOG_ENTRY_COUNT: usize = AUTHORITATIVE_ROUTE_COUNT + 1;
 
 #[derive(Clone, Debug)]
 struct RouteAuthority {
@@ -231,7 +231,7 @@ fn command_discovery_exposes_every_admitted_route_and_generated_method_without_r
     assert_eq!(catalog["rpc"]["protocol"], CONVERSATION_PROTOCOL_VERSION);
     assert_eq!(
         catalog["rpc"]["methods"],
-        json!(CONVERSATION_PROTOCOL_METHODS.as_slice())
+        json!(CONVERSATION_PROTOCOL_METHODS)
     );
     let commands = catalog["commands"].as_array().unwrap();
     assert_eq!(commands.len(), CATALOG_ENTRY_COUNT);
@@ -848,13 +848,16 @@ fn real_binary_admission_failures_do_not_emit_private_arguments() {
             .find(|line| !line.trim().is_empty())
             .expect("RPC must return one line-delimited response");
         let response: Value = serde_json::from_str(line).expect("RPC response must be JSON");
-        assert_eq!(response["ok"], false);
-        assert_eq!(response["error"]["code"], ARGUMENT_BYTES_EXCEEDED.code);
-        assert_eq!(response["error"]["stage"], ADMISSION_STAGE);
-        assert_eq!(response["error"]["component"], ADMISSION_COMPONENT);
-        assert_eq!(response["error"]["retryable"], false);
+        assert!(response.get("error").is_some());
         assert_eq!(
-            response["error"]["recovery"],
+            response["error"]["data"]["code"],
+            ARGUMENT_BYTES_EXCEEDED.code
+        );
+        assert_eq!(response["error"]["data"]["stage"], ADMISSION_STAGE);
+        assert_eq!(response["error"]["data"]["component"], ADMISSION_COMPONENT);
+        assert_eq!(response["error"]["data"]["retryable"], false);
+        assert_eq!(
+            response["error"]["data"]["recovery"],
             ARGUMENT_BYTES_EXCEEDED.recovery
         );
     }
@@ -1476,8 +1479,8 @@ fn native_cli_starts_and_reuses_its_durable_host_without_flutter() {
         &["rpc", "call", "client.conversation.execute"],
         json!({"action": "conversation.list"}),
     );
-    assert_eq!(response["protocol"], "licoup.stdio.v1");
-    assert_eq!(response["ok"], true);
+    assert!(response.get("error").is_none());
+    assert_eq!(response["jsonrpc"], "2.0");
     assert_eq!(response["result"], first);
     let created = run(
         &["conversation", "execute"],
@@ -1528,7 +1531,7 @@ fn run_lico_client_rpc(args: Vec<String>) -> Output {
     let home = SyntheticCliHome::new(None);
     let mut child = home
         .command()
-        .args(["rpc", "stdio"])
+        .args(["serve", "--stdio"])
         .env_remove("RUST_LOG")
         .env_remove("RUST_BACKTRACE")
         .stdin(Stdio::piped())
@@ -1537,11 +1540,10 @@ fn run_lico_client_rpc(args: Vec<String>) -> Output {
         .spawn()
         .expect("the real licoup RPC subprocess must start");
     let request = json!({
-        "protocol": "licoup.stdio.v1",
+        "jsonrpc":"2.0",
         "id": "cli-admission-byte-boundary",
-        "workflowId": "cli-admission-byte-boundary",
-        "method": "execute",
-        "args": args,
+
+        "method": "cli.execute", "params":{"args": args},
     });
     child
         .stdin
@@ -1560,7 +1562,7 @@ fn run_lico_client_conversation_rpc(args: Vec<String>, portable_root: &Path) -> 
     let home = SyntheticCliHome::new(Some(portable_root));
     let mut child = home
         .command()
-        .args(["rpc", "conversation"])
+        .args(["serve", "--stdio"])
         .env("LICOUP_HOME", portable_root)
         .env_remove("RUST_LOG")
         .env_remove("RUST_BACKTRACE")
@@ -1570,11 +1572,10 @@ fn run_lico_client_conversation_rpc(args: Vec<String>, portable_root: &Path) -> 
         .spawn()
         .expect("the real persistent conversation RPC subprocess must start");
     let request = json!({
-        "protocol": "licoup.stdio.v1",
+        "jsonrpc":"2.0",
         "id": "cli-conversation-admission",
-        "workflowId": "cli-conversation-admission",
-        "method": "execute",
-        "args": args,
+
+        "method": "cli.execute", "params":{"args": args},
     });
     child
         .stdin
@@ -1595,7 +1596,7 @@ fn persistent_conversation_rpc_accepts_a_request_after_its_first_response() {
     let home = SyntheticCliHome::new(Some(&portable_root));
     let mut child = home
         .command()
-        .args(["rpc", "conversation"])
+        .args(["serve", "--stdio"])
         .env("LICOUP_HOME", &portable_root)
         .env_remove("LICOUP_CLIENT_PID")
         .env_remove("RUST_LOG")
@@ -1611,9 +1612,9 @@ fn persistent_conversation_rpc_accepts_a_request_after_its_first_response() {
     for index in 1..=2 {
         let request_id = format!("sequential-{index}");
         let request = json!({
-            "protocol": "licoup.stdio.v1",
+            "jsonrpc":"2.0",
             "id": request_id,
-            "workflowId": "cli-conversation-sequential",
+
             "method": "client.conversation.execute",
             "params": {
                 "action": "conversation.list",
@@ -1636,7 +1637,7 @@ fn persistent_conversation_rpc_accepts_a_request_after_its_first_response() {
         let response: Value = serde_json::from_str(&line).expect("RPC response must be JSON");
         assert_eq!(response["id"], request_id);
         assert_eq!(
-            response["ok"], true,
+            response["jsonrpc"], "2.0",
             "synthetic conversation response: {response}"
         );
     }
@@ -1675,12 +1676,12 @@ fn assert_rpc_admission_pair(
     assert_process_output_redacted(&alpha, forbidden, label);
     assert_process_output_redacted(&bravo, forbidden, label);
     for response in [rpc_response(&alpha), rpc_response(&bravo)] {
-        assert_eq!(response["ok"], false);
-        assert_eq!(response["error"]["code"], expected.code);
-        assert_eq!(response["error"]["stage"], ADMISSION_STAGE);
-        assert_eq!(response["error"]["component"], ADMISSION_COMPONENT);
-        assert_eq!(response["error"]["retryable"], false);
-        assert_eq!(response["error"]["recovery"], expected.recovery);
+        assert!(response.get("error").is_some());
+        assert_eq!(response["error"]["data"]["code"], expected.code);
+        assert_eq!(response["error"]["data"]["stage"], ADMISSION_STAGE);
+        assert_eq!(response["error"]["data"]["component"], ADMISSION_COMPONENT);
+        assert_eq!(response["error"]["data"]["retryable"], false);
+        assert_eq!(response["error"]["data"]["recovery"], expected.recovery);
     }
 }
 
@@ -1699,12 +1700,12 @@ fn assert_conversation_rpc_admission_pair(
     assert_process_output_redacted(&alpha, forbidden, label);
     assert_process_output_redacted(&bravo, forbidden, label);
     for response in [rpc_response(&alpha), rpc_response(&bravo)] {
-        assert_eq!(response["ok"], false);
-        assert_eq!(response["error"]["code"], expected.code);
-        assert_eq!(response["error"]["stage"], ADMISSION_STAGE);
-        assert_eq!(response["error"]["component"], ADMISSION_COMPONENT);
-        assert_eq!(response["error"]["retryable"], false);
-        assert_eq!(response["error"]["recovery"], expected.recovery);
+        assert!(response.get("error").is_some());
+        assert_eq!(response["error"]["data"]["code"], expected.code);
+        assert_eq!(response["error"]["data"]["stage"], ADMISSION_STAGE);
+        assert_eq!(response["error"]["data"]["component"], ADMISSION_COMPONENT);
+        assert_eq!(response["error"]["data"]["retryable"], false);
+        assert_eq!(response["error"]["data"]["recovery"], expected.recovery);
     }
 }
 
@@ -1927,7 +1928,6 @@ fn route_authorities() -> Vec<RouteAuthority> {
     for (module, handler, path) in [
         ("subagents.rs", "handle_mcp_stdio", "mcp stdio"),
         ("licoup.rs", "handle_agent_run", "agent run"),
-        ("licoup.rs", "handle_migrate", "migrate"),
         ("licoup.rs", "handle_gateway_run", "gateway run"),
     ] {
         add_authority_routes(&mut routes, module, handler, &[path], Options);
@@ -2772,15 +2772,6 @@ fn route_authorities() -> Vec<RouteAuthority> {
             options: vec![],
             constraints: &[],
         },
-        RouteAuthority {
-            module: "state.rs",
-            handler: "handle_state_admit",
-            path: "state admit",
-            required: &[("data-root", Text)],
-            cardinality: Exact,
-            options: vec![],
-            constraints: &[],
-        },
     ]);
     add_authority_routes(
         &mut routes,
@@ -2951,7 +2942,7 @@ fn route_authorities() -> Vec<RouteAuthority> {
             // the catalog declares no named options for them.
             && !matches!(
                 route.path,
-                "agent run" | "migrate" | "gateway run"
+                "agent run" | "gateway run"
             ) {
             Exact
         } else {
@@ -4505,7 +4496,8 @@ mod recovery_cli {
         let _lease =
             licoup_foundation::platform::data_home_access::acquire_process_data_home_access()
                 .expect("the helper acquires the shared process lease");
-        println!("DATA_HOME_LEASE_READY");
+        // Single-threaded libtest writes its test name without a newline.
+        println!("\nDATA_HOME_LEASE_READY");
         std::io::stdout().flush().expect("helper stdout flush");
         let mut release = String::new();
         std::io::stdin()

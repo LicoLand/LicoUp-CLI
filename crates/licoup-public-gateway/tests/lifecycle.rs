@@ -35,10 +35,10 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   const request = JSON.parse(line);
   let result = {callers:['fixture'],tools};
   function respond(result) {
-    process.stdout.write(JSON.stringify({protocol:'licoup.stdio.v1',id:request.id,workflowId:request.workflowId,ok:true,result})+'\n');
+    process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result:{exitCode:0,json:result}})+'\n');
   }
-  if (request.args[1] === 'execute') {
-    const call = JSON.parse(request.args[3]);
+  if (request.params.args[1] === 'execute') {
+    const call = JSON.parse(request.params.args[3]);
     result = {accepted:true,operation:call.name,state:fs.readFileSync(marker,'utf8')};
     if (call.name === 'lico_subagents_list' && fs.existsSync(path.join(root,'hold-list'))) {
       fs.writeFileSync(path.join(root,'list-started'),'yes');

@@ -45,12 +45,12 @@ pub const PACKAGED_RUNTIME_ADAPTER_IDS: &[&str] = &[
     "opencode",
     "copilot",
     "kilo-code",
-    "cursor",
     "hermes",
     "kimi-code",
     "pi",
-    "lico-agent",
     "deepseek-harness",
+    "devin",
+    "factory",
 ];
 
 // Every name the former `platform::runtime_adapters` path exposed to the host
@@ -123,23 +123,14 @@ pub fn compose_generated_instruction_delivery(
                 guidance: None,
             });
         }
-        // An Agent with no declared instruction policy is delivered the
-        // composed text unchanged. This is a behaviour seam, so it is gated on
-        // the feature rather than on `cfg(test)`: the host's own conversation
-        // suites drive it, and the host links this crate as a dependency, so a
-        // `cfg(test)` arm is compiled out of exactly the build that reads it —
-        // which is how this arm once turned two host suite failures into
-        // `runtime_instruction_policy_undeclared`.
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            return Ok(GeneratedInstructionDelivery {
-                text: format!("{guidance}\n\n{user_text}"),
-                field: None,
-                guidance: None,
-            });
-        }
-        #[cfg(not(any(test, feature = "test-support")))]
-        return Err("runtime_instruction_policy_undeclared");
+        // An Agent with no declared instruction policy still receives group
+        // guidance: the composed prefix is ordinary wire text for every
+        // transport, so an unregistered or custom Agent never fails a send.
+        return Ok(GeneratedInstructionDelivery {
+            text: format!("{guidance}\n\n{user_text}"),
+            field: None,
+            guidance: None,
+        });
     };
     let policy = match adapter {
         RuntimeAdapter::Codex => {
@@ -148,18 +139,17 @@ pub fn compose_generated_instruction_delivery(
         RuntimeAdapter::Cursor | RuntimeAdapter::Antigravity | RuntimeAdapter::DeepSeekHarness => {
             licoup_agent_runtime::InstructionPolicy::OrdinaryWirePrefix
         }
-        RuntimeAdapter::ClaudeCode
-        | RuntimeAdapter::Copilot
-        | RuntimeAdapter::Hermes
-        | RuntimeAdapter::KiloCode
-        | RuntimeAdapter::KimiCode
-        | RuntimeAdapter::OpenClaw
-        | RuntimeAdapter::OpenCode => {
+        RuntimeAdapter::ClaudeCode | RuntimeAdapter::KiloCode | RuntimeAdapter::OpenCode => {
             licoup_agent_runtime::InstructionPolicy::NativePrivateInstructions
         }
-        RuntimeAdapter::Pi | RuntimeAdapter::LicoAgent => {
-            return Err("runtime_instruction_policy_unavailable");
-        }
+        RuntimeAdapter::Copilot
+        | RuntimeAdapter::Hermes
+        | RuntimeAdapter::KimiCode
+        | RuntimeAdapter::OpenClaw
+        | RuntimeAdapter::Pi
+        | RuntimeAdapter::LicoAgent
+        | RuntimeAdapter::Devin
+        | RuntimeAdapter::Factory => licoup_agent_runtime::InstructionPolicy::OrdinaryWirePrefix,
     };
     Ok(match policy {
         licoup_agent_runtime::InstructionPolicy::NativeDeveloperInstructions => {
@@ -184,4 +174,85 @@ pub fn compose_generated_instruction_delivery(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RuntimeAdapter, adapter_for_agent_public, compose_generated_instruction_delivery};
+
+    #[test]
+    fn acp_and_non_native_adapters_never_receive_private_instructions() {
+        let ids = [
+            "antigravity",
+            "claude-code",
+            "codex",
+            "copilot",
+            "cursor",
+            "hermes",
+            "kilo-code",
+            "kimi-code",
+            "openclaw",
+            "opencode",
+            "pi",
+            "lico-agent",
+            "deepseek-harness",
+            "devin",
+            "factory",
+        ];
+        for id in ids {
+            assert!(adapter_for_agent_public(id).is_some(), "{id}");
+        }
+        let forbidden = [
+            RuntimeAdapter::Copilot,
+            RuntimeAdapter::Hermes,
+            RuntimeAdapter::KimiCode,
+            RuntimeAdapter::OpenClaw,
+            RuntimeAdapter::Pi,
+            RuntimeAdapter::LicoAgent,
+            RuntimeAdapter::Cursor,
+            RuntimeAdapter::Antigravity,
+            RuntimeAdapter::DeepSeekHarness,
+            RuntimeAdapter::Devin,
+            RuntimeAdapter::Factory,
+        ];
+        for adapter in forbidden {
+            let id = adapter.id();
+            let delivery =
+                compose_generated_instruction_delivery(id, "do the work", Some("guidance"))
+                    .expect("every declared adapter delivers guidance");
+            assert_ne!(
+                delivery.field,
+                Some("privateInstructions"),
+                "{id} must not claim a privateInstructions channel"
+            );
+            assert_eq!(delivery.field, None, "{id} delivers an ordinary prefix");
+            assert_eq!(delivery.text, "guidance\n\ndo the work", "{id}");
+        }
+        for (id, field) in [
+            ("claude-code", Some("privateInstructions")),
+            ("kilo-code", Some("privateInstructions")),
+            ("opencode", Some("privateInstructions")),
+            ("codex", Some("developerInstructions")),
+        ] {
+            let delivery =
+                compose_generated_instruction_delivery(id, "do the work", Some("guidance"))
+                    .expect("native instruction adapters deliver guidance");
+            assert_eq!(delivery.field, field, "{id}");
+        }
+    }
+
+    #[test]
+    fn unknown_and_custom_agents_receive_an_ordinary_wire_prefix() {
+        for id in ["devin", "custom-unregistered-agent"] {
+            let delivery =
+                compose_generated_instruction_delivery(id, "do the work", Some("guidance"))
+                    .expect("unknown agents must not crash on group guidance");
+            assert_eq!(delivery.field, None);
+            assert_eq!(delivery.text, "guidance\n\ndo the work");
+        }
+        let plain = compose_generated_instruction_delivery("codex", "do the work", None)
+            .expect("missing guidance passes text through");
+        assert_eq!(plain.text, "do the work");
+        assert_eq!(plain.field, None);
+    }
 }

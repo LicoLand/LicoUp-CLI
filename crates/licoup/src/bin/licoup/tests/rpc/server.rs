@@ -19,13 +19,12 @@ fn rpc_output(bytes: Vec<u8>) -> Vec<Value> {
         .collect()
 }
 
-fn execute_request(id: &str, workflow_id: &str, args: &[&str]) -> Value {
+fn execute_request(id: &str, _workflow_id: &str, args: &[&str]) -> Value {
     json!({
-        "protocol": STDIO_RPC_PROTOCOL,
+        "jsonrpc": "2.0",
         "id": id,
-        "workflowId": workflow_id,
-        "method": "execute",
-        "args": args,
+        "method": "cli.execute",
+        "params": {"args": args},
     })
 }
 
@@ -36,9 +35,8 @@ fn stdio_rpc_frames_results_errors_and_shutdown() {
         execute_request("request-1", "workflow-1", &["ok"]),
         execute_request("request-2", "workflow-1", &["fail"]),
         json!({
-            "protocol": STDIO_RPC_PROTOCOL,
+            "jsonrpc": "2.0",
             "id": "request-3",
-            "workflowId": "workflow-1",
             "method": "shutdown",
         }),
     ]);
@@ -52,8 +50,8 @@ fn stdio_rpc_frames_results_errors_and_shutdown() {
 
     let frames = rpc_output(output);
     assert_eq!(frames.len(), 3);
-    assert_eq!(frames[0]["result"]["status"], "ok");
-    assert_eq!(frames[1]["error"]["code"], "command_failed");
+    assert_eq!(frames[0]["result"]["json"]["status"], "ok");
+    assert_eq!(frames[1]["error"]["data"]["code"], "command_failed");
     assert!(!frames[1].to_string().contains("sensitive internal failure"));
     assert_eq!(frames[2]["result"]["status"], "shutdown");
 }
@@ -61,13 +59,14 @@ fn stdio_rpc_frames_results_errors_and_shutdown() {
 #[test]
 fn stdio_rpc_rejects_cross_workflow_requests_and_continues() {
     let _serial = claude_process_local_test_lock::lock_claude_process_local_tests();
+    // JSON-RPC 2.0 carries no workflow binding: every request is independent
+    // and the loop keeps serving after each one.
     let input = rpc_input(&[
         execute_request("request-1", "workflow-1", &["ok"]),
         execute_request("request-2", "workflow-2", &["ok"]),
         json!({
-            "protocol": STDIO_RPC_PROTOCOL,
+            "jsonrpc": "2.0",
             "id": "request-3",
-            "workflowId": "workflow-1",
             "method": "shutdown",
         }),
     ]);
@@ -80,9 +79,9 @@ fn stdio_rpc_rejects_cross_workflow_requests_and_continues() {
 
     let frames = rpc_output(output);
     assert_eq!(frames.len(), 3);
-    assert_eq!(frames[1]["workflowId"], "workflow-2");
-    assert_eq!(frames[1]["error"]["code"], "workflow_mismatch");
-    assert_eq!(frames[2]["ok"], true);
+    assert_eq!(frames[0]["result"]["json"]["status"], "ok");
+    assert_eq!(frames[1]["result"]["json"]["status"], "ok");
+    assert_eq!(frames[2]["result"]["status"], "shutdown");
 }
 
 #[test]
@@ -100,7 +99,10 @@ fn stdio_rpc_rejects_streaming_execute_without_invoking_the_command() {
 
     let frames = rpc_output(output);
     assert_eq!(frames.len(), 1);
-    assert_eq!(frames[0]["error"]["code"], "streaming_command_unsupported");
+    assert_eq!(
+        frames[0]["error"]["data"]["code"],
+        "streaming_command_unsupported"
+    );
 }
 
 #[test]
@@ -116,7 +118,10 @@ fn stdio_rpc_rejects_nested_native_calls_without_writing_outside_its_frames() {
     .unwrap();
     let frames = rpc_output(output);
     assert_eq!(frames.len(), 1);
-    assert_eq!(frames[0]["error"]["code"], "streaming_command_unsupported");
+    assert_eq!(
+        frames[0]["error"]["data"]["code"],
+        "streaming_command_unsupported"
+    );
 }
 
 #[test]
@@ -124,9 +129,8 @@ fn ordinary_stdio_rpc_rejects_every_conversation_dispatch_entry_point() {
     let _serial = claude_process_local_test_lock::lock_claude_process_local_tests();
     let input = rpc_input(&[
         json!({
-            "protocol": STDIO_RPC_PROTOCOL,
+            "jsonrpc": "2.0",
             "id": "request-1",
-            "workflowId": "workflow-1",
             "method": "agent.conversation.send",
             "params": {"agent": "synthetic", "text": "private"},
         }),
@@ -141,9 +145,8 @@ fn ordinary_stdio_rpc_rejects_every_conversation_dispatch_entry_point() {
             &["conversation", "execute", "--stdin-json", "{}"],
         ),
         json!({
-            "protocol": STDIO_RPC_PROTOCOL,
+            "jsonrpc": "2.0",
             "id": "request-4",
-            "workflowId": "workflow-1",
             "method": "client.conversation.execute",
             "params": {
                 "action": "conversation.dispatch.after-post",
@@ -154,9 +157,8 @@ fn ordinary_stdio_rpc_rejects_every_conversation_dispatch_entry_point() {
             },
         }),
         json!({
-            "protocol": STDIO_RPC_PROTOCOL,
+            "jsonrpc": "2.0",
             "id": "request-5",
-            "workflowId": "workflow-1",
             "method": "strategy.execute",
             "params": {"action": "strategy.run.start"},
         }),
@@ -169,7 +171,7 @@ fn ordinary_stdio_rpc_rejects_every_conversation_dispatch_entry_point() {
     let frames = rpc_output(output);
     assert_eq!(frames.len(), 5);
     for frame in frames {
-        assert_eq!(frame["ok"], true);
+        assert!(frame.get("error").is_none(), "got {frame}");
         assert_eq!(
             frame["result"]["error"]["code"],
             "persistent_conversation_transport_required"
@@ -258,17 +260,17 @@ fn persistent_conversation_rpc_projects_admission_without_execute_fallback() {
     let frames = rpc_output(output);
     assert_eq!(frames.len(), 7);
     for frame in &frames[..4] {
-        assert_eq!(frame["error"]["code"], "cli_json_invalid");
-        assert_eq!(frame["error"]["stage"], "cli/admission");
-        assert_eq!(frame["error"]["component"], "native_cli");
+        assert_eq!(frame["error"]["data"]["code"], "cli_json_invalid");
+        assert_eq!(frame["error"]["data"]["stage"], "cli/admission");
+        assert_eq!(frame["error"]["data"]["component"], "native_cli");
     }
     assert_eq!(
         frames[4]["result"]["error"]["code"],
         "persistent_conversation_transport_required"
     );
-    assert_eq!(frames[5]["error"]["code"], "cli_json_invalid");
-    assert_eq!(frames[5]["error"]["stage"], "cli/admission");
-    assert_eq!(frames[5]["error"]["component"], "native_cli");
+    assert_eq!(frames[5]["error"]["data"]["code"], "cli_json_invalid");
+    assert_eq!(frames[5]["error"]["data"]["stage"], "cli/admission");
+    assert_eq!(frames[5]["error"]["data"]["component"], "native_cli");
     assert_eq!(
         frames[6]["result"]["error"]["code"],
         "persistent_conversation_transport_required"
@@ -283,27 +285,27 @@ fn stdio_rpc_executes_client_conversation_actions_on_the_bound_portable_root() {
     let portable = temp_cli_dir("client-conversation-rpc");
     let input = rpc_input(&[
         json!({
-            "protocol": STDIO_RPC_PROTOCOL,
+            "jsonrpc": "2.0",
             "id": "request-1",
-            "workflowId": "workflow-1",
             "method": "client.conversation.execute",
             "params": {"action": "conversation.list", "includeArchived": false},
-            "portableDataDir": portable.clone(),
         }),
         json!({
-            "protocol": STDIO_RPC_PROTOCOL,
+            "jsonrpc": "2.0",
             "id": "request-2",
-            "workflowId": "workflow-1",
             "method": "shutdown",
         }),
     ]);
-    let output = serve_stdio_rpc(input, Vec::new(), |_, _| {
-        panic!("structured client conversation must not reach execute")
-    })
-    .unwrap();
+    let output = {
+        let _root = PortableDataDirOverrideGuard::set(Some(portable.clone()));
+        serve_stdio_rpc(input, Vec::new(), |_, _| {
+            panic!("structured client conversation must not reach execute")
+        })
+        .unwrap()
+    };
 
     let frames = rpc_output(output);
-    assert_eq!(frames[0]["ok"], true);
+    assert!(frames[0].get("error").is_none(), "got {}", frames[0]);
     assert_eq!(frames[0]["result"]["ok"], true);
     let conversations = frames[0]["result"]["result"].as_array().unwrap();
     assert_eq!(
@@ -323,6 +325,49 @@ fn stdio_rpc_executes_client_conversation_actions_on_the_bound_portable_root() {
         conversations[0].get("updatedAtUnixMs").is_some(),
         "canonical Local projection keeps its recency fact"
     );
+    let _ = fs::remove_dir_all(portable);
+}
+
+#[test]
+fn stdio_rpc_targets_scan_reports_implemented_conversation_drivers() {
+    let _serial = claude_process_local_test_lock::lock_claude_process_local_tests();
+    let portable = temp_cli_dir("targets-scan-rpc");
+    let input = rpc_input(&[
+        json!({
+            "jsonrpc": "2.0",
+            "id": "request-scan",
+            "method": "targets.scan",
+            "params": {"targetIds": ["codex", "devin"]},
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": "request-shutdown",
+            "method": "shutdown",
+        }),
+    ]);
+    let output = {
+        let _root = PortableDataDirOverrideGuard::set(Some(portable.clone()));
+        serve_stdio_rpc(input, Vec::new(), |_, _| {
+            panic!("dedicated targets.scan must not reach execute")
+        })
+        .unwrap()
+    };
+
+    let frames = rpc_output(output);
+    let scan = frames
+        .iter()
+        .find(|frame| frame["id"] == "request-scan")
+        .expect("scan response frame");
+    assert!(scan.get("error").is_none(), "got {scan}");
+    assert_eq!(scan["result"]["ok"], true, "got {scan}");
+    let results = scan["result"]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2, "got {scan}");
+    for result in results {
+        assert_eq!(
+            result["candidate"]["adapterCapabilities"]["conversationDriver"], "implemented",
+            "every packaged adapter reports its implemented driver: {result}"
+        );
+    }
     let _ = fs::remove_dir_all(portable);
 }
 
@@ -392,9 +437,8 @@ fn persistent_rpc_dispatches_after_post_by_identity_and_returns_the_entry_handle
     let service = bind_conversation_runtime(service, &runtime, None);
     let input = rpc_input(&[
         json!({
-            "protocol": STDIO_RPC_PROTOCOL,
+            "jsonrpc": "2.0",
             "id": "request-1",
-            "workflowId": "workflow-1",
             "method": "client.conversation.execute",
             "params": {
                 "action": "conversation.message.post",
@@ -404,9 +448,8 @@ fn persistent_rpc_dispatches_after_post_by_identity_and_returns_the_entry_handle
             },
         }),
         json!({
-            "protocol": STDIO_RPC_PROTOCOL,
+            "jsonrpc": "2.0",
             "id": "request-2",
-            "workflowId": "workflow-1",
             "method": "shutdown",
         }),
     ]);
@@ -422,7 +465,7 @@ fn persistent_rpc_dispatches_after_post_by_identity_and_returns_the_entry_handle
     )
     .unwrap();
     let frames = rpc_output(output);
-    assert_eq!(frames[0]["ok"], true);
+    assert!(frames[0].get("error").is_none(), "got {}", frames[0]);
     let event_id = frames[0]["result"]["result"]["event"]["id"]
         .as_str()
         .expect("posted event id")
@@ -430,9 +473,8 @@ fn persistent_rpc_dispatches_after_post_by_identity_and_returns_the_entry_handle
 
     let dispatch_input = rpc_input(&[
         json!({
-            "protocol": STDIO_RPC_PROTOCOL,
+            "jsonrpc": "2.0",
             "id": "request-3",
-            "workflowId": "workflow-1",
             "method": "client.conversation.execute",
             "params": {
                 "action": "conversation.dispatch.after-post",
@@ -441,9 +483,8 @@ fn persistent_rpc_dispatches_after_post_by_identity_and_returns_the_entry_handle
             },
         }),
         json!({
-            "protocol": STDIO_RPC_PROTOCOL,
+            "jsonrpc": "2.0",
             "id": "request-4",
-            "workflowId": "workflow-1",
             "method": "shutdown",
         }),
     ]);
@@ -464,7 +505,10 @@ fn persistent_rpc_dispatches_after_post_by_identity_and_returns_the_entry_handle
         .iter()
         .find(|frame| frame["id"] == "request-3")
         .expect("dispatch response frame");
-    assert_eq!(dispatch_frame["ok"], true);
+    assert!(
+        dispatch_frame.get("error").is_none(),
+        "got {dispatch_frame}"
+    );
     let result = &dispatch_frame["result"]["result"];
     assert_eq!(result["dispatchPending"], true);
     let turns = result["turns"].as_array().expect("live turns");

@@ -64,6 +64,8 @@ licoup-agent-cursor.workspace = true
 # Node worker, while the extension host's binary route is completed by the
 # agent-execution port.
 licoup-agent-deepseek.workspace = true
+licoup-agent-devin.workspace = true
+licoup-agent-factory.workspace = true
 # Agent Context Operators: the ACOP codecs own persisted-session decoding
 # for every adapter backed by an a4aa store card. Local path deps during
 # development; the published versions replace them at release time.
@@ -189,7 +191,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.27", default-features = false, features = ["fs", "user", "signal", "socket"] }
+nix = { version = "0.27", default-features = false, features = ["fs", "user", "signal", "socket", "poll"] }
 
 [dev-dependencies]
 licoup-conversation = { workspace = true, features = ["test-counters"] }
@@ -202,9 +204,13 @@ licoup-agent-drivers = { workspace = true, features = ["test-support"] }
 # test build asks the package for the surface that arm is compiled behind —
 # exactly as it asks `licoup-agent-drivers` above for the reducer itself.
 licoup-agent-copilot = { workspace = true, features = ["test-support"] }
+# The Devin and Factory packages compile their replay arms behind the same
+# test-support surface, so the host's test build asks for it exactly as it
+# does for Copilot above.
+licoup-agent-devin = { workspace = true, features = ["test-support"] }
+licoup-agent-factory = { workspace = true, features = ["test-support"] }
 licoup-private-gateway.workspace = true
 licoup-foundation = { workspace = true, features = ["test-support"] }
-trybuild = { path = "../trybuild" }
 # Compressed DeepSeek Harness session fixtures: the decoder lives in the
 # agent package, and the tests stage real concatenated-frame artifacts.
 zstd.workspace = true

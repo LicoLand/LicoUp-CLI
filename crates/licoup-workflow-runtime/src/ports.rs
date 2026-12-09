@@ -1641,12 +1641,13 @@ mod port_stability {
         let _: fn(&UnavailableEffect) -> Vec<Value> = UnavailableEffect::runtime_descriptors;
         let _: fn(&UnavailableEffect, RuntimeKind, &str) -> Option<String> =
             UnavailableEffect::compatible_runtime_id;
-        let _: fn(&UnavailableEffect, &str, RuntimeKind, &str) -> Result<Arc<dyn ResolvedRuntime>> =
-            UnavailableEffect::resolve_runtime;
+        type ResolveRuntime =
+            fn(&UnavailableEffect, &str, RuntimeKind, &str) -> Result<Arc<dyn ResolvedRuntime>>;
+        let _: ResolveRuntime = UnavailableEffect::resolve_runtime;
         let _: fn(&UnavailableEffect, &str, &str, &str) -> Result<String> =
             UnavailableEffect::actor_fingerprint;
         let _: fn(&UnavailableEffect, &str) -> Result<()> = UnavailableEffect::admit_strategy_cwd;
-        let _: fn(
+        type ExecuteScript = fn(
             &UnavailableEffect,
             &RunCommand,
             &str,
@@ -1654,15 +1655,17 @@ mod port_stability {
             &Path,
             &Path,
             &mut StrategyEffectPermit,
-        ) -> Result<Value> = UnavailableEffect::execute_script;
-        let _: fn(
+        ) -> Result<Value>;
+        let _: ExecuteScript = UnavailableEffect::execute_script;
+        type ExecuteActor = fn(
             &UnavailableEffect,
             &RunCommand,
             &str,
             &BindingValue,
             &mut StrategyEffectPermit,
             Option<&str>,
-        ) -> Result<Value> = UnavailableEffect::execute_actor;
+        ) -> Result<Value>;
+        let _: ExecuteActor = UnavailableEffect::execute_actor;
         let _: fn(&UnavailableEffect, &Value) -> Value = UnavailableEffect::predecessor_locator;
         let _: fn(&UnavailableEffect, &str, &Value) -> Result<Value> =
             UnavailableEffect::dispatch_lane_operation;

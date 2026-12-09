@@ -44,21 +44,6 @@ fn install_recipes_load_with_unique_ids_and_adaptation_tags() {
         assert!(kinds.contains(&"winget") || agent.id == "hermes");
         assert!(kinds.contains(&"official-artifact") || agent.id == "pi");
     }
-    let cursor = registry
-        .agents
-        .iter()
-        .find(|agent| agent.id == "cursor")
-        .unwrap();
-    let cursor_kinds = cursor
-        .channels
-        .iter()
-        .map(|channel| channel.kind.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        cursor_kinds,
-        vec!["homebrew", "npm", "winget", "official-artifact"]
-    );
-    assert_eq!(cursor.binary_names, vec!["cursor-agent"]);
     let deepseek = registry
         .agents
         .iter()
@@ -103,7 +88,6 @@ fn warehouse_is_one_manifest_and_one_toml_per_agent() {
             .collect::<Vec<_>>(),
         vec![
             "codex.toml",
-            "cursor.toml",
             "opencode.toml",
             "claude-code.toml",
             "pi.toml",
@@ -120,7 +104,6 @@ fn warehouse_is_one_manifest_and_one_toml_per_agent() {
     for agent in &loaded.agents {
         let raw = match agent.id.as_str() {
             "codex" => include_str!("../../../../resources/agent-hub/codex.toml"),
-            "cursor" => include_str!("../../../../resources/agent-hub/cursor.toml"),
             "opencode" => include_str!("../../../../resources/agent-hub/opencode.toml"),
             "claude-code" => include_str!("../../../../resources/agent-hub/claude-code.toml"),
             "pi" => include_str!("../../../../resources/agent-hub/pi.toml"),
@@ -142,7 +125,6 @@ fn warehouse_is_one_manifest_and_one_toml_per_agent() {
 fn recipes_are_argv_only_official_https_and_never_pipe_to_shell() {
     let sources = [
         include_str!("../../../../resources/agent-hub/codex.toml"),
-        include_str!("../../../../resources/agent-hub/cursor.toml"),
         include_str!("../../../../resources/agent-hub/opencode.toml"),
         include_str!("../../../../resources/agent-hub/claude-code.toml"),
         include_str!("../../../../resources/agent-hub/pi.toml"),
@@ -198,8 +180,6 @@ fn each_desktop_os_selects_one_stable_channel_from_capability_snapshot() {
         ),
         ("linux", "x86_64", &["npm"][..], "codex", "npm"),
         ("macos", "aarch64", &[][..], "codex", "official-artifact"),
-        ("macos", "aarch64", &["homebrew"][..], "cursor", "homebrew"),
-        ("linux", "aarch64", &[][..], "cursor", "official-artifact"),
         (
             "macos",
             "aarch64",
@@ -269,39 +249,6 @@ fn each_desktop_os_selects_one_stable_channel_from_capability_snapshot() {
             "{agent_id} on {os} with {managers:?}"
         );
     }
-}
-
-#[test]
-fn cursor_npm_and_winget_are_data_but_never_selected() {
-    let registry = registry().unwrap();
-    let cursor = registry
-        .agents
-        .iter()
-        .find(|agent| agent.id == "cursor")
-        .unwrap();
-    let npm = cursor
-        .channels
-        .iter()
-        .find(|channel| channel.kind == "npm")
-        .unwrap();
-    let winget = cursor
-        .channels
-        .iter()
-        .find(|channel| channel.kind == "winget")
-        .unwrap();
-    assert!(!npm.selectable);
-    assert!(!winget.selectable);
-    let selected = selector::select_channel(
-        cursor,
-        &crate::domain::agent_hub::contract::PlatformInstallCapabilities {
-            os: "windows".to_string(),
-            architecture: "x86_64".to_string(),
-            managers: vec!["npm".to_string(), "winget".to_string()],
-            scan_generation: 1,
-        },
-    )
-    .unwrap();
-    assert_eq!(selected.channel.kind, "official-artifact");
 }
 
 #[test]
@@ -714,7 +661,7 @@ fn artifact_declarations_carry_only_verified_vendor_publication() {
 
     // No digest was observed for these vendors' staged artifact, so no channel
     // declares one and each stays refused with `artifact_integrity_undeclared`.
-    for agent_id in ["cursor", "claude-code", "antigravity", "hermes", "openclaw"] {
+    for agent_id in ["claude-code", "antigravity", "hermes", "openclaw"] {
         assert!(
             artifact(agent_id).integrity.is_none(),
             "{agent_id} must stay refused until its vendor publishes a digest for the staged artifact"

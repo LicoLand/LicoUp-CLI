@@ -21,17 +21,17 @@ use a4mp::{
 use fairliny_gateway::router::Router;
 use futures::channel::mpsc;
 use futures::executor::block_on;
-use futures::{SinkExt, StreamExt};
+use futures::{FutureExt, SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::net::TcpStream;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const MAX_IN_FLIGHT: usize = 16;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
 const MODEL_CATALOG_TIMEOUT: Duration = Duration::from_secs(15);
 const MODEL_CATALOG_TOTAL_TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_COALESCED_WRITE_BYTES: usize = 16 * 1024;
@@ -40,28 +40,33 @@ static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 
 /// Immutable policy selecting one shared outbound agent. Agents are keyed by
 /// this policy so warm traffic reuses a connection pool per policy while
-/// authorization headers and bodies remain strictly per-call values.
+/// authorization headers and bodies remain strictly per-call values. A `None`
+/// read/write deadline leaves the transfer unbounded at the transport layer:
+/// model POSTs are paid upstream work that must run to completion, so an
+/// arbitrary local deadline is never allowed to cut a viable stream short.
+/// Client cancellation, upstream failure, and process shutdown still end the
+/// forward and release the connection.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 struct GatewayAgentPolicy {
     connect_timeout: Duration,
-    read_timeout: Duration,
-    write_timeout: Duration,
+    read_timeout: Option<Duration>,
+    write_timeout: Option<Duration>,
 }
 
 impl GatewayAgentPolicy {
     fn forward_default() -> Self {
         Self {
             connect_timeout: CONNECT_TIMEOUT,
-            read_timeout: REQUEST_TIMEOUT,
-            write_timeout: REQUEST_TIMEOUT,
+            read_timeout: None,
+            write_timeout: None,
         }
     }
 
     fn model_catalog() -> Self {
         Self {
             connect_timeout: CONNECT_TIMEOUT,
-            read_timeout: MODEL_CATALOG_TIMEOUT,
-            write_timeout: MODEL_CATALOG_TIMEOUT,
+            read_timeout: Some(MODEL_CATALOG_TIMEOUT),
+            write_timeout: Some(MODEL_CATALOG_TIMEOUT),
         }
     }
 }
@@ -92,12 +97,16 @@ impl GatewayAgentPool {
 }
 
 fn build_agent(policy: GatewayAgentPolicy) -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    let mut builder = ureq::AgentBuilder::new()
         .redirects(0)
-        .timeout_connect(policy.connect_timeout)
-        .timeout_read(policy.read_timeout)
-        .timeout_write(policy.write_timeout)
-        .build()
+        .timeout_connect(policy.connect_timeout);
+    if let Some(read_timeout) = policy.read_timeout {
+        builder = builder.timeout_read(read_timeout);
+    }
+    if let Some(write_timeout) = policy.write_timeout {
+        builder = builder.timeout_write(write_timeout);
+    }
+    builder.build()
 }
 
 fn default_agents() -> &'static GatewayAgentPool {
@@ -126,6 +135,168 @@ pub enum GatewayExchange {
 }
 
 // ---------------------------------------------------------------------------
+// Request control wiring
+// ---------------------------------------------------------------------------
+
+/// Per-request process signals wired into upstream I/O control. The server's
+/// stop flag ends an in-flight forward so graceful shutdown can join its
+/// workers, and a client-socket close releases the worker whose upstream
+/// stalled. Both translate into the a4mp `RequestControl` cancel token —
+/// neither adds a deadline, so a healthy request still runs to completion.
+#[derive(Default)]
+pub struct GatewayRequestSignals {
+    pub stop: Option<Arc<AtomicBool>>,
+    /// A `try_clone` of the accepted client socket; the watcher only polls and
+    /// peeks it, so pending bytes stay for the next keep-alive request.
+    pub client: Option<TcpStream>,
+}
+
+/// Marks the armed watcher done when the exchange leaves scope.
+struct RequestWatchGuard {
+    finished: Arc<AtomicBool>,
+}
+
+impl Drop for RequestWatchGuard {
+    fn drop(&mut self) {
+        self.finished.store(true, Ordering::Release);
+    }
+}
+
+const REQUEST_WATCH_POLL_MS: i32 = 200;
+const REQUEST_WATCH_IDLE: Duration = Duration::from_millis(50);
+const CLIENT_PENDING_BACKOFF: Duration = Duration::from_millis(50);
+
+/// Arms one watcher per exchange that cancels `control` when the server stops
+/// or the client socket closes. `None` when no signal exists: the token then
+/// simply stays uncancellable, which is what callers without process signals
+/// (tests, tooling) need.
+fn arm_request_watch(
+    control: &RequestControl,
+    signals: &GatewayRequestSignals,
+) -> Option<RequestWatchGuard> {
+    let stop = signals.stop.clone();
+    let client = signals
+        .client
+        .as_ref()
+        .and_then(|stream| stream.try_clone().ok());
+    if stop.is_none() && client.is_none() {
+        return None;
+    }
+    let finished = Arc::new(AtomicBool::new(false));
+    let spawned = {
+        let control = control.clone();
+        let finished = Arc::clone(&finished);
+        std::thread::Builder::new()
+            .name("gateway-request-watch".into())
+            .spawn(move || watch_request(stop, client, control, finished))
+    };
+    spawned.ok().map(|_| RequestWatchGuard { finished })
+}
+
+#[cfg(unix)]
+fn watch_request(
+    stop: Option<Arc<AtomicBool>>,
+    client: Option<TcpStream>,
+    control: RequestControl,
+    finished: Arc<AtomicBool>,
+) {
+    use std::os::unix::io::AsRawFd;
+    let fd = client.as_ref().map(TcpStream::as_raw_fd);
+    loop {
+        if finished.load(Ordering::Acquire) || control.cancel.is_cancelled() {
+            return;
+        }
+        if stop
+            .as_ref()
+            .is_some_and(|stop| stop.load(Ordering::Acquire))
+        {
+            control.cancel.cancel();
+            return;
+        }
+        let Some(fd) = fd else {
+            std::thread::sleep(REQUEST_WATCH_IDLE);
+            continue;
+        };
+        // poll(2) reports HUP/ERR without consuming bytes and without touching
+        // socket options the worker relies on for its own reads and writes.
+        let mut pollfd = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let ready = unsafe { libc::poll(&mut pollfd, 1, REQUEST_WATCH_POLL_MS) };
+        if ready < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            control.cancel.cancel();
+            return;
+        }
+        if ready == 0 {
+            continue;
+        }
+        if pollfd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+            control.cancel.cancel();
+            return;
+        }
+        if pollfd.revents & libc::POLLIN == 0 {
+            continue;
+        }
+        // Readable: EOF means the client went away; pending bytes mean it is
+        // alive and pipelined ahead, so keep watching at a relaxed cadence
+        // instead of spinning on the always-ready descriptor.
+        let mut byte = [0u8; 1];
+        match client.as_ref().map(|stream| stream.peek(&mut byte)) {
+            Some(Ok(0)) | Some(Err(_)) => {
+                control.cancel.cancel();
+                return;
+            }
+            Some(Ok(_)) => std::thread::sleep(CLIENT_PENDING_BACKOFF),
+            None => {}
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn watch_request(
+    stop: Option<Arc<AtomicBool>>,
+    client: Option<TcpStream>,
+    control: RequestControl,
+    finished: Arc<AtomicBool>,
+) {
+    let mut byte = [0u8; 1];
+    loop {
+        if finished.load(Ordering::Acquire) || control.cancel.is_cancelled() {
+            return;
+        }
+        if stop
+            .as_ref()
+            .is_some_and(|stop| stop.load(Ordering::Acquire))
+        {
+            control.cancel.cancel();
+            return;
+        }
+        // The worker's own read timeout bounds this blocking peek, so the
+        // finished check runs at least once per that interval.
+        match client.as_ref().map(|stream| stream.peek(&mut byte)) {
+            Some(Ok(0)) => {
+                control.cancel.cancel();
+                return;
+            }
+            Some(Ok(_)) => std::thread::sleep(CLIENT_PENDING_BACKOFF),
+            Some(Err(error))
+                if error.kind() == std::io::ErrorKind::WouldBlock
+                    || error.kind() == std::io::ErrorKind::TimedOut => {}
+            Some(Err(_)) => {
+                control.cancel.cancel();
+                return;
+            }
+            None => std::thread::sleep(REQUEST_WATCH_IDLE),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Host ports fairliny/a4mp consume
 // ---------------------------------------------------------------------------
 
@@ -149,15 +320,33 @@ impl Transport for UpstreamTransport {
     async fn send(
         &self,
         request: HttpRequest,
-        _ctrl: &RequestControl,
+        ctrl: &RequestControl,
     ) -> Result<HttpResponse, TransportError> {
-        send_via_ureq(self.agents, &request)
+        // ureq offers no in-flight abort, so the blocking call runs on its own
+        // thread and the caller's cancel token wins the race; a detached
+        // request that was already dispatched finishes upstream and simply
+        // finds no receiver, while a never-completing upstream dies with the
+        // process rather than pinning the worker it left behind.
+        let agents = self.agents;
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(send_via_ureq(agents, &request));
+        });
+        futures::select! {
+            result = receiver.fuse() => match result {
+                Ok(result) => result,
+                Err(_) => Err(TransportError::Disconnected(
+                    "upstream io worker lost".into(),
+                )),
+            },
+            _ = ctrl.cancel.cancelled().fuse() => Err(TransportError::Cancelled),
+        }
     }
 
     async fn send_stream(
         &self,
         mut request: HttpRequest,
-        _ctrl: &RequestControl,
+        ctrl: &RequestControl,
     ) -> Result<StreamingResponse, TransportError> {
         // A streamed call declares SSE acceptance — providers honor
         // `stream:true` in the body, and the accept header keeps proxies and
@@ -166,39 +355,80 @@ impl Transport for UpstreamTransport {
             .headers
             .entry(http::header::ACCEPT)
             .or_insert(http::HeaderValue::from_static("text/event-stream"));
-        let response = dispatch(self.agents, &request)?;
-        let status = http::StatusCode::from_u16(response.status())
-            .unwrap_or(http::StatusCode::INTERNAL_SERVER_ERROR);
-        let headers = response_headers(&response);
-        let (mut sender, receiver) = mpsc::channel::<Result<bytes::Bytes, a4mp::Error>>(8);
+        let agents = self.agents;
+        let (mut sender, mut receiver) = mpsc::channel::<UpstreamStreamItem>(8);
+        // Dispatch and body reads share one detached thread so cancellation
+        // releases the caller whether the upstream stalls before the headers
+        // or mid-body; once cancelled, the drainer-side wait ends through the
+        // token and the abandoned reader just loses its receiver.
         std::thread::spawn(move || {
+            let response = match dispatch(agents, &request) {
+                Ok(response) => response,
+                Err(error) => {
+                    let _ = block_on(sender.send(UpstreamStreamItem::Head(Err(error))));
+                    return;
+                }
+            };
+            let status = http::StatusCode::from_u16(response.status())
+                .unwrap_or(http::StatusCode::INTERNAL_SERVER_ERROR);
+            let headers = response_headers(&response);
+            if block_on(sender.send(UpstreamStreamItem::Head(Ok((status, headers))))).is_err() {
+                return;
+            }
             let mut reader = response.into_reader();
             let mut chunk = [0u8; 8192];
             loop {
                 match reader.read(&mut chunk) {
                     Ok(0) => break,
                     Ok(read) => {
-                        if block_on(sender.send(Ok(bytes::Bytes::copy_from_slice(&chunk[..read]))))
-                            .is_err()
+                        if block_on(sender.send(UpstreamStreamItem::Chunk(Ok(
+                            bytes::Bytes::copy_from_slice(&chunk[..read]),
+                        ))))
+                        .is_err()
                         {
                             break;
                         }
                     }
                     Err(error) => {
-                        let _ = block_on(sender.send(Err(a4mp::Error::Transport(
-                            TransportError::Disconnected(error.to_string()),
+                        let _ = block_on(sender.send(UpstreamStreamItem::Chunk(Err(
+                            a4mp::Error::Transport(TransportError::Disconnected(error.to_string())),
                         ))));
                         break;
                     }
                 }
             }
         });
+        let head = futures::select! {
+            item = receiver.next().fuse() => item,
+            _ = ctrl.cancel.cancelled().fuse() => return Err(TransportError::Cancelled),
+        };
+        let (status, headers) = match head {
+            Some(UpstreamStreamItem::Head(result)) => result?,
+            _ => {
+                return Err(TransportError::Disconnected(
+                    "upstream stream lost before headers".into(),
+                ));
+            }
+        };
+        let body = receiver.filter_map(|item| async move {
+            match item {
+                UpstreamStreamItem::Chunk(result) => Some(result),
+                UpstreamStreamItem::Head(_) => None,
+            }
+        });
         Ok(StreamingResponse {
             status,
             headers,
-            body: Box::pin(receiver),
+            body: Box::pin(body),
         })
     }
+}
+
+/// One queued item on the upstream reader channel: the response head arrives
+/// first so `send_stream` can answer status and headers, then body chunks.
+enum UpstreamStreamItem {
+    Head(Result<(http::StatusCode, http::HeaderMap), TransportError>),
+    Chunk(Result<bytes::Bytes, a4mp::Error>),
 }
 
 fn dispatch(
@@ -378,8 +608,11 @@ fn gateway_router(
 pub fn list_models(
     gateway: &CompiledGateway,
     credentials: &Arc<GatewayCredentialSlot>,
+    signals: &GatewayRequestSignals,
 ) -> Result<GatewayResponse, GatewayTransportError> {
     let _permit = Permit::acquire()?;
+    let control = RequestControl::default();
+    let _watch = arm_request_watch(&control, signals);
     let deadline = Instant::now() + MODEL_CATALOG_TOTAL_TIMEOUT;
     let mut models = Vec::new();
     let mut seen = BTreeSet::new();
@@ -400,7 +633,14 @@ pub fn list_models(
                 continue;
             }
         };
-        match fetch_provider_models(gateway, credentials, &provider, candidates, deadline) {
+        match fetch_provider_models(
+            gateway,
+            credentials,
+            &provider,
+            candidates,
+            deadline,
+            &control,
+        ) {
             Err(error) => {
                 failed_providers += 1;
                 first_failure.get_or_insert(CatalogFailure::Transport(error));
@@ -503,6 +743,7 @@ fn fetch_provider_models(
     provider: &GatewayProvider,
     candidates: usize,
     deadline: Instant,
+    control: &RequestControl,
 ) -> Result<ProviderCatalog, GatewayTransportError> {
     if Instant::now() >= deadline {
         return Err(GatewayTransportError::TransportFailed);
@@ -521,7 +762,7 @@ fn fetch_provider_models(
         if Instant::now() >= deadline {
             return Err(GatewayTransportError::TransportFailed);
         }
-        match block_on(bound.adapter.models(&RequestControl::default())) {
+        match block_on(bound.adapter.models(control)) {
             Ok(models) => return Ok(ProviderCatalog::Models(models)),
             Err(error) if attempt + 1 < candidates && retryable_failure(&error) => continue,
             Err(error) => return dispatch_or_provider_models(error),
@@ -570,7 +811,14 @@ pub fn exchange(
     body: &[u8],
     credentials: &Arc<GatewayCredentialSlot>,
 ) -> Result<GatewayResponse, GatewayTransportError> {
-    match exchange_inner(gateway, path, body, credentials, None)? {
+    match exchange_inner(
+        gateway,
+        path,
+        body,
+        credentials,
+        None,
+        &GatewayRequestSignals::default(),
+    )? {
         GatewayExchange::Buffered(response) => Ok(response),
         GatewayExchange::Streamed => Err(GatewayTransportError::TransportFailed),
     }
@@ -582,8 +830,9 @@ pub fn exchange_to_sink(
     body: &[u8],
     credentials: &Arc<GatewayCredentialSlot>,
     sink: &mut dyn GatewayStreamSink,
+    signals: &GatewayRequestSignals,
 ) -> Result<GatewayExchange, GatewayTransportError> {
-    exchange_inner(gateway, path, body, credentials, Some(sink))
+    exchange_inner(gateway, path, body, credentials, Some(sink), signals)
 }
 
 fn exchange_inner(
@@ -592,6 +841,7 @@ fn exchange_inner(
     body: &[u8],
     credentials: &Arc<GatewayCredentialSlot>,
     mut sink: Option<&mut dyn GatewayStreamSink>,
+    signals: &GatewayRequestSignals,
 ) -> Result<GatewayExchange, GatewayTransportError> {
     let prepared = gateway
         .prepare(path, body)
@@ -609,18 +859,19 @@ fn exchange_inner(
     let bound = router
         .resolve(&prepared.requested_model)
         .map_err(|_| GatewayTransportError::Gateway(GatewayError::InvalidConfig))?;
+    let control = RequestControl::default();
+    let _watch = arm_request_watch(&control, signals);
     for attempt in 0..candidates {
-        let control = RequestControl::default();
         let request = prepared.request.clone();
         if prepared.stream {
             match block_on(bound.adapter.chat_stream(request, &control)) {
                 Ok(stream) => match sink.as_deref_mut() {
                     Some(sink) => {
-                        return pump_stream(gateway, &prepared, stream, sink);
+                        return pump_stream(gateway, &prepared, stream, sink, &control);
                     }
                     // `exchange` keeps its buffered contract for streamed
                     // requests too: the SSE body is collected whole.
-                    None => return collect_stream(gateway, &prepared, stream),
+                    None => return collect_stream(gateway, &prepared, stream, &control),
                 },
                 Err(error) if attempt + 1 < candidates && retryable_failure(&error) => continue,
                 Err(error) => return dispatch_or_provider_exchange(error),
@@ -695,6 +946,7 @@ fn pump_stream(
     prepared: &PreparedGatewayRequest,
     mut stream: a4mp::DynStream<'static, a4mp::StreamEvent>,
     sink: &mut dyn GatewayStreamSink,
+    control: &RequestControl,
 ) -> Result<GatewayExchange, GatewayTransportError> {
     let mut relay = ClientStreamRelay::new(prepared);
     let mut coalescer = SseFrameCoalescer::new();
@@ -703,7 +955,7 @@ fn pump_stream(
     coalescer
         .push(&relay.preamble(), sink)
         .map_err(|_| GatewayTransportError::TransportFailed)?;
-    while let Some(item) = block_on(stream.next()) {
+    while let Some(item) = next_stream_item(&mut stream, control)? {
         let event = item.map_err(|error| dispatch_error(&error))?;
         let bytes = relay.push(&event);
         if !bytes.is_empty() {
@@ -733,10 +985,11 @@ fn collect_stream(
     gateway: &CompiledGateway,
     prepared: &PreparedGatewayRequest,
     mut stream: a4mp::DynStream<'static, a4mp::StreamEvent>,
+    control: &RequestControl,
 ) -> Result<GatewayExchange, GatewayTransportError> {
     let mut relay = ClientStreamRelay::new(prepared);
     let mut body = relay.preamble();
-    while let Some(item) = block_on(stream.next()) {
+    while let Some(item) = next_stream_item(&mut stream, control)? {
         let event = item.map_err(|error| dispatch_error(&error))?;
         body.extend_from_slice(&relay.push(&event));
         if body.len() > MAX_GATEWAY_BODY_BYTES {
@@ -757,6 +1010,24 @@ fn collect_stream(
         content_type: "text/event-stream",
         body,
     }))
+}
+
+/// The steady-state counterpart to the transport's own cancel race: an event
+/// stream can sit idle while the upstream thinks, so each `next` is taken or
+/// abandoned by the caller's token. `Err` on cancel rather than a clean end —
+/// a silent `None` would look like upstream completion.
+fn next_stream_item(
+    stream: &mut a4mp::DynStream<'static, a4mp::StreamEvent>,
+    control: &RequestControl,
+) -> Result<Option<Result<a4mp::StreamEvent, a4mp::Error>>, GatewayTransportError> {
+    block_on(async {
+        futures::select! {
+            item = stream.next().fuse() => Ok(item),
+            _ = control.cancel.cancelled().fuse() => {
+                Err(GatewayTransportError::TransportFailed)
+            }
+        }
+    })
 }
 
 fn normalize_upstream_error(status: u16, message: &str) -> GatewayResponse {
@@ -848,7 +1119,7 @@ struct Permit;
 impl Permit {
     fn acquire() -> Result<Self, GatewayTransportError> {
         IN_FLIGHT
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
                 (active < MAX_IN_FLIGHT).then_some(active + 1)
             })
             .map(|_| Self)
@@ -1040,7 +1311,7 @@ mod tests {
         let gateway = fixture_gateway(address);
         let slot = fixture_slot(&["fixture-model-key"]);
 
-        let response = list_models(&gateway, &slot).unwrap();
+        let response = list_models(&gateway, &slot, &GatewayRequestSignals::default()).unwrap();
 
         assert_eq!(response.status, 200);
         let document: Value = serde_json::from_slice(&response.body).unwrap();
@@ -1059,7 +1330,7 @@ mod tests {
         let gateway = fixture_gateway(listener.local_addr().unwrap());
         let slot = Arc::new(GatewayCredentialSlot::disconnected());
 
-        let response = list_models(&gateway, &slot).unwrap();
+        let response = list_models(&gateway, &slot, &GatewayRequestSignals::default()).unwrap();
 
         assert_eq!(response.status, 200);
         let document: Value = serde_json::from_slice(&response.body).unwrap();
@@ -1122,7 +1393,7 @@ mod tests {
             .unwrap();
             let slot = fixture_slot_for(selected, &["provider-specific-key"]);
 
-            let response = list_models(&gateway, &slot).unwrap();
+            let response = list_models(&gateway, &slot, &GatewayRequestSignals::default()).unwrap();
 
             let document: Value = serde_json::from_slice(&response.body).unwrap();
             assert_eq!(document["data"].as_array().unwrap().len(), 1);
@@ -1153,7 +1424,7 @@ mod tests {
         let gateway = fixture_gateway(address);
         let slot = fixture_slot(&["fixture-invalid-key"]);
 
-        let response = list_models(&gateway, &slot).unwrap();
+        let response = list_models(&gateway, &slot, &GatewayRequestSignals::default()).unwrap();
 
         assert_eq!(response.status, 401);
         let document: Value = serde_json::from_slice(&response.body).unwrap();
@@ -1211,7 +1482,7 @@ mod tests {
             (LlmApiKeyProvider::Kimi, "valid-kimi-key"),
         ]);
 
-        let response = list_models(&gateway, &slot).unwrap();
+        let response = list_models(&gateway, &slot, &GatewayRequestSignals::default()).unwrap();
 
         assert_eq!(response.status, 200);
         let document: Value = serde_json::from_slice(&response.body).unwrap();
@@ -1301,6 +1572,7 @@ mod tests {
                 br#"{"model":"requested","stream":true,"messages":[]}"#,
                 &slot,
                 &mut sink,
+                &GatewayRequestSignals::default(),
             )
         });
 
@@ -1400,6 +1672,7 @@ mod tests {
                 br#"{"model":"requested","stream":true,"messages":[]}"#,
                 &slot,
                 &mut sink,
+                &GatewayRequestSignals::default(),
             )
         });
 
@@ -1469,6 +1742,7 @@ mod tests {
                 br#"{"model":"requested","stream":true,"messages":[]}"#,
                 &slot,
                 &mut sink,
+                &GatewayRequestSignals::default(),
             )
         });
 
@@ -1523,6 +1797,7 @@ mod tests {
                 br#"{"model":"requested","stream":true,"input":"first"}"#,
                 &slot,
                 &mut sink,
+                &GatewayRequestSignals::default(),
             )
         });
 
@@ -1625,5 +1900,223 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error, GatewayTransportError::CredentialUnavailable);
+    }
+
+    /// A fake upstream that answers the request head and then stays silent
+    /// until released — the "upstream stopped responding" shape that used to
+    /// pin a worker forever. Returns the address, a receiver that fires once
+    /// the request is fully read, and the release sender.
+    fn stalled_upstream() -> (
+        std::net::SocketAddr,
+        std::sync::mpsc::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (reached_sender, reached_receiver) = std::sync::mpsc::channel();
+        let (release_sender, release_receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _request = read_one_request(&mut stream);
+            let _ = reached_sender.send(());
+            let _ = release_receiver.recv_timeout(Duration::from_secs(60));
+        });
+        (address, reached_receiver, release_sender)
+    }
+
+    /// Joins an exchange thread with a bound so a regression that re-pins the
+    /// worker fails the test instead of hanging the suite.
+    fn join_exchange(
+        exchange: std::thread::JoinHandle<Result<GatewayExchange, GatewayTransportError>>,
+    ) -> Result<GatewayExchange, GatewayTransportError> {
+        let (done_sender, done_receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done_sender.send(exchange.join());
+        });
+        done_receiver
+            .recv_timeout(Duration::from_secs(10))
+            .expect("stalled upstream still pins the exchange worker")
+            .expect("exchange thread panicked")
+    }
+
+    /// One accepted/socket pair standing in for a gateway client connection.
+    fn client_socket_pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        (client, accepted)
+    }
+
+    #[test]
+    fn shutdown_signal_releases_a_worker_blocked_on_a_stalled_upstream() {
+        let (address, reached, release) = stalled_upstream();
+        let gateway = fixture_gateway(address);
+        let slot = fixture_slot(&["fixture-stall-key"]);
+        let stop = Arc::new(AtomicBool::new(false));
+        let exchange_stop = Arc::clone(&stop);
+        let (sink_sender, _sink_receiver) = std::sync::mpsc::channel();
+        let exchange = std::thread::spawn(move || {
+            let mut sink = ChannelSink(sink_sender);
+            exchange_to_sink(
+                &gateway,
+                "/v1/chat/completions",
+                br#"{"model":"requested","stream":false,"messages":[]}"#,
+                &slot,
+                &mut sink,
+                &GatewayRequestSignals {
+                    stop: Some(exchange_stop),
+                    client: None,
+                },
+            )
+        });
+        reached
+            .recv_timeout(Duration::from_secs(5))
+            .expect("exchange reached the upstream");
+        stop.store(true, Ordering::SeqCst);
+
+        let result = join_exchange(exchange);
+
+        assert!(
+            matches!(result, Err(GatewayTransportError::TransportFailed)),
+            "cancelled exchange must surface a transport failure: {result:?}"
+        );
+        drop(release);
+    }
+
+    #[test]
+    fn client_disconnect_releases_a_worker_blocked_on_a_stalled_upstream() {
+        let (address, reached, release) = stalled_upstream();
+        let gateway = fixture_gateway(address);
+        let slot = fixture_slot(&["fixture-stall-key"]);
+        let (client, accepted) = client_socket_pair();
+        let (sink_sender, _sink_receiver) = std::sync::mpsc::channel();
+        let exchange = std::thread::spawn(move || {
+            let mut sink = ChannelSink(sink_sender);
+            exchange_to_sink(
+                &gateway,
+                "/v1/chat/completions",
+                br#"{"model":"requested","stream":false,"messages":[]}"#,
+                &slot,
+                &mut sink,
+                &GatewayRequestSignals {
+                    stop: None,
+                    client: Some(accepted),
+                },
+            )
+        });
+        reached
+            .recv_timeout(Duration::from_secs(5))
+            .expect("exchange reached the upstream");
+        drop(client);
+
+        let result = join_exchange(exchange);
+
+        assert!(
+            matches!(result, Err(GatewayTransportError::TransportFailed)),
+            "disconnect must cancel the exchange: {result:?}"
+        );
+        drop(release);
+    }
+
+    #[test]
+    fn stop_signal_releases_a_mid_stream_stall() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (release_sender, release_receiver) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _request = read_one_request(&mut stream);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {{\"id\":\"one\",\"choices\":[{{\"delta\":{{\"content\":\"first\"}}}}]}}\n\n"
+            )
+            .unwrap();
+            stream.flush().unwrap();
+            // Head and one frame went out; the rest never arrives.
+            let _ = release_receiver.recv_timeout(Duration::from_secs(60));
+        });
+        let gateway = fixture_gateway(address);
+        let slot = fixture_slot(&["fixture-stall-key"]);
+        let stop = Arc::new(AtomicBool::new(false));
+        let exchange_stop = Arc::clone(&stop);
+        let (sink_sender, sink_receiver) = std::sync::mpsc::channel();
+        let exchange = std::thread::spawn(move || {
+            let mut sink = ChannelSink(sink_sender);
+            exchange_to_sink(
+                &gateway,
+                "/v1/chat/completions",
+                br#"{"model":"requested","stream":true,"messages":[]}"#,
+                &slot,
+                &mut sink,
+                &GatewayRequestSignals {
+                    stop: Some(exchange_stop),
+                    client: None,
+                },
+            )
+        });
+        // The healthy part of the stream must reach the sink before the stall.
+        let mut received = Vec::new();
+        while !String::from_utf8_lossy(&received).contains("first") {
+            received.extend_from_slice(
+                &sink_receiver
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("first SSE event before the stall"),
+            );
+        }
+        stop.store(true, Ordering::SeqCst);
+
+        let result = join_exchange(exchange);
+
+        assert!(
+            matches!(result, Err(GatewayTransportError::TransportFailed)),
+            "mid-stream stall must cancel, not end cleanly: {result:?}"
+        );
+        drop(release_sender);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn armed_signals_do_not_shorten_a_healthy_slow_exchange() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _request = read_one_request(&mut stream);
+            // Still thinking, not stalled: the armed watchers must leave a
+            // viable request to run to completion.
+            std::thread::sleep(Duration::from_millis(400));
+            let body = r#"{"id":"chat-1","object":"chat.completion","created":1,"model":"upstream","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let gateway = fixture_gateway(address);
+        let slot = fixture_slot(&["fixture-slow-key"]);
+        let (_client, accepted) = client_socket_pair();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (sink_sender, _sink_receiver) = std::sync::mpsc::channel();
+        let mut sink = ChannelSink(sink_sender);
+
+        let result = exchange_to_sink(
+            &gateway,
+            "/v1/chat/completions",
+            br#"{"model":"requested","stream":false,"messages":[]}"#,
+            &slot,
+            &mut sink,
+            &GatewayRequestSignals {
+                stop: Some(stop),
+                client: Some(accepted),
+            },
+        )
+        .unwrap();
+
+        match result {
+            GatewayExchange::Buffered(response) => assert_eq!(response.status, 200),
+            other => panic!("healthy exchange must complete: {other:?}"),
+        }
+        server.join().unwrap();
     }
 }

@@ -3,9 +3,8 @@ use std::io::Cursor;
 
 fn frame(method: &str) -> Vec<u8> {
     let mut bytes = serde_json::to_vec(&json!({
-        "protocol": STDIO_RPC_PROTOCOL,
+        "jsonrpc": "2.0",
         "id": "request-1",
-        "workflowId": "workflow-1",
         "method": method,
         "params": {},
     }))
@@ -24,7 +23,7 @@ fn ordinary_rpc_cannot_relocate_the_active_root() {
     .unwrap();
     let response: Value = serde_json::from_slice(&output).unwrap();
     assert_eq!(
-        response.pointer("/error/code").and_then(Value::as_str),
+        response.pointer("/error/data/code").and_then(Value::as_str),
         Some("data_home_operation_requires_dedicated_process")
     );
 }
@@ -39,7 +38,7 @@ fn dedicated_root_change_process_rejects_status_and_ordinary_commands() {
     .unwrap();
     let response: Value = serde_json::from_slice(&output).unwrap();
     assert_eq!(
-        response.pointer("/error/code").and_then(Value::as_str),
+        response.pointer("/error/data/code").and_then(Value::as_str),
         Some("data_home_operation_requires_dedicated_process")
     );
 }
@@ -72,7 +71,7 @@ fn data_home_rpc_preserves_allowlisted_codes_and_hides_unrecognized_errors() {
         let bytes = writer.lock_for_test().clone();
         let response: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(
-            response.pointer("/error/code").and_then(Value::as_str),
+            response.pointer("/error/data/code").and_then(Value::as_str),
             Some(expected)
         );
     }

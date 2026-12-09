@@ -138,11 +138,11 @@ fn cancel_before_runner_does_not_record_ownership() {
 
 #[test]
 fn an_artifact_channel_without_a_published_digest_is_refused_before_confirmation() {
-    // Cursor on a host without any package manager has exactly one offered
+    // Hermes on a host without any package manager has exactly one offered
     // channel: the vendor artifact. Its recipe declares no published digest, so
     // no staged file can be verified and the plan must not issue a token.
-    let mut params = macos_params("cursor-artifact");
-    params["agentId"] = json!("cursor");
+    let mut params = macos_params("hermes-artifact");
+    params["agentId"] = json!("hermes");
     params["platformCapabilities"] = json!({
         "os": "linux",
         "architecture": "x86_64",
@@ -165,7 +165,7 @@ fn an_artifact_channel_without_a_published_digest_is_refused_before_confirmation
     assert!(!planned.to_string().contains("{artifact}"));
 
     let mut confirmed = params;
-    confirmed["confirmation"] = json!("agent-hub:install:cursor:official-artifact:whatever");
+    confirmed["confirmation"] = json!("agent-hub:install:hermes:official-artifact:whatever");
     let applied = apply(&confirmed).unwrap();
     assert_eq!(applied["ok"], false);
     assert_eq!(applied["code"], "artifact_integrity_undeclared");

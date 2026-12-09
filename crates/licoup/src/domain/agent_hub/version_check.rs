@@ -57,7 +57,6 @@ pub fn parse_output(agent_id: &str, stdout: &str, stderr: &str) -> String {
     };
     let parsed = match agent_id {
         "codex" => parse_codex(combined),
-        "cursor" => parse_cursor(combined),
         "opencode" => parse_opencode(combined),
         "claude-code" => parse_claude_code(combined),
         "pi" => parse_pi(combined),
@@ -72,19 +71,6 @@ pub fn parse_output(agent_id: &str, stdout: &str, stderr: &str) -> String {
 
 fn parse_codex(raw: &str) -> String {
     parse_exact_version(raw, &["codex-cli", "codex"])
-}
-
-fn parse_cursor(raw: &str) -> String {
-    let candidate = strip_prefix(raw, &["cursor-agent", "cursor"]).trim();
-    let semver = parse_exact_version(raw, &["cursor-agent", "cursor"]);
-    if !semver.is_empty() {
-        return semver;
-    }
-    if is_cursor_date_hash_version(candidate) {
-        candidate.to_owned()
-    } else {
-        String::new()
-    }
 }
 
 pub(crate) fn is_cursor_date_hash_version(candidate: &str) -> bool {

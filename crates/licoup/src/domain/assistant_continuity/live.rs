@@ -40,15 +40,12 @@ pub fn populate_live_store(
             .filter(|membership| membership.status == MembershipStatus::Active)
         {
             let mut after: Option<String> = None;
-            loop {
-                let Ok(page) = store.list_parent_grants(
-                    conversation_id,
-                    &membership.id,
-                    after.as_deref(),
-                    PENDING_OBLIGATION_PAGE_SIZE as usize,
-                ) else {
-                    break;
-                };
+            while let Ok(page) = store.list_parent_grants(
+                conversation_id,
+                &membership.id,
+                after.as_deref(),
+                PENDING_OBLIGATION_PAGE_SIZE as usize,
+            ) {
                 let page_len = page.len();
                 after = page.last().map(|grant| grant.grant_id.clone());
                 for grant in page {

@@ -1,6 +1,6 @@
 use super::support::*;
 
-fn scan_agent(home: &PathBuf, state: &PathBuf, agent: &str, force_refresh: bool) -> Value {
+fn scan_agent(home: &Path, state: &Path, agent: &str, force_refresh: bool) -> Value {
     agent_usage::scan(&json!({
         "agent": agent,
         "homeDir": home.to_string_lossy(),

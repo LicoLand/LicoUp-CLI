@@ -31,7 +31,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// framing rather than installation-backed registration, so the host's one
 /// question is answered with an empty list at the call site instead of through a
 /// second composition.
+// The test-facing entry mirrors the shared adapter entry shape.
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn execute(
     executable: &str,
     params: &Value,
@@ -65,6 +67,9 @@ pub(super) fn execute(
 /// request still reports its own typed failure. A turn that attaches through a
 /// runtime connection carries its own registration, so the argument is not
 /// consulted at all on that branch.
+// The connection-aware entry mirrors the shared adapter entry shape plus the
+// runtime connection and the lazy MCP registration the host resolved.
+#[allow(clippy::too_many_arguments)]
 pub fn execute_with_connection(
     executable: &str,
     runtime_connection: Option<&SshRuntimeConnection>,

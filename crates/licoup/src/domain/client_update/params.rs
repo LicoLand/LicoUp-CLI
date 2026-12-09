@@ -3,14 +3,14 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Result, anyhow, bail, ensure};
 use serde_json::Value;
 
-use crate::domain::client_state_migration::ReleaseTrack;
+use crate::domain::product_identity::ReleaseTrack;
 
 pub(super) fn product_version(params: &Value) -> Result<String> {
     ensure!(
         params.get("currentVersion").is_none() && params.get("current-version").is_none(),
         "client update currentVersion is caller-controlled and unsupported"
     );
-    Ok(crate::domain::client_state_migration::running_product_version()?.to_owned())
+    Ok(crate::domain::product_identity::running_product_version()?.to_owned())
 }
 
 pub(super) fn json_text(params: &Value, keys: &[&str]) -> Option<String> {

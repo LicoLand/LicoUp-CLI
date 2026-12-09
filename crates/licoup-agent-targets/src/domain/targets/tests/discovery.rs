@@ -44,18 +44,18 @@ fn scan_includes_required_first_targets() {
             "opencode",
             "copilot",
             "kilo-code",
-            "cursor",
             "hermes",
             "kimi-code",
             "grok",
             "command-code",
             "pi",
             "deepseek-harness",
-            "lico-agent",
             "workbuddy",
             "codebuddy",
             "trae-work",
-            "trae-agent"
+            "trae-agent",
+            "devin",
+            "factory"
         ]
     );
     let _ = fs::remove_dir_all(dir);
@@ -69,7 +69,7 @@ fn selected_target_batch_is_deduplicated_and_keeps_request_order() {
         &json!({
             "portableDir": dir.to_string_lossy(),
             "stateRoot": display_path(dir.join("client-state")),
-            "targetIds": ["cursor", "codex", "cursor"],
+            "targetIds": ["devin", "codex", "devin"],
             "runningProcessNames": [],
             "targetScanConcurrency": 2
         }),
@@ -83,7 +83,7 @@ fn selected_target_batch_is_deduplicated_and_keeps_request_order() {
             .iter()
             .map(|slot| slot["targetId"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        vec!["cursor", "codex"]
+        vec!["devin", "codex"]
     );
     assert!(
         scan["results"]
@@ -230,20 +230,5 @@ fn scan_candidate_has_adapter_capabilities_and_supported_actions() {
             .iter()
             .any(|a| a == "runtime.message.send"),
         copilot["binaryPath"].as_str().is_some()
-    );
-
-    let cursor = scan["candidates"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["target"] == "cursor")
-        .unwrap();
-    assert_eq!(
-        cursor["supportedActions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|a| a == "runtime.message.send"),
-        cursor["binaryPath"].as_str().is_some()
     );
 }

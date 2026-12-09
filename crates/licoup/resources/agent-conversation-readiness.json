@@ -196,29 +196,29 @@
       ]
     },
     {
-      "agentId": "cursor",
+      "agentId": "deepseek-harness",
       "status": "unverified",
       "sendEnabled": false,
-      "officialNativeLaneProven": true,
-      "conversationGatePassed": true,
-      "cleanupPassed": true,
-      "privacyPassed": true,
-      "consecutivePasses": 3,
+      "officialNativeLaneProven": false,
+      "conversationGatePassed": false,
+      "cleanupPassed": false,
+      "privacyPassed": false,
+      "consecutivePasses": 0,
       "coreChecks": {
         "required": 10,
-        "passed": 10,
+        "passed": 0,
         "failed": 0
       },
       "conditionalChecks": {
         "total": 6,
-        "nativeSupported": 2,
-        "passed": 2,
+        "nativeSupported": 0,
+        "passed": 0,
         "gaps": 0,
         "failed": 0
       },
       "evidenceBinding": null,
       "summaryCodes": [
-        "evidence_stale_or_incomplete"
+        "evidence_missing"
       ]
     },
     {
@@ -300,7 +300,7 @@
       ]
     },
     {
-      "agentId": "deepseek-harness",
+      "agentId": "devin",
       "status": "unverified",
       "sendEnabled": false,
       "officialNativeLaneProven": false,
@@ -326,7 +326,7 @@
       ]
     },
     {
-      "agentId": "lico-agent",
+      "agentId": "factory",
       "status": "unverified",
       "sendEnabled": false,
       "officialNativeLaneProven": false,

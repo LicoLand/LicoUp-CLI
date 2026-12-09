@@ -22,6 +22,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+// Keep the adapter execution signature aligned with the other native drivers.
+#[allow(clippy::too_many_arguments)]
 pub fn execute(
     executable: &str,
     params: &Value,
@@ -321,7 +323,7 @@ pub(super) fn run_protocol_loop(
                 let message = match decode_jsonl_line(&line) {
                     Ok(Some(message)) => message,
                     Ok(None) => continue,
-                    Err(()) => {
+                    Err(_) => {
                         return (
                             None,
                             Some(protocol.failure_with_ids(

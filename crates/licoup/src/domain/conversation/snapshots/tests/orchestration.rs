@@ -79,7 +79,12 @@ fn archive_collect_derives_profile_scans_targets_and_writes_destination() {
     assert_eq!(archives[1]["folderName"], "pact");
     assert_eq!(archives[2]["keyword"], "Agent Studio");
     assert_eq!(archives[2]["folderName"], "agent-studio");
-    assert!(destination.join("exampleproject").join(COLLECTION_JSON).exists());
+    assert!(
+        destination
+            .join("exampleproject")
+            .join(COLLECTION_JSON)
+            .exists()
+    );
     assert!(destination.join("pact").join(COLLECTION_JSON).exists());
     assert!(
         destination

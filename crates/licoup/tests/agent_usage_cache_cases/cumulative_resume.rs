@@ -1,10 +1,10 @@
 use super::support::*;
 
-fn params(history_root: &PathBuf, state_root: &PathBuf, now: &str) -> Value {
+fn params(history_root: &Path, state_root: &Path, now: &str) -> Value {
     agent_params("hermes", history_root, state_root, now)
 }
 
-fn agent_params(agent: &str, history_root: &PathBuf, state_root: &PathBuf, now: &str) -> Value {
+fn agent_params(agent: &str, history_root: &Path, state_root: &Path, now: &str) -> Value {
     json!({
         "agent": agent,
         "root": history_root.to_string_lossy(),
@@ -21,7 +21,7 @@ fn epoch(value: &str) -> f64 {
         .unix_timestamp() as f64
 }
 
-fn update_usage(database: &PathBuf, input: i64, output: i64, last_seen: &str) {
+fn update_usage(database: &Path, input: i64, output: i64, last_seen: &str) {
     let connection = SqliteConnection::open(database).unwrap();
     connection
         .execute(

@@ -84,9 +84,8 @@ function resolveLicoupCli() {
 
 function buildLicoupCli() {
   const build = spawnSync(
-    process.execPath,
+    "cargo",
     [
-      join(repoRoot, "tools/scripts/cargo-client.mjs"),
       "build",
       "--manifest-path",
       "crates/licoup/Cargo.toml",

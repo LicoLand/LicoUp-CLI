@@ -9,12 +9,9 @@
 //! agrees with the manifest, and the *published JSON Schema* accepts the
 //! document the sample actually ships rather than a document restated here.
 //!
-//! They do not import or run the payload. Import is the host's own path and
-//! execution is the caller's, and both are exercised where those owners live:
-//! `crates/licoup (migrate module)/tests/state_converter_sample.rs` compiles the entry,
-//! assembles the payload and drives it through `PackageStore` and the converter
-//! protocol. A contract test reads declarations; it does not pretend to be the
-//! host.
+//! The invocation test compiles the sample as a standalone payload and runs it
+//! against synthetic source and target directories. No installed client or
+//! application data is involved.
 
 use licoup_extension_contracts::manifest::{
     ConverterKind, FrozenEndpoints, MAX_SOURCE_FORMATS, PackageManifest, Runtime, conversion_code,
@@ -28,13 +25,7 @@ use std::collections::BTreeSet;
 
 const MANIFEST: &str = include_str!("../samples/state-converter/manifest.json");
 const RELEASE: &str = include_str!("../samples/state-converter/package-release.json");
-const CONVERTER_SOURCE: &str = include_str!("../samples/state-converter/converter/main.rs");
 const SCHEMA: &str = include_str!("../../../schemas/extensions/manifest.schema.json");
-/// The client's own embedded migration frontier: the required pair is read from
-/// the document `licoup::domain::client_state_migration` embeds, not from
-/// a pair restated here.
-const FRONTIER: &str =
-    include_str!("../../../crates/licoup/resources/client-state-migration-frontier.json");
 const PRODUCT: &str = include_str!("../../../tools/client-version.json");
 
 /// The declaration the sample ships, as the manifest writes it.
@@ -59,16 +50,11 @@ fn admitted_entry() -> String {
     }
 }
 
-/// The pair the client requires, read from the frontier it embeds.
 fn required() -> FrozenEndpoints {
-    let frontier: Value = serde_json::from_str(FRONTIER).expect("migration frontier");
+    let d = declaration();
     FrozenEndpoints::new(
-        frontier["sourceFrontierId"]
-            .as_str()
-            .expect("the frontier declares the format the client reads"),
-        frontier["frontierId"]
-            .as_str()
-            .expect("the frontier declares the format the client produces"),
+        d["sourceFormats"][0].as_str().unwrap(),
+        d["targetFormat"].as_str().unwrap(),
     )
 }
 
@@ -406,39 +392,66 @@ fn the_published_schema_admits_the_manifest_the_sample_ships() {
 }
 
 #[test]
-fn the_sample_converter_source_implements_the_invocation_it_documents() {
-    // The invocation is the contract's, and the sample's program is the half a
-    // package author writes. Asserting each documented argument is present is
-    // what keeps the source and the documented protocol from drifting apart:
-    // the real invocation is exercised by the `licoup migrate` suite.
-    for argument in [
-        "--source",
-        "--target",
-        "--source-format",
-        "--target-format",
-        "--result",
-    ] {
-        assert!(
-            CONVERTER_SOURCE.contains(argument),
-            "the sample converter does not read {argument}"
+fn the_sample_converter_preserves_source_and_resumes_into_the_same_target() {
+    use std::{fs, path::Path, process::Command};
+    let root = std::env::temp_dir().join(format!("licoup-sample-converter-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let executable = root.join(format!("sample{}", std::env::consts::EXE_SUFFIX));
+    let source = root.join("source");
+    let target = root.join("target");
+    let result = root.join("result.json");
+    let sample =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/state-converter/converter/main.rs");
+    assert!(
+        Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .args(["--edition", "2021"])
+            .arg(sample)
+            .arg("-o")
+            .arg(&executable)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    fs::create_dir_all(source.join("client-state")).unwrap();
+    let source_document = source.join("client-state/notes.json");
+    let contents = br#"{"fixture":"preserve"}"#;
+    fs::write(&source_document, contents).unwrap();
+    for resume in [false, true] {
+        let mut child = Command::new(&executable);
+        child
+            .arg("--source")
+            .arg(&source)
+            .arg("--target")
+            .arg(&target)
+            .args([
+                "--source-format",
+                "sample-old",
+                "--target-format",
+                "sample-new",
+            ])
+            .arg("--result")
+            .arg(&result);
+        if resume {
+            fs::write(target.join("retained"), b"existing").unwrap();
+            child.arg("--resume");
+        }
+        assert!(child.status().unwrap().success());
+        let report: Value = serde_json::from_slice(&fs::read(&result).unwrap()).unwrap();
+        assert_eq!(
+            report,
+            serde_json::json!({"schema":"licoup.package-conversion-result.v1","complete":true,"convertedRecords":1,"sourceFormat":"sample-old","targetFormat":"sample-new"})
+        );
+        assert_eq!(fs::read(&source_document).unwrap(), contents);
+        assert_eq!(
+            fs::read(target.join("client-state/notes.json")).unwrap(),
+            contents
         );
     }
-    assert!(
-        CONVERTER_SOURCE.contains("\"--resume\""),
-        "a converter that ignores --resume restarts the run it was asked to continue"
+    assert_eq!(fs::read(target.join("retained")).unwrap(), b"existing");
+    assert_eq!(
+        fs::read_to_string(target.join("attempts.log")).unwrap(),
+        "attempt=1 resume=false\nattempt=2 resume=true\n"
     );
-    assert!(
-        CONVERTER_SOURCE.contains("licoup.package-conversion-result.v1"),
-        "the sample converter does not write the published result document"
-    );
-    assert!(
-        CONVERTER_SOURCE.contains("client-state"),
-        "the sample converter does not read the persisted state directory"
-    );
-    // A program that needs no dependency is the reason this sample needs no
-    // build system in its payload; the entry is compiled from this one file.
-    assert!(
-        !CONVERTER_SOURCE.contains("extern crate") && !CONVERTER_SOURCE.contains("use serde"),
-        "the sample converter must stay standard-library only"
-    );
+    fs::remove_dir_all(root).unwrap();
 }

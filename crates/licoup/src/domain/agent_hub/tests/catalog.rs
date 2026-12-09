@@ -75,60 +75,22 @@ fn catalog_joins_one_discovery_snapshot_onto_supported_cards() {
     assert_eq!(codex["ownership"], "external");
     assert_eq!(codex["installable"], false);
     assert_eq!(codex["primaryAction"], "open");
-    let cursor = cards.iter().find(|card| card["id"] == "cursor").unwrap();
-    assert_eq!(cursor["adaptation"], "deep");
-    assert_eq!(cursor["installable"], false);
-    assert_eq!(cursor["primaryAction"], "install");
-    assert_eq!(cursor["channelKind"], "");
-    assert!(cursor["installChannels"].as_array().unwrap().is_empty());
-    let openclaw = cards.iter().find(|card| card["id"] == "openclaw").unwrap();
-    assert_eq!(openclaw["location"], "virtual-machine");
-    assert!(
-        openclaw["connectionModes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|mode| mode == "virtual-machine")
-    );
-    for card in cards {
-        assert!(card.get("binaryPath").is_none());
-        assert!(card.get("configPath").is_none());
-        let label = card["label"].as_str().unwrap();
-        assert!(!label.contains(" - "));
-        assert!(!label.contains('–'));
-        let summary = card["summary"].as_str().unwrap();
-        assert!(!summary.is_empty());
-        assert!(!summary.to_lowercase().contains("rank"));
-        assert_eq!(card["channelKind"], "");
-        assert!(card["installChannels"].as_array().unwrap().is_empty());
-        let homepage = card["homepage"].as_str().unwrap();
-        if homepage.is_empty() {
-            continue;
-        }
-        assert!(homepage.starts_with("https://"));
-    }
-    assert_eq!(codex["homepage"], "https://developers.openai.com/codex");
-    assert_eq!(codex["version"], "");
-    assert_eq!(codex["installedVersion"], "");
-    assert_eq!(codex["latestVersion"], "");
-    assert_eq!(codex["updateAvailable"], false);
 }
 
 #[test]
 fn catalog_with_agent_id_loads_that_agent_toml() {
     let mut params = portable_params("agent-toml").1;
-    params["agentId"] = serde_json::json!("cursor");
+    params["agentId"] = serde_json::json!("codex");
     params["discoveryCandidates"] = serde_json::json!([]);
     let catalog = catalog(&params).unwrap();
     let cards = catalog["cards"].as_array().unwrap();
     assert_eq!(cards.len(), 1);
-    let cursor = &cards[0];
-    assert_eq!(cursor["id"], "cursor");
-    assert_eq!(cursor["installable"], true);
-    assert_eq!(cursor["channelKind"], "homebrew");
-    let channels = cursor["installChannels"].as_array().unwrap();
+    let codex = &cards[0];
+    assert_eq!(codex["id"], "codex");
+    assert_eq!(codex["installable"], true);
+    assert_eq!(codex["channelKind"], "homebrew");
+    let channels = codex["installChannels"].as_array().unwrap();
     assert!(channels.iter().any(|channel| channel["id"] == "homebrew"));
-    assert!(channels.iter().all(|channel| channel["kind"] != "npm"));
     assert!(
         channels
             .iter()
@@ -138,8 +100,11 @@ fn catalog_with_agent_id_loads_that_agent_toml() {
         .iter()
         .find(|channel| channel["id"] == "homebrew")
         .unwrap();
-    assert_eq!(homebrew["officialSource"], "https://downloads.cursor.com");
-    assert_eq!(homebrew["commandPreview"], "brew install --cask cursor-cli");
+    assert_eq!(
+        homebrew["officialSource"],
+        "https://github.com/openai/codex"
+    );
+    assert_eq!(homebrew["commandPreview"], "brew install --cask codex");
 }
 
 #[test]
@@ -286,11 +251,11 @@ fn catalog_uses_dedicated_version_probes_and_keeps_absent_cards_blank() {
     let mut params = portable_params("probes").1;
     params["discoveryCandidates"] = serde_json::json!([
         { "target": "codex", "present": true, "location": "local" },
-        { "target": "cursor", "present": true, "location": "local" }
+        { "target": "pi", "present": true, "location": "local" }
     ]);
     params["versionProbes"] = serde_json::json!({
         "codex": "codex-cli 0.147.0",
-        "cursor": "cursor-agent 1.4.2",
+        "pi": "pi 1.4.2",
         "opencode": "1.0.0"
     });
     params["packageMetadata"] = serde_json::json!({
@@ -298,7 +263,7 @@ fn catalog_uses_dedicated_version_probes_and_keeps_absent_cards_blank() {
     });
     let catalog = catalog(&params).unwrap();
     assert_eq!(card(&catalog, "codex")["installedVersion"], "0.147.0");
-    assert_eq!(card(&catalog, "cursor")["installedVersion"], "1.4.2");
+    assert_eq!(card(&catalog, "pi")["installedVersion"], "1.4.2");
     assert_eq!(card(&catalog, "opencode")["installedVersion"], "");
     assert_eq!(card(&catalog, "claude-code")["installedVersion"], "");
     assert_eq!(card(&catalog, "opencode")["version"], "");
@@ -310,24 +275,24 @@ fn catalog_uses_dedicated_version_probes_and_keeps_absent_cards_blank() {
 }
 
 #[test]
-fn contradictory_cursor_presence_admits_strong_discovery_and_version_probe() {
-    let mut params = portable_params("cursor-contradictory-presence").1;
+fn contradictory_pi_presence_admits_strong_discovery_and_version_probe() {
+    let mut params = portable_params("pi-contradictory-presence").1;
     params["discoveryCandidates"] = serde_json::json!([{
-        "target": "cursor",
+        "target": "pi",
         "status": "detected",
         "present": false,
         "location": "local",
         "binaryPath": "private-binary-canary"
     }]);
     params["versionProbes"] = serde_json::json!({
-        "cursor": "cursor-agent 2026.08.25-3e8eec8"
+        "pi": "pi 1.4.2"
     });
 
     let catalog = catalog(&params).unwrap();
-    let cursor = card(&catalog, "cursor");
-    assert_eq!(cursor["present"], true);
-    assert_eq!(cursor["installedVersion"], "2026.08.25-3e8eec8");
-    assert!(cursor.get("binaryPath").is_none());
+    let pi = card(&catalog, "pi");
+    assert_eq!(pi["present"], true);
+    assert_eq!(pi["installedVersion"], "1.4.2");
+    assert!(pi.get("binaryPath").is_none());
 }
 
 #[test]

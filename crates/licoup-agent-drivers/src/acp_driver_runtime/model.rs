@@ -21,6 +21,14 @@ pub struct AcpDriverSpec {
     pub launch_reasoning_env: Option<&'static str>,
     pub launch_reasoning_values: &'static [&'static str],
     pub launch_allow_all_arg: Option<&'static str>,
+    /// Launch flag taking the session's permission mode as its value, for an
+    /// Agent whose native autonomy levels are a process-launch choice.
+    pub launch_mode_arg: Option<&'static str>,
+    /// Environment variable carrying the session's permission mode, for an
+    /// Agent whose permission surface is configured through the environment.
+    pub launch_mode_env: Option<&'static str>,
+    /// Mode values that mean the runtime's own default and are never emitted.
+    pub launch_mode_omitted_values: &'static [&'static str],
     /// Whether this Agent's runtime flags belong to its ACP subcommand rather
     /// than to the binary: when set, the launch arguments are emitted first and
     /// the model and allow-all arguments follow them, so `agent acp --model x`
@@ -39,6 +47,9 @@ impl AcpDriverSpec {
             launch_reasoning_env: None,
             launch_reasoning_values: &[],
             launch_allow_all_arg: None,
+            launch_mode_arg: None,
+            launch_mode_env: None,
+            launch_mode_omitted_values: &[],
             launch_settings_after_args: false,
         }
     }
@@ -67,6 +78,30 @@ impl AcpDriverSpec {
 
     pub const fn with_allow_all_argument(mut self, allow_all_arg: &'static str) -> Self {
         self.launch_allow_all_arg = Some(allow_all_arg);
+        self
+    }
+
+    /// Declare the launch flag carrying this Agent's native permission mode,
+    /// plus the mode values that select its built-in default and are omitted.
+    pub const fn with_mode_argument(
+        mut self,
+        mode_arg: &'static str,
+        omitted_values: &'static [&'static str],
+    ) -> Self {
+        self.launch_mode_arg = Some(mode_arg);
+        self.launch_mode_omitted_values = omitted_values;
+        self
+    }
+
+    /// Declare the environment variable carrying this Agent's native
+    /// permission mode, plus the mode values that select its built-in default.
+    pub const fn with_mode_environment(
+        mut self,
+        mode_env: &'static str,
+        omitted_values: &'static [&'static str],
+    ) -> Self {
+        self.launch_mode_env = Some(mode_env);
+        self.launch_mode_omitted_values = omitted_values;
         self
     }
 
@@ -151,6 +186,7 @@ pub struct RunResult {
 }
 
 impl RunResult {
+    #[allow(clippy::too_many_arguments)]
     pub fn failed(
         driver: AcpDriverSpec,
         failure: ProtocolFailure,

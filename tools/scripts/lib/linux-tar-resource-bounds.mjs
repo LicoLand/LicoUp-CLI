@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { stableHashFileSnapshot } from "./client-release-artifact-digest.mjs";
+import { stableHashFileSnapshot } from "./bounded-artifact/read.mjs";
 
 export const LINUX_TAR_RESOURCE_LIMITS = Object.freeze({
   maxCompressedBytes: 1024 * 1024 * 1024,

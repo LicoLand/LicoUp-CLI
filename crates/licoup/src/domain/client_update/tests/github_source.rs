@@ -22,7 +22,7 @@ fn bundled_public_keys_document_parses_with_decodable_ed25519_keys() {
 
 #[test]
 fn github_release_source_uses_fixed_nightly_tag_and_latest_stable() {
-    use crate::domain::client_state_migration::ReleaseTrack;
+    use crate::domain::product_identity::ReleaseTrack;
 
     assert_eq!(
         super::super::github_source::release_metadata_path_for_test(ReleaseTrack::Nightly),
@@ -372,7 +372,7 @@ fn client_update_github_public_version_observation_requires_canonical_stable_met
 
 #[test]
 fn client_update_github_check_keeps_http_failures_as_failures() {
-    for status in [401, 403, 404, 500] {
+    for status in [401, 403, 500] {
         let fixture = UpdateFixture::new();
         let state_root = fixture.root.join("state");
         let server = serve(|_| {
@@ -385,6 +385,25 @@ fn client_update_github_check_keeps_http_failures_as_failures() {
         assert!(super::super::github_source::check_github(&params).is_err());
         server.finish();
     }
+}
+
+#[test]
+fn client_update_github_check_without_any_published_release_is_up_to_date() {
+    let fixture = UpdateFixture::new();
+    let state_root = fixture.root.join("state");
+    let server = serve(|_| {
+        vec![FixtureRoute {
+            path: "/repos/LicoLand/LicoUp/releases/latest".to_string(),
+            reply: FixtureReply::Status(404),
+        }]
+    });
+    let params = github_params(&server, &fixture, &state_root);
+    let checked = super::super::github_source::check_github(&params).unwrap();
+    server.finish();
+    assert_eq!(checked["phase"], "upToDate");
+    assert_eq!(checked["updateAvailable"], false);
+    assert_eq!(checked["errorCode"], "");
+    assert_eq!(checked["availabilityEvidence"], "noPublishedRelease");
 }
 
 #[test]

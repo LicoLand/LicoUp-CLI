@@ -1034,6 +1034,7 @@ mod tests {
 
     #[test]
     fn qualification_rejects_each_comparison_regression() {
+        #[allow(clippy::type_complexity)]
         let cases: Vec<(fn(&mut ComparableOutcome), StrategyQualificationFailure)> = vec![
             (
                 |outcome| outcome.coverage = OutcomeCoverage::default(),

@@ -4,7 +4,9 @@ use licoup_agent_targets::platform::virtual_machine::SshRuntimeConnection;
 use serde_json::Value;
 use std::path::Path;
 
+// The test-facing entry mirrors the shared adapter entry shape.
 #[cfg(all(test, unix))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute(
     executable: &str,
     params: &Value,
@@ -20,6 +22,9 @@ pub(crate) fn execute(
     )
 }
 
+// The connection-aware entry mirrors the shared adapter entry shape plus the
+// runtime connection the host resolved, like the sibling openclaw driver.
+#[allow(clippy::too_many_arguments)]
 pub fn execute_with_connection(
     executable: &str,
     runtime_connection: Option<&SshRuntimeConnection>,

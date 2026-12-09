@@ -6,9 +6,8 @@ use serde_json::{Value, json};
 pub const SCHEMA_VERSION: &str = "v0.0.2:client-agent-hub-manifest-1";
 pub const HOST_SCOPE: &str = "desktop";
 pub const PLUGIN_MANAGEMENT_BOUNDARY: &str = "adapter-plugins-only";
-pub const DEEP_ADAPTATION_IDS: [&str; 7] = [
+pub const DEEP_ADAPTATION_IDS: [&str; 6] = [
     "codex",
-    "cursor",
     "opencode",
     "claude-code",
     "pi",

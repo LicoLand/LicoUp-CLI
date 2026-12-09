@@ -270,16 +270,129 @@ fn cache_store_rejects_tampered_snapshot_metadata() {
         "2026-07-16T00:00:00Z",
     );
     store.persist_partition(&snapshot).expect("persist");
-    let path = root.join("partitions.json");
-    let mut envelope: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&path).expect("read store")).expect("parse store");
-    envelope["partitions"][0]["toolCount"] = serde_json::json!(99);
-    std::fs::write(
-        &path,
-        serde_json::to_vec(&envelope).expect("serialize store"),
+    let connection = rusqlite::Connection::open(root.join("partitions.db")).expect("open store db");
+    let mut row: serde_json::Value = serde_json::from_str(
+        &connection
+            .query_row(
+                "SELECT snapshot FROM partitions WHERE partition_key='p1'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .expect("read store"),
     )
-    .expect("tamper store");
+    .expect("parse store");
+    row["toolCount"] = serde_json::json!(99);
+    connection
+        .execute(
+            "UPDATE partitions SET snapshot=?1 WHERE partition_key='p1'",
+            rusqlite::params![serde_json::to_string(&row).expect("serialize store")],
+        )
+        .expect("tamper store");
+    drop(connection);
     assert!(store.load_partitions().is_err());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn upgrade_imports_legacy_partitions_and_keeps_the_revision_fence() {
+    let root = std::env::temp_dir().join(format!(
+        "lico-catalog-cache-upgrade-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let first = CatalogSnapshot::from_fetched(
+        "p1",
+        &CatalogFetchedSnapshot {
+            source_revision: 2,
+            catalog_revision: "c2".to_string(),
+            audience_revision: 4,
+            tools: vec![tool("upstream.a")],
+        },
+        "2026-07-16T00:00:00Z",
+    );
+    let second = CatalogSnapshot::from_fetched(
+        "p2",
+        &CatalogFetchedSnapshot {
+            source_revision: 3,
+            catalog_revision: "c3".to_string(),
+            audience_revision: 1,
+            tools: vec![tool("upstream.b")],
+        },
+        "2026-07-16T00:00:00Z",
+    );
+    // A third entry whose digest no longer covers its fields must be skipped
+    // without sinking the two valid snapshots.
+    let mut tampered = serde_json::to_value(&second).unwrap();
+    tampered["partitionKey"] = serde_json::json!("p3");
+    let legacy = serde_json::json!({
+        "schemaVersion": "v0.0.1:licoup:catalog-cache-store-1",
+        "partitions": [
+            serde_json::to_value(&first).unwrap(),
+            serde_json::to_value(&second).unwrap(),
+            tampered,
+        ],
+    });
+    let legacy_path = root.join("partitions.json");
+    std::fs::write(&legacy_path, serde_json::to_string_pretty(&legacy).unwrap()).unwrap();
+
+    let store = CatalogCacheStore::open(root.clone()).expect("open upgraded store");
+    let partitions = store.load_partitions().expect("load");
+    assert_eq!(partitions.len(), 2);
+    assert_eq!(partitions[0].partition_key, "p1");
+    assert_eq!(partitions[1].partition_key, "p2");
+    // The retired file stays in place for a downgrade to read.
+    assert!(legacy_path.exists());
+
+    // Restored revisions and the reconnect fence still reject an older
+    // refresh — the regression this upgrade path exists to prevent.
+    let engine = CatalogConvergenceEngine::default();
+    for snapshot in partitions {
+        assert_eq!(
+            engine.restore_partition(snapshot).outcome,
+            RefreshOutcomeKind::Replaced
+        );
+    }
+    engine.begin_reconnect();
+    let rejected = engine.replace_partition(
+        "p1",
+        CatalogFetchedSnapshot {
+            source_revision: 1,
+            catalog_revision: "c1".to_string(),
+            audience_revision: 3,
+            tools: vec![tool("upstream.stale")],
+        },
+    );
+    assert_eq!(rejected.outcome, RefreshOutcomeKind::RejectedStale);
+    let retained = rejected.retained.expect("fenced revision retained");
+    assert_eq!(retained.source_revision, 2);
+    assert_eq!(retained.catalog_revision, "c2");
+    drop(store);
+
+    // The import is recorded, so a reopen neither duplicates rows nor
+    // resurrects a partition removed since the upgrade.
+    let reopened = CatalogCacheStore::open(root.clone()).expect("reopen");
+    reopened.remove_partition("p1").expect("remove");
+    drop(reopened);
+    let reopened = CatalogCacheStore::open(root.clone()).expect("open again");
+    let partitions = reopened.load_partitions().expect("load again");
+    assert_eq!(partitions.len(), 1);
+    assert_eq!(partitions[0].partition_key, "p2");
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn corrupt_legacy_file_does_not_block_store_open() {
+    let root = std::env::temp_dir().join(format!(
+        "lico-catalog-cache-corrupt-upgrade-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("partitions.json"), "{not json").unwrap();
+    let store = CatalogCacheStore::open(root.clone()).expect("open past corrupt file");
+    assert!(store.load_partitions().expect("load").is_empty());
     let _ = std::fs::remove_dir_all(root);
 }
 

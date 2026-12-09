@@ -17,9 +17,8 @@
 //!         --result <file> [--resume]
 //! ```
 //!
-//! `licoup migrate` is the caller. It has already stopped the writers, holds the
-//! data root's admission, and hands this program a staged copy of the root plus
-//! the format pair it selected the package for.
+//! The caller supplies an isolated source, a writable target and the format pair
+//! declared in the sample package. Ordinary CLI startup does not run converters.
 //!
 //! Three of the caller's rules are the program's obligations:
 //!

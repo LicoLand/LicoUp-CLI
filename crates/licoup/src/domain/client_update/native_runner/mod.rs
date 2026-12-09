@@ -42,23 +42,21 @@ pub(super) fn apply_live(
     let platform_authenticity_verified =
         macos_integrity::verify_platform_update_authenticity(&plan)?;
     let data_root = super::params::live_data_root(params)?;
-    let prepared = crate::domain::client_state_migration::prepare_update_handoff(
-        &data_root,
-        &selection.receipt(),
-        &plan.target_path,
-    )?;
-    plan.handoff_path = Some(prepared.handoff_path.clone());
-    plan.backup_path = Some(prepared.backup_path);
+    let handoff_path = data_root.join(".licoup-update-handoff");
+    let backup_path = data_root.join(".licoup-update-backup");
+    std::fs::create_dir_all(&backup_path).context("client update backup directory failed")?;
+    std::fs::write(&handoff_path, selection.receipt().to_string())
+        .context("client update handoff marker failed")?;
+    plan.handoff_path = Some(handoff_path.clone());
+    plan.backup_path = Some(backup_path);
     let dispatch =
         validate_plan_args(&plan, ScriptAction::Apply).and_then(|()| dispatch_script(&plan));
     if let Err(error) = dispatch {
         // Dispatch failed before ownership could pass to the candidate. The
         // current binary remains authoritative and may clear this pre-handoff
         // claim; after successful dispatch only forward repair is allowed.
-        licoup_foundation::platform::file_security::remove_private_state_marker(
-            &prepared.handoff_path,
-        )
-        .context("failed to clear the pre-dispatch client update handoff")?;
+        licoup_foundation::platform::file_security::remove_private_state_marker(&handoff_path)
+            .context("failed to clear the pre-dispatch client update handoff")?;
         return Err(error);
     }
     Ok(json!({

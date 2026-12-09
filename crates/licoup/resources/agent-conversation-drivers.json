@@ -290,38 +290,6 @@
       }
     },
     {
-      "agentId": "cursor",
-      "driverId": "cursor-cli",
-      "runtimeProtocol": "cursor-agent-cli-v1",
-      "officialNativeLaneKind": "public-cli-resume",
-      "historyReadable": true,
-      "driverMode": "conversation",
-      "blockerCodes": [],
-      "capabilityMatrix": {
-        "laneFamily": "cli",
-        "openNew": true,
-        "exactResume": true,
-        "streaming": true,
-        "cancel": true,
-        "structuredEvents": true,
-        "approvals": false,
-        "multimodal": false,
-        "usageStatus": false,
-        "officialLane": true,
-        "interruptSteer": false,
-        "hostSurvivesGuiDisconnect": true,
-        "activeTurnReattach": true,
-        "orderedCursorReplay": true,
-        "permissionModes": []
-      },
-      "lifecycleEvidence": {
-        "accepted": true,
-        "processing": false,
-        "responding": true,
-        "completed": true
-      }
-    },
-    {
       "agentId": "hermes",
       "driverId": "hermes-acp",
       "runtimeProtocol": "hermes-acp-stdio-jsonrpc",
@@ -454,15 +422,15 @@
       }
     },
     {
-      "agentId": "lico-agent",
-      "driverId": "lico-agent-rpc",
-      "runtimeProtocol": "lico-agent-rpc-stdio-jsonl",
+      "agentId": "devin",
+      "driverId": "devin-acp",
+      "runtimeProtocol": "devin-acp-v1-stdio-ndjson",
       "officialNativeLaneKind": "public-local-protocol",
       "historyReadable": true,
       "driverMode": "conversation",
       "blockerCodes": [],
       "capabilityMatrix": {
-        "laneFamily": "rpc",
+        "laneFamily": "acp",
         "openNew": true,
         "exactResume": true,
         "streaming": true,
@@ -472,11 +440,54 @@
         "multimodal": false,
         "usageStatus": false,
         "officialLane": true,
-        "interruptSteer": true,
+        "interruptSteer": false,
         "hostSurvivesGuiDisconnect": true,
         "activeTurnReattach": true,
         "orderedCursorReplay": true,
-        "permissionModes": []
+        "permissionModes": [
+          "normal",
+          "accept-edits",
+          "smart",
+          "dangerous",
+          "autonomous"
+        ]
+      },
+      "lifecycleEvidence": {
+        "accepted": true,
+        "processing": true,
+        "responding": true,
+        "completed": true
+      }
+    },
+    {
+      "agentId": "factory",
+      "driverId": "factory-acp",
+      "runtimeProtocol": "factory-acp-v1-stdio-ndjson",
+      "officialNativeLaneKind": "public-local-protocol",
+      "historyReadable": true,
+      "driverMode": "conversation",
+      "blockerCodes": [],
+      "capabilityMatrix": {
+        "laneFamily": "acp",
+        "openNew": true,
+        "exactResume": true,
+        "streaming": true,
+        "cancel": true,
+        "structuredEvents": true,
+        "approvals": false,
+        "multimodal": false,
+        "usageStatus": false,
+        "officialLane": true,
+        "interruptSteer": false,
+        "hostSurvivesGuiDisconnect": true,
+        "activeTurnReattach": true,
+        "orderedCursorReplay": true,
+        "permissionModes": [
+          "default",
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "lifecycleEvidence": {
         "accepted": true,

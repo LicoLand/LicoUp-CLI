@@ -11,6 +11,7 @@ pub(crate) struct ProfileMatch {
     pub(crate) reason: String,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_collection(
     existing: &Value,
     topic: &str,

@@ -12,8 +12,98 @@ pub(crate) fn conversation_stream(params: &Value) -> Result<()> {
 }
 
 pub(crate) fn stream_to_writer<W: Write>(params: &Value, writer: &mut W) -> Result<()> {
+    // Browse-mode catalog queries stream one hydration unit at a time so the
+    // writer never holds the whole page DOM in memory. Explicit searches,
+    // single-session reads, root overrides, and remote connections keep the
+    // finalized list projection.
+    if !crate::platform::remote_acp_history::has_runtime_connection(params) {
+        let agent_id = params
+            .get("agent")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if let Some(agent_id) = agent_id
+            && let Some(adapter) = super::history::browse_adapter_for_agent(&agent_id)
+        {
+            let scan_config = super::history::HistoryScanConfig::from_params(params);
+            if super::history::browse_catalog_scan_applies(params, &scan_config) {
+                return stream_browse_catalog(adapter, &agent_id, params, &scan_config, writer);
+            }
+        }
+    }
     let listed = super::history::conversation_list(params)?;
     stream_listed_projection(&listed, writer)
+}
+
+/// Incremental browse projection: the start frame carries the paging metadata
+/// known before hydration; sessions stream as each hydration unit completes;
+/// the done frame repeats the exact finalized page object including the real
+/// returned count, matching `stream_listed_projection`'s terminal envelope.
+fn stream_browse_catalog<W: Write>(
+    adapter: super::history::BrowseHistoryAdapter,
+    agent_id: &str,
+    params: &Value,
+    scan_config: &super::history::HistoryScanConfig,
+    writer: &mut W,
+) -> Result<()> {
+    use std::cell::RefCell;
+    let shared_writer = RefCell::new(&mut *writer);
+    let written_error = RefCell::new(None);
+    let adapter_id = adapter.id();
+    let adapter_label = adapter.label();
+    let write_frame = |frame: &Value| {
+        if written_error.borrow().is_some() {
+            return;
+        }
+        let mut writer = shared_writer.borrow_mut();
+        if let Err(error) = write_json_line(&mut **writer, frame) {
+            *written_error.borrow_mut() = Some(error);
+        }
+    };
+    let (returned, meta) = super::history::stream_catalog_browse_page(
+        adapter,
+        agent_id,
+        params,
+        scan_config,
+        |session| {
+            write_frame(&json!({
+                "event": "session",
+                "ok": true,
+                "agentId": agent_id,
+                "session": session
+            }));
+        },
+        |page| {
+            write_frame(&json!({
+                "event": "start",
+                "ok": true,
+                "schemaVersion": CONVERSATION_SCHEMA_VERSION,
+                "mode": "native-history",
+                "scanMode": "browse",
+                "importMode": "precise-adapter",
+                "readOnly": true,
+                "agentId": agent_id,
+                "adapterId": adapter_id,
+                "adapterLabel": adapter_label,
+                "sources": null,
+                "page": page
+            }));
+        },
+    );
+    if let Some(error) = written_error.into_inner() {
+        return Err(error);
+    }
+    let mut page = meta.get("page").cloned().unwrap_or_else(|| json!({}));
+    page["returned"] = json!(returned);
+    write_json_line(
+        writer,
+        &json!({
+            "event": "done",
+            "ok": true,
+            "schemaVersion": CONVERSATION_SCHEMA_VERSION,
+            "agentId": agent_id,
+            "page": page
+        }),
+    )
 }
 
 /// Serialize the same finalized value returned by `conversations list`.

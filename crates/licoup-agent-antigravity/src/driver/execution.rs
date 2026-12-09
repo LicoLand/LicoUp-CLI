@@ -43,6 +43,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// effective report can never disagree with the executed command.
 pub(super) const DANGEROUS_SKIP_MODE: &str = "dangerously-skip-permissions";
 
+// Antigravity executions keep the shared adapter entry shape — one
+// executable, one turn request — like the sibling codex and claude-code
+// drivers.
+#[allow(clippy::too_many_arguments)]
 pub fn execute(
     executable: &str,
     params: &Value,

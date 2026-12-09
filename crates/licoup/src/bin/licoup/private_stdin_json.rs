@@ -13,10 +13,18 @@ pub(super) fn materialize_private_stdin_json<R: Read>(
         .enumerate()
         .filter_map(|(index, pair)| (pair == ["--stdin-json", "true"]).then_some(index + 1))
         .collect::<Vec<_>>();
-    if sentinels.is_empty() {
+    let bare: Vec<usize> = args
+        .iter()
+        .enumerate()
+        .filter_map(|(index, arg)| (arg == "--stdin").then_some(index))
+        .collect();
+    if sentinels.is_empty() && bare.is_empty() {
         return Ok(args);
     }
-    ensure!(sentinels.len() == 1, "private_stdin_json_marker_ambiguous");
+    ensure!(
+        sentinels.len() + bare.len() == 1,
+        "private_stdin_json_marker_ambiguous"
+    );
     let mut bytes = Vec::new();
     reader
         .take((MAX_BYTES + 1) as u64)
@@ -28,6 +36,12 @@ pub(super) fn materialize_private_stdin_json<R: Read>(
     let value: Value = serde_json::from_slice(&bytes)
         .map_err(|_| anyhow::anyhow!("private_stdin_json_invalid"))?;
     ensure!(value.is_object(), "private_stdin_json_object_required");
-    args[sentinels[0]] = serde_json::to_string(&value)?;
+    if let Some(index) = bare.first() {
+        // Bare `--stdin` occupies the exact positional position the payload
+        // belongs in; the piped JSON replaces the marker token itself.
+        args[*index] = serde_json::to_string(&value)?;
+    } else {
+        args[sentinels[0]] = serde_json::to_string(&value)?;
+    }
     Ok(args)
 }

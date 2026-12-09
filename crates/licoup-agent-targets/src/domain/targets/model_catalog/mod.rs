@@ -21,8 +21,9 @@ mod antigravity;
 mod builtin;
 mod claude;
 mod config;
-mod cursor;
 mod deepseek;
+mod devin;
+mod factory;
 mod history;
 mod kilo;
 mod kimi;
@@ -41,11 +42,15 @@ use antigravity::{
 use builtin::apply_builtin_model_catalog_overlay;
 use claude::claude_code_model_catalog;
 use config::{
-    collect_model_catalog_from_config_path, collect_model_catalog_from_model_collection_path,
-    extra_model_collection_paths, extra_model_config_paths, home_dir_for_model_catalog,
-    parse_model_config_document,
+    collect_json_model_catalog_files, collect_model_catalog_from_config_path,
+    collect_model_catalog_from_model_collection_path, extra_model_collection_paths,
+    extra_model_config_paths, home_dir_for_model_catalog, parse_model_config_document,
 };
-use cursor::{collect_cursor_cli_model_catalog, remove_cursor_independent_reasoning_efforts};
+
+use devin::{
+    collect_devin_cli_model_catalog, devin_configured_default_model, devin_sessions_default_model,
+};
+use factory::collect_factory_model_catalog;
 use history::collect_model_catalog_from_history;
 use kilo::{collect_kilo_code_model_catalog, remove_kilo_session_identities};
 use merge::{
@@ -253,18 +258,32 @@ pub(super) fn model_catalog_for_target(
         }
     }
 
-    if target == "cursor" {
-        let result = collect_cursor_cli_model_catalog(params, &mut entries, &mut diagnostics);
-        authoritative_native_catalog = result.authoritative;
-        if authoritative_native_catalog {
-            default_model = result.default_model;
-            sources.clear();
-            sources.insert("cursor-cli".to_string());
+    if target == "pi" && collect_pi_cli_model_catalog(params, &mut entries, &mut diagnostics) {
+        sources.insert("pi-cli:list-models".to_string());
+    }
+
+    let mut devin_fusion = BTreeMap::new();
+    if target == "devin" {
+        if collect_devin_cli_model_catalog(
+            params,
+            &mut entries,
+            &mut devin_fusion,
+            &mut diagnostics,
+        ) {
+            sources.insert(devin::DEVIN_CLI_SOURCE.to_string());
+        }
+        if default_model.is_none() {
+            default_model = devin_configured_default_model(params)
+                .or_else(|| devin_sessions_default_model(params));
         }
     }
 
-    if target == "pi" && collect_pi_cli_model_catalog(params, &mut entries, &mut diagnostics) {
-        sources.insert("pi-cli:list-models".to_string());
+    if target == "factory" {
+        let configured_default =
+            collect_factory_model_catalog(params, &mut entries, &mut sources, &mut diagnostics);
+        if default_model.is_none() {
+            default_model = configured_default;
+        }
     }
 
     if target == "deepseek-harness"
@@ -316,9 +335,6 @@ pub(super) fn model_catalog_for_target(
     if target == "antigravity" {
         remove_unsupported_antigravity_reasoning_efforts(&mut entries);
     }
-    if target == "cursor" {
-        remove_cursor_independent_reasoning_efforts(&mut entries);
-    }
     if target == "codex" && !codex_reserve_authorized {
         if default_model
             .as_deref()
@@ -329,7 +345,23 @@ pub(super) fn model_catalog_for_target(
         entries.retain(|_, entry| !entry.name.eq_ignore_ascii_case(CODEX_RESERVE_MODEL));
     }
 
-    build_model_catalog(port, target, entries, sources, diagnostics, default_model)
+    let mut catalog =
+        build_model_catalog(port, target, entries, sources, diagnostics, default_model);
+    if target == "devin" && !devin_fusion.is_empty() {
+        let lead_models = devin_fusion.keys().cloned().collect::<Vec<_>>();
+        let sidekick_models = devin_fusion
+            .values()
+            .flat_map(|entry| entry.reasoning_efforts.iter().cloned())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        catalog["fusion"] = json!({
+            "supported": true,
+            "leadModels": lead_models,
+            "sidekickModels": sidekick_models,
+        });
+    }
+    catalog
 }
 
 pub(super) use builtin::{BUILTIN_FALLBACK_SOURCE, builtin_cold_start_catalog};

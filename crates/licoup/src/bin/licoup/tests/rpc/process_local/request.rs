@@ -12,9 +12,8 @@ fn stdio_rpc_accepts_every_process_local_conversation_control() {
     ] {
         let method = format!("agent.conversation.{operation}");
         let request = serde_json::to_vec(&json!({
-            "protocol": STDIO_RPC_PROTOCOL,
+            "jsonrpc": "2.0",
             "id": format!("request-{operation}"),
-            "workflowId": "workflow-process-local",
             "method": method,
             "params": {
                 "agent": "claude-code",

@@ -104,11 +104,31 @@ pub(super) fn upsert_day_buckets(
     counts: &BTreeMap<String, u64>,
     occurred_at: OffsetDateTime,
 ) -> Result<u64> {
-    let mut positions = items
+    let mut positions = bucket_positions(items);
+    upsert_day_buckets_with_positions(items, &mut positions, agent_id, day, counts, occurred_at)
+}
+
+/// Index every day-bucket key once; batch callers reuse the map across many
+/// upserts instead of rescanning the collection for every day.
+pub(super) fn bucket_positions(items: &[Value]) -> BTreeMap<String, usize> {
+    items
         .iter()
         .enumerate()
         .filter_map(|(index, item)| Some((item.get("bucketKey")?.as_str()?.to_string(), index)))
-        .collect::<BTreeMap<_, _>>();
+        .collect()
+}
+
+/// [`upsert_day_buckets`] with a caller-maintained bucket index. Entries are
+/// only replaced in place or appended, so positions stay valid for the whole
+/// batch.
+pub(super) fn upsert_day_buckets_with_positions(
+    items: &mut Vec<Value>,
+    positions: &mut BTreeMap<String, usize>,
+    agent_id: &str,
+    day: &str,
+    counts: &BTreeMap<String, u64>,
+    occurred_at: OffsetDateTime,
+) -> Result<u64> {
     let mut recorded = 0_u64;
     for (skill_id, count) in counts {
         let bucket_key = bucket_key(agent_id, skill_id, day);

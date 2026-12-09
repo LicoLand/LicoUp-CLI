@@ -13,7 +13,7 @@ fn native_event(timestamp: &str, prompt: u64, completion: u64) -> String {
     .to_string()
 }
 
-fn native_params(history_root: &PathBuf, state_root: &PathBuf, now: &str) -> Value {
+fn native_params(history_root: &Path, state_root: &Path, now: &str) -> Value {
     json!({
         "agent": "claude-code",
         "root": history_root.to_string_lossy(),

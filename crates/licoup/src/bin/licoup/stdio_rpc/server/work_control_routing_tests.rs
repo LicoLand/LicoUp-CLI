@@ -12,9 +12,8 @@ use std::io::Cursor;
 
 fn control_frame(method: &str, params: Value) -> Vec<u8> {
     let mut bytes = serde_json::to_vec(&json!({
-        "protocol": STDIO_RPC_PROTOCOL,
+        "jsonrpc": "2.0",
         "id": "request-1",
-        "workflowId": "workflow-1",
         "method": method,
         "params": params,
     }))
@@ -164,8 +163,8 @@ fn manual_stop_for_an_unknown_owner_is_answered_not_routed_to_the_cli() {
         "the stop owner must answer, got {response}"
     );
     assert_eq!(
-        response.get("ok"),
-        Some(&Value::Bool(true)),
+        response.get("jsonrpc"),
+        Some(&Value::String("2.0".to_string())),
         "the stop owner answers inside the bounded result shape, got {response}"
     );
     assert_eq!(

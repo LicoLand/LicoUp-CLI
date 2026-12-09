@@ -119,7 +119,7 @@ impl HostDriverTransport {
         let cwd = call_cwd(call).or_else(|| lock(&self.working_directory).clone());
         let timeout_ms = match resolve_dispatch_timeout(&call.params) {
             Ok(timeout_ms) => timeout_ms,
-            Err(()) => {
+            Err(_) => {
                 return AdapterResponse {
                     ok: false,
                     result: json!({

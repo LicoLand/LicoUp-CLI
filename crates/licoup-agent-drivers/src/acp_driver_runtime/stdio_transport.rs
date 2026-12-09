@@ -65,6 +65,7 @@ impl ProtocolLoopTransport for StdioProtocolLoopTransport<'_> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn execute_acp(
     driver: AcpDriverSpec,
     executable: &str,
@@ -481,6 +482,7 @@ pub fn run_protocol_loop<T: ProtocolLoopTransport>(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn apply_protocol_effects<T: ProtocolLoopTransport>(
     transport: &mut T,
     protocol: &AcpProtocol,

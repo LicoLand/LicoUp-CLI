@@ -18,12 +18,10 @@ use licoup_foundation::platform::file_security::{
     remove_private_state_marker,
 };
 use licoup_foundation::platform::paths;
-use licoup_private_gateway::credential::LlmApiKeyProvider;
 #[cfg(unix)]
 use licoup_private_gateway::credential::{GatewayCredentialHandoff, LlmApiKeyInventory};
 use licoup_private_gateway::model::llm_gateway::{
-    CompiledGateway, CredentialStyle, GatewayConfig, GatewayProvider, MAX_GATEWAY_BODY_BYTES,
-    UpstreamProtocol,
+    CompiledGateway, GatewayConfig, MAX_GATEWAY_BODY_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -929,34 +927,7 @@ pub fn reload_conversation_inventory(readiness_json: &str) -> Result<Value> {
 }
 
 fn default_config() -> GatewayConfig {
-    let providers = vec![
-        GatewayProvider {
-            id: "kimi".to_owned(),
-            base_url: "https://api.moonshot.cn/v1".to_owned(),
-            protocol: UpstreamProtocol::OpenAiChatCompletions,
-            credential_provider: LlmApiKeyProvider::Kimi,
-            credential_style: CredentialStyle::Bearer,
-        },
-        GatewayProvider {
-            id: "deepseek".to_owned(),
-            base_url: "https://api.deepseek.com/v1".to_owned(),
-            protocol: UpstreamProtocol::OpenAiChatCompletions,
-            credential_provider: LlmApiKeyProvider::DeepSeek,
-            credential_style: CredentialStyle::Bearer,
-        },
-        GatewayProvider {
-            id: "kilo".to_owned(),
-            base_url: "https://api.kilo.ai/api/gateway".to_owned(),
-            protocol: UpstreamProtocol::OpenAiChatCompletions,
-            credential_provider: LlmApiKeyProvider::Kilo,
-            credential_style: CredentialStyle::Bearer,
-        },
-    ];
-    GatewayConfig {
-        schema_version: 1,
-        providers,
-        routes: Vec::new(),
-    }
+    licoup_private_gateway::default_config()
 }
 
 /// Materialize only the fixed provider boundaries. Model inventory is fetched
@@ -1292,6 +1263,7 @@ fn unix_seconds() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use licoup_private_gateway::credential::LlmApiKeyProvider;
     use std::net::TcpListener;
 
     #[test]
@@ -1371,7 +1343,7 @@ mod tests {
     }
 
     #[test]
-    fn default_config_keeps_only_the_three_provider_boundaries() {
+    fn default_config_preserves_the_original_provider_ordering() {
         let config = default_config();
         CompiledGateway::compile(config.clone()).unwrap();
         assert_eq!(config.providers.len(), LlmApiKeyProvider::ALL.len());

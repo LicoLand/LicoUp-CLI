@@ -61,4 +61,5 @@ pub const COLLECTIONS: &[&str] = &[
     "local-server-assembly-cleanup",
     "local-server-assembly-transaction",
     "mcp-install-transactions",
+    "agent-hub-catalog",
 ];

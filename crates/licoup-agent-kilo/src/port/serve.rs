@@ -103,6 +103,12 @@ impl ServeTurnGuard {
     }
 }
 
+pub type WatchServeFrames = fn(
+    url: &str,
+    stop: &AtomicBool,
+    on_frame: &mut dyn FnMut(&str, &str) -> bool,
+) -> Result<(), ServeFramingFailure>;
+
 /// The host facilities one Kilo turn needs from the serve engine.
 ///
 /// Each member is one answer the host owns. They arrive as one installed value
@@ -127,11 +133,7 @@ pub struct ServePort {
     /// `on_frame` answers whether to keep reading. The engine performs the
     /// framing; the package decides what a frame means and whether the turn is
     /// over.
-    pub watch_frames: fn(
-        url: &str,
-        stop: &AtomicBool,
-        on_frame: &mut dyn FnMut(&str, &str) -> bool,
-    ) -> Result<(), ServeFramingFailure>,
+    pub watch_frames: WatchServeFrames,
     /// Record one observed byte range for the diagnostic record, when the host
     /// keeps one and when `session_id` decides this frame belongs to the turn.
     ///

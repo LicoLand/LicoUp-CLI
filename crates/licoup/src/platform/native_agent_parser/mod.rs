@@ -46,7 +46,7 @@ mod tests;
 /// Complete packaged inventory. The registry test proves this is bijective
 /// with `RuntimeAdapter`; adding an adapter requires adding its parser here.
 #[cfg(test)]
-const PACKAGED_ADAPTER_IDS: [&str; 13] = [
+const PACKAGED_ADAPTER_IDS: [&str; 15] = [
     "antigravity",
     "claude-code",
     "codex",
@@ -60,6 +60,8 @@ const PACKAGED_ADAPTER_IDS: [&str; 13] = [
     "pi",
     "lico-agent",
     "deepseek-harness",
+    "devin",
+    "factory",
 ];
 
 /// The parser set this host injects into the adapter SDK.

@@ -69,6 +69,7 @@ impl ActiveAcpControl {
         }
     }
 
+    #[allow(clippy::result_unit_err)]
     pub fn sync_binding(
         &mut self,
         external_session_id: Option<&str>,

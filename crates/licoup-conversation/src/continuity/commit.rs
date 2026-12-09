@@ -475,6 +475,7 @@ fn admit_new_goal(
 /// revision advances monotonically instead of restarting, accumulated control
 /// and in-flight executions survive, and only criteria whose definition is
 /// unchanged keep their evidence. The corrected revision is announced once.
+#[allow(clippy::too_many_arguments)]
 fn amend_stored_goal(
     unit: &ContinuityUnitOfWork<'_>,
     conversation_id: &str,
@@ -1113,6 +1114,7 @@ fn current_authorizing_human_owner(
     Ok(owner)
 }
 
+#[allow(clippy::type_complexity)]
 fn load_grantable_event(
     unit: &ContinuityUnitOfWork<'_>,
     conversation_id: &str,
@@ -2893,6 +2895,7 @@ pub fn find_admitted_parent_grant(
     })
 }
 
+#[allow(clippy::type_complexity)]
 pub fn pending_obligation_scan_evidence(
     store: &ConversationStore,
 ) -> Result<(Vec<String>, Vec<String>, i64, i64, usize), ContinuityFailure> {

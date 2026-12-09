@@ -96,10 +96,12 @@ mod tests {
         assert_eq!(MECHANISM.subagents_dir, Some(".github/agents"));
         assert_eq!(MECHANISM.rules_file, Some("AGENTS.md"));
         assert_eq!(MECHANISM.mcp_file, Some(".copilot/mcp-config.json"));
-        assert!(!MECHANISM.mcp_adapted);
-        assert!(
-            !MECHANISM.hooks_adapted,
-            "the bash-shaped hook store stays unadapted upstream"
-        );
+        const {
+            assert!(!MECHANISM.mcp_adapted);
+            assert!(
+                !MECHANISM.hooks_adapted,
+                "the bash-shaped hook store stays unadapted upstream"
+            );
+        }
     }
 }

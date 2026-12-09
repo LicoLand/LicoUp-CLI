@@ -27,6 +27,9 @@ use uuid::Uuid;
 
 const MAX_IDENTIFIER_BYTES: usize = 512;
 
+// TUI gateway executions keep the shared adapter entry shape — one runtime
+// connection, one turn request — like the sibling adapter drivers.
+#[allow(clippy::too_many_arguments)]
 pub fn execute(
     connection: &SshRuntimeConnection,
     params: &Value,

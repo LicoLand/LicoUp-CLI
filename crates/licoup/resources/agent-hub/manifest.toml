@@ -17,18 +17,6 @@ connection_modes = ["local"]
 file = "codex.toml"
 
 [[agents]]
-id = "cursor"
-label = "Cursor CLI"
-adaptation = "deep"
-protocol = "cursor-agent-cli-v1"
-license = "proprietary"
-summary = "Cursor is a coding agent for building ambitious software. Use it to understand your codebase, plan and build features, fix bugs, review changes, and work with the tools you already use."
-homepage = "https://cursor.com"
-requires_login = true
-connection_modes = ["local"]
-file = "cursor.toml"
-
-[[agents]]
 id = "opencode"
 label = "OpenCode"
 adaptation = "deep"

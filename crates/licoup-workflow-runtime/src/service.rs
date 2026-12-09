@@ -33,6 +33,71 @@ const EFFECT_LEASE_DURATION_MS: i64 = 5 * 60 * 1000;
 const CANCEL_OWNER_LOOKUP_BOUND: std::time::Duration = std::time::Duration::from_secs(2);
 const CANCEL_OWNER_LOOKUP_STEP: std::time::Duration = std::time::Duration::from_millis(5);
 
+const DRIVE_SPAWN_BACKOFF_MS: [u64; 6] = [5, 10, 20, 40, 80, 160];
+
+fn retry_drive_spawn<T>(mut spawn: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    for delay in DRIVE_SPAWN_BACKOFF_MS {
+        match spawn() {
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+    spawn()
+}
+
+// Serialize a new drive request against reservation release. A request made
+// after the old worker found no claimable commands must not be lost during
+// wind-down; the existing worker drains it while still holding the reservation.
+static PENDING_DRIVES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+struct DriveHandoff {
+    run_id: String,
+    reservation: Option<DriveReservation>,
+}
+
+impl DriveHandoff {
+    fn acquire_or_request(run_id: &str) -> Option<Self> {
+        let mut pending = PENDING_DRIVES
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if let Some(reservation) = DriveReservation::acquire(run_id) {
+            Some(Self {
+                run_id: run_id.to_owned(),
+                reservation: Some(reservation),
+            })
+        } else {
+            pending.insert(run_id.to_owned());
+            None
+        }
+    }
+
+    fn take_request_or_release(&mut self) -> bool {
+        let mut pending = PENDING_DRIVES
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if pending.remove(&self.run_id) {
+            true
+        } else {
+            drop(self.reservation.take());
+            false
+        }
+    }
+}
+
+impl Drop for DriveHandoff {
+    fn drop(&mut self) {
+        if self.reservation.is_some() {
+            let mut pending = PENDING_DRIVES
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            pending.remove(&self.run_id);
+            drop(self.reservation.take());
+        }
+    }
+}
+
 /// The Conversation-dispatch seam for one Conversation-bound actor command.
 /// `open` registers the turn and returns its handle, `run` executes one
 /// opened turn to its terminal state, `cancel` signals one opened turn to
@@ -391,6 +456,41 @@ impl StrategyService {
                 )?)?)
             }
             "strategy.definition.list" => Ok(serde_json::to_value(self.store.list_definitions()?)?),
+            "strategy.definition.delete" => {
+                let revision = [
+                    optional_string(object, "revisionDigest")?,
+                    optional_string(object, "definitionRevision")?,
+                    optional_string(object, "revision")?,
+                ]
+                .into_iter()
+                .find(|value| !value.is_empty())
+                .ok_or_else(|| anyhow!("strategy_revision_required"))?;
+                self.admit_revision_identity(revision)?;
+                ensure!(
+                    self.store.delete_definition(revision)?,
+                    "strategy_definition_not_found"
+                );
+                Ok(json!({
+                    "ok": true,
+                    "deletedRevision": revision,
+                    "definitions": self.store.list_definitions()?,
+                }))
+            }
+            "strategy.definition.rename-slot" => {
+                let revision = required_string(object, "revisionDigest")?;
+                self.admit_revision_identity(revision)?;
+                let slot = required_string(object, "slotId")?;
+                let title = required_string(object, "title")?;
+                let definition = self.store.rename_slot_title(revision, slot, title)?;
+                Ok(serde_json::to_value(&definition)?)
+            }
+            "strategy.definition.delete-slot" => {
+                let revision = required_string(object, "revisionDigest")?;
+                self.admit_revision_identity(revision)?;
+                let slot = required_string(object, "slotId")?;
+                let definition = self.store.delete_slot_cascade(revision, slot)?;
+                Ok(serde_json::to_value(&definition)?)
+            }
             "strategy.definition.inspect" => {
                 let revision = required_string(object, "revisionDigest")?;
                 self.admit_revision_identity(revision)?;
@@ -1313,9 +1413,12 @@ impl StrategyService {
         // Usage admission is local and deterministic, so it completes before
         // registering the first Membership turn or issuing any other effect.
         self.record_graph_usage(snapshot, None)?;
-        let Some(reservation) = DriveReservation::acquire(&snapshot.run_id) else {
+        let Some(mut drive) = DriveHandoff::acquire_or_request(&snapshot.run_id) else {
             return Ok(None);
         };
+        // The previous drive may have advanced the run before releasing its
+        // reservation. Register only against the current durable state.
+        let snapshot = &self.store.run(&snapshot.run_id)?;
         let assistant_owned = snapshot.assistant_membership_id.is_some();
         let entry = match self.register_entry_turn(snapshot) {
             Ok(entry) => entry,
@@ -1333,14 +1436,33 @@ impl StrategyService {
             .map(|registration| registration.projection.clone());
         let run_id = snapshot.run_id.clone();
         let service = self.clone();
-        let spawned = std::thread::Builder::new()
-            .name("strategy-drive".to_owned())
-            .spawn(move || {
-                let _reservation = reservation;
-                if service.drive_run(&run_id, entry).is_err() {
+        // A failed spawn consumes its closure. Keep the work (including the
+        // entry registration) outside that closure until a worker actually starts.
+        let work = Arc::new(Mutex::new(Some(move || {
+            let mut entry = entry;
+            loop {
+                if service.drive_run(&run_id, entry.take()).is_err() {
                     let _ = service.settle_drive_failure(&run_id);
                 }
-            });
+                if !drive.take_request_or_release() {
+                    break;
+                }
+            }
+        })));
+        let spawned = retry_drive_spawn(|| {
+            let work = Arc::clone(&work);
+            std::thread::Builder::new()
+                .name("strategy-drive".to_owned())
+                .spawn(move || {
+                    let task = work
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .take();
+                    if let Some(task) = task {
+                        task();
+                    }
+                })
+        });
         if spawned.is_err() {
             self.settle_start_failure(snapshot, "strategy_run_start_failed")?;
             if assistant_owned {
@@ -1863,6 +1985,7 @@ impl StrategyService {
         Ok(true)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn execute_actor_into_group(
         &self,
         run_id: &str,
@@ -2397,6 +2520,7 @@ fn group_actor_target(
 /// The single parameter builder for one Conversation-bound actor turn, shared
 /// by entry registration and the drive so a pre-registered handle always runs
 /// the exact prompt and routing the emitted command carries.
+#[allow(clippy::too_many_arguments)]
 fn group_actor_params(
     conversation_id: &str,
     membership_id: &str,
@@ -2584,6 +2708,23 @@ fn ensure_allowed_fields(action: &str, object: &Map<String, Value>) -> Result<()
         ],
         "strategy.definition.list" | "strategy.runtime.discover" | "strategy.runtime.list" => {
             &["action"]
+        }
+        "strategy.definition.delete" => &[
+            "action",
+            "revisionDigest",
+            "definitionRevision",
+            "revision",
+            "conversationId",
+        ],
+        "strategy.definition.rename-slot" => &[
+            "action",
+            "revisionDigest",
+            "slotId",
+            "title",
+            "conversationId",
+        ],
+        "strategy.definition.delete-slot" => {
+            &["action", "revisionDigest", "slotId", "conversationId"]
         }
         "strategy.definition.inspect"
         | "strategy.authorization.preview"
@@ -4616,6 +4757,7 @@ mod tests {
 
     /// Start one conversation-bound run whose actor effect stays in flight
     /// until the returned release sender fires.
+    #[allow(clippy::type_complexity)]
     fn blocked_run_fixture(
         root: &Path,
         cancel: TurnCancelDisposition,
@@ -4819,6 +4961,44 @@ mod tests {
         assert!(DriveReservation::acquire(&run_id).is_none());
         drop(first);
         assert!(DriveReservation::acquire(&run_id).is_some());
+    }
+
+    #[test]
+    fn drive_request_is_handed_off_during_wind_down() {
+        let run_id = format!("run-handoff-{}", uuid::Uuid::new_v4());
+        let mut drive = DriveHandoff::acquire_or_request(&run_id).unwrap();
+        assert!(DriveHandoff::acquire_or_request(&run_id).is_none());
+        assert!(drive.take_request_or_release());
+        assert!(DriveReservation::is_active(&run_id));
+        assert!(!drive.take_request_or_release());
+        assert!(DriveHandoff::acquire_or_request(&run_id).is_some());
+    }
+
+    #[test]
+    fn drive_spawn_retries_only_transient_thread_exhaustion() {
+        use std::io::ErrorKind;
+
+        let mut attempts = 0;
+        assert!(
+            retry_drive_spawn(|| {
+                attempts += 1;
+                if attempts == 1 {
+                    Err(ErrorKind::WouldBlock.into())
+                } else {
+                    Ok(())
+                }
+            })
+            .is_ok()
+        );
+        assert_eq!(attempts, 2);
+
+        let mut attempts = 0;
+        let result = retry_drive_spawn(|| {
+            attempts += 1;
+            Err::<(), _>(ErrorKind::PermissionDenied.into())
+        });
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::PermissionDenied);
+        assert_eq!(attempts, 1);
     }
 
     #[test]

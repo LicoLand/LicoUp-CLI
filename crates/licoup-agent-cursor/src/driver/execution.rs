@@ -27,6 +27,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+// Cursor executions keep the shared adapter entry shape — one executable, one
+// turn request — like the sibling codex and claude-code drivers.
+#[allow(clippy::too_many_arguments)]
 pub fn execute(
     executable: &str,
     params: &Value,
@@ -150,17 +153,17 @@ pub fn execute(
             false,
         );
     }
-    run_turn(
+    run_turn(TurnRequest {
         executable,
         params,
         prompt,
-        &native_session,
-        &workspace,
+        session_id: &native_session,
+        workspace: &workspace,
         deadline,
         max_stdout,
         max_stderr,
         started_at,
-    )
+    })
 }
 
 /// The caller resolves one bounded workspace before dispatch, so its value wins
@@ -302,16 +305,30 @@ fn create_chat_session(
     Ok(session_id)
 }
 
-fn run_turn(
-    executable: &str,
-    params: &Value,
-    prompt: &str,
-    session_id: &str,
-    workspace: &Path,
+struct TurnRequest<'a> {
+    executable: &'a str,
+    params: &'a Value,
+    prompt: &'a str,
+    session_id: &'a str,
+    workspace: &'a Path,
     deadline: Option<Instant>,
     max_stdout: Option<usize>,
     max_stderr: usize,
     started_at: String,
+}
+
+fn run_turn(
+    TurnRequest {
+        executable,
+        params,
+        prompt,
+        session_id,
+        workspace,
+        deadline,
+        max_stdout,
+        max_stderr,
+        started_at,
+    }: TurnRequest<'_>,
 ) -> RunResult {
     let mut command = Command::new(executable);
     apply_to_command(&mut command);
@@ -389,16 +406,16 @@ fn run_turn(
     });
     // The deadline already spans the whole turn, including any create-chat
     // phase, so the turn phase simply keeps consuming the same window.
-    let (outcome, mut failure, stdout_truncated) = consume_turn_stream(
-        &receiver,
-        session_id,
-        prompt,
+    let (outcome, mut failure, stdout_truncated) = consume_turn_stream(TurnStreamContext {
+        receiver: &receiver,
+        requested_session: session_id,
+        expected_prompt: prompt,
         workspace,
         params,
         deadline,
         max_stdout,
-        child.pid(),
-    );
+        root_pid: child.pid(),
+    });
     let closed_before_terminal = outcome.is_none() && failure.is_none();
     let (status, eof_timed_out) = if closed_before_terminal {
         let natural_exit = child.wait_for_natural_exit(deadline);
@@ -599,15 +616,28 @@ fn initial_effective_settings(params: &Value, workspace: &Path) -> crate::model:
     effective
 }
 
-fn consume_turn_stream(
-    receiver: &mpsc::Receiver<TransportEvent>,
-    requested_session: &str,
-    expected_prompt: &str,
-    workspace: &Path,
-    params: &Value,
+struct TurnStreamContext<'a> {
+    receiver: &'a mpsc::Receiver<TransportEvent>,
+    requested_session: &'a str,
+    expected_prompt: &'a str,
+    workspace: &'a Path,
+    params: &'a Value,
     deadline: Option<Instant>,
     max_stdout: Option<usize>,
     root_pid: u32,
+}
+
+fn consume_turn_stream(
+    TurnStreamContext {
+        receiver,
+        requested_session,
+        expected_prompt,
+        workspace,
+        params,
+        deadline,
+        max_stdout,
+        root_pid,
+    }: TurnStreamContext<'_>,
 ) -> (Option<ProtocolFinishReport>, Option<ProtocolFailure>, bool) {
     use crate::parser::{CursorEffect, CursorParseFailure, CursorParser};
 

@@ -32,7 +32,7 @@ pub fn status(params: &Value) -> Result<Value> {
         "ok": true,
         "mode": CLIENT_UPDATE_MODE,
         "phase": phase,
-        "runningReleaseTrack": crate::domain::client_state_migration::ReleaseTrack::running()?.as_str(),
+        "runningReleaseTrack": crate::domain::product_identity::ReleaseTrack::running()?.as_str(),
         "targetReleaseTrack": target_release_track(params)?.as_str(),
         "runningVersion": product_version(params)?,
         "productionReady": production_ready,

@@ -375,8 +375,6 @@ fn actor_failure_code(response: &Value) -> String {
     .any(|marker| blob.contains(marker))
     {
         "strategy_actor_quota_exhausted".into()
-    } else if blob.contains("timed_out") || blob.contains("timeout") {
-        "strategy_actor_dispatch_failed".into()
     } else {
         "strategy_actor_dispatch_failed".into()
     }

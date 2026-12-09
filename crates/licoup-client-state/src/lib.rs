@@ -16,7 +16,6 @@
 mod accessors;
 pub mod activity;
 pub mod collections;
-pub mod migration;
 pub mod paths;
 pub mod policy;
 pub mod redaction;
@@ -29,7 +28,6 @@ pub use collections::{
     ClientStateStore, TARGET_DISCOVERY_CACHE_COLLECTION, TARGET_DISCOVERY_CACHE_SCHEMA,
     TargetRouteRecord,
 };
-pub use migration::{migrate_collections, probe_collections};
 pub use resource_policy::{ClientResourceBounds, ClientResourcePolicy};
 pub use snapshots::{SnapshotRecord, SnapshotStore};
 

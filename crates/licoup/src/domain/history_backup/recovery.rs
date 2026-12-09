@@ -139,7 +139,6 @@ impl RecoveryProgress {
         self.verified.insert(owner);
     }
 
-    #[must_use]
     pub fn verified_owners(&self) -> impl Iterator<Item = RecoveryOwner> + '_ {
         self.verified.iter().copied()
     }

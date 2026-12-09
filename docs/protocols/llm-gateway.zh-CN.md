@@ -106,7 +106,7 @@ ACL 不匹配或签名身份变化。原 ACL 允许静默访问的旧项目仍�
 不导出明文文件。应用逐项复制到 Data Protection，读回验证后才删除 classic 源记录。
 失败保留源记录；重试继续清理，不覆盖已验证的新记录。批次由凭据清单和存活原生会话
 限定，等待用户认证期间没有客户端响应超时。
-[状态迁移权威](../architecture/CLIENT-UPDATE-AND-STATE-MIGRATION.zh-CN.md#启动准入)
+状态迁移权威
 负责记录完成。迁移本身不启用凭据，也不发起供应商请求。参见 Apple 的
 [钥匙串实现说明](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
 与 [provisioning 要求](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)。

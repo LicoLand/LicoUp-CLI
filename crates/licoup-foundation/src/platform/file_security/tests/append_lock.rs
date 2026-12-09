@@ -108,6 +108,31 @@ fn open_recovers_a_stale_lock_file_under_a_live_lease() {
     fs::remove_dir(root).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn open_rejects_a_lock_path_linked_to_another_file_without_truncating_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_path("lock-marker-linked");
+    fs::create_dir_all(&root).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let referent = root.join("victim.private");
+    let path = root.join("operation.lock");
+    fs::write(&referent, b"linked-private-content").unwrap();
+    fs::set_permissions(&referent, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::hard_link(&referent, &path).unwrap();
+
+    // Ownership and mode checks pass on the linked inode; recovery must still
+    // refuse to rewrite a file another name shares.
+    assert!(super::super::open_private_lock_file(&path).is_err());
+    assert_eq!(fs::read(&referent).unwrap(), b"linked-private-content");
+    assert_eq!(fs::read(&path).unwrap(), b"linked-private-content");
+
+    fs::remove_file(path).unwrap();
+    fs::remove_file(referent).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
 #[test]
 fn concurrent_first_open_initializes_one_complete_private_lock_marker() {
     let root = temp_path("lock-marker-concurrent");

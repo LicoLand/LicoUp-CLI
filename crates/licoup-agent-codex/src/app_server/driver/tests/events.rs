@@ -358,7 +358,7 @@ fn failed_turn_classifies_closed_codex_error_without_leaking_details() {
 }
 
 #[test]
-fn interrupted_turn_is_not_completed() {
+fn interrupted_turn_projects_cancelled() {
     let mut protocol = CodexParser::new(config(json!({}), "hello", ""));
     initialize(&mut protocol);
     open_thread(&mut protocol);
@@ -371,8 +371,8 @@ fn interrupted_turn_is_not_completed() {
             "turn": {"id": "turn-1", "status": "interrupted", "items": []}
         }
     })));
-    assert_eq!(failure.code, "codex_turn_not_completed");
-    assert_eq!(failure.turn_status.as_deref(), Some("interrupted"));
+    assert_eq!(failure.code, "codex_turn_cancelled");
+    assert_eq!(failure.turn_status.as_deref(), Some("cancelled"));
     assert_eq!(failure.message, "Codex interrupted the requested turn.");
 }
 

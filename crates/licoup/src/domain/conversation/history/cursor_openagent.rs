@@ -1,6 +1,7 @@
 //! Stable composition root for bounded native-agent SQLite history parsing.
 
 pub(super) mod codec;
+pub(in crate::domain::conversation::history) use codec::open_read_only_connection;
 mod composition;
 mod cursor;
 mod cursor_projection;

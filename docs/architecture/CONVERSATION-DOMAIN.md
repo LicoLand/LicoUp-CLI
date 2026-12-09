@@ -48,7 +48,7 @@ flowchart TB
 
     subgraph TIER2["[Tier 2] Bridging Contract Layer (Contract Layer)"]
         direction LR
-        RPC_DESK["Desktop JSON-RPC<br/>(licoup.stdio.v1 Frames)"]:::box
+        RPC_DESK["Desktop JSON-RPC<br/>(JSON-RPC 2.0 Frames)"]:::box
         RPC_OBSERVER["Bidirectional Observer Stream<br/>(Streaming Parts · State Steps)"]:::box
     end
 
@@ -243,7 +243,7 @@ As a vertical slice, Conversation defines concrete components and duties across 
 
 ### ② Tier 2: Bridging Contract Layer
 - **Communication Protocol**:
-  - Desktop: `licoup.stdio.v1` strongly typed JSON-RPC method frames.
+  - Desktop: `JSON-RPC 2.0` strongly typed JSON-RPC method frames.
 - **Data Carrier Guarantee**:
   - Losslessly transfers `(Principal + Profile + Event)` payloads.
   - Exposes bidirectional Observer streams for incremental events and terminal evidence.

@@ -70,6 +70,9 @@ fn serve_credentials_control_with_ready(
     while !stop.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((mut stream, _)) => {
+                if stream.set_nonblocking(false).is_err() {
+                    continue;
+                }
                 if !peer_uid_allowed(&stream) {
                     let _ = write_framed(
                         &mut stream,

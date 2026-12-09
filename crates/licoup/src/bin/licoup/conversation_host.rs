@@ -11,7 +11,8 @@
 use anyhow::{Context, Result, anyhow};
 use fs2::FileExt;
 use interprocess::local_socket::{
-    ListenerNonblockingMode, ListenerOptions, SendHalf, Stream, traits::Stream as _,
+    ListenerNonblockingMode, ListenerOptions, SendHalf, Stream, traits::Listener as _,
+    traits::Stream as _,
 };
 use std::{
     env,
@@ -34,11 +35,6 @@ use super::stdio_rpc::{
 
 const CONNECT_ATTEMPTS: usize = 80;
 const CONNECT_RETRY: Duration = Duration::from_millis(25);
-/// Cadence of the background attendance worker. Attendance only serves
-/// time-due goals/wakes and recovery — turn settlement runs synchronously
-/// through the runtime settlement hook — so a one-second cadence bounds
-/// attendance latency without burning a core while the host is idle.
-const ATTENDANCE_INTERVAL: Duration = Duration::from_secs(1);
 const CONNECT_ATTEMPT_TIMEOUT: Duration = Duration::from_millis(25);
 const STALE_HOST_WAIT: Duration = Duration::from_secs(2);
 #[allow(dead_code)]
@@ -68,6 +64,10 @@ fn register_termination_signal_handler() {
 
 #[cfg(not(unix))]
 fn register_termination_signal_handler() {}
+
+pub(super) fn stop_degraded_host() {
+    HOST_STOP_REQUESTED.store(true, Ordering::Release);
+}
 
 pub(super) fn request_host_stop() -> Result<()> {
     // An unlocked owner file is stronger evidence than a socket probe: it
@@ -442,24 +442,6 @@ fn client_owner_is_gone() -> bool {
     configured_client_pid().is_some_and(|pid| process_liveness(pid) == ProcessLiveness::Dead)
 }
 
-/// Desktop startup ownership: every `rpc stdio` bridge lane launched by the
-/// desktop client (marked by LICOUP_CLIENT_PID) ensures the persistent
-/// conversation host — and with it the supervised Subagent MCP service — is
-/// running before any conversation RPC. A spawn failure only degrades MCP
-/// readiness; the bridge lane is never affected.
-pub(super) fn ensure_host_for_desktop_start() {
-    if configured_client_pid().is_none() {
-        return;
-    }
-    // A record this process can claim — current or out of date — plus an
-    // endpoint that accepts means a host is already serving. Spawning would
-    // only collide with it.
-    if host_ownership() != HostOwnership::Absent && endpoint_accepts_connections() {
-        return;
-    }
-    let _ = spawn_host();
-}
-
 fn spawn_host() -> Result<()> {
     let executable = env::current_exe().context("conversation host executable unavailable")?;
     let mut command = Command::new(executable);
@@ -586,7 +568,13 @@ pub(super) fn serve_host() -> Result<()> {
     let _ = licoup_private_gateway::control::inventory::load_inventory_overlay_if_present(
         &readiness_overlay,
     );
-    let service = licoup::domain::client_conversation::ConversationService::open(&root)?;
+    let service = match licoup::domain::client_conversation::ConversationService::open(&root) {
+        Ok(service) => service,
+        Err(_) => {
+            eprintln!("Conversation storage unavailable; serving independent operations.");
+            return serve_listener(listener, None, None);
+        }
+    };
     let runtime = PersistentConversationRuntime::new(service.store().clone());
     let service = super::stdio_rpc::bind_conversation_runtime(service, &runtime, None);
     {
@@ -620,7 +608,9 @@ impl AttendanceOwner {
     fn spawn(service: licoup::domain::client_conversation::ConversationService) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let active = Arc::new(AtomicBool::new(false));
-        let wake = Arc::new((Mutex::new(()), Condvar::new()));
+        let wake = service
+            .attendance_wake_pair()
+            .unwrap_or_else(|| Arc::new((Mutex::new(()), Condvar::new())));
         let stop_w = stop.clone();
         let active_w = active.clone();
         let wake_w = wake.clone();
@@ -640,7 +630,18 @@ impl AttendanceOwner {
                     }
                     let (lock, cv) = &*wake_w;
                     let guard = lock.lock().unwrap_or_else(|poison| poison.into_inner());
-                    let _ = cv.wait_timeout(guard, ATTENDANCE_INTERVAL);
+                    // The wait is computed while holding the wake lock: writers
+                    // notify under the same lock, so no wake is lost between
+                    // the computation and the wait itself.
+                    match service.next_attendance_wait() {
+                        Some(wait) => {
+                            let _ = cv.wait_timeout(guard, wait);
+                        }
+                        None => {
+                            let _guard =
+                                cv.wait(guard).unwrap_or_else(|poison| poison.into_inner());
+                        }
+                    }
                 }
             })
             .context("conversation attendance worker failed")?;
@@ -658,8 +659,19 @@ impl AttendanceOwner {
     }
 
     fn shutdown(self) -> Result<()> {
-        self.stop.store(true, Ordering::Release);
-        self.wake.1.notify_all();
+        // Hold the wake lock across the stop-flag store and the notify: the
+        // worker re-checks the flag under the same lock before waiting, so a
+        // shutdown that lands between the worker's check and its wait cannot
+        // be lost.
+        {
+            let _guard = self
+                .wake
+                .0
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            self.stop.store(true, Ordering::Release);
+            self.wake.1.notify_all();
+        }
         self.join
             .ok_or_else(|| anyhow!("conversation attendance worker unavailable"))?
             .join()
@@ -673,14 +685,34 @@ fn generic_idle_may_exit(runtime_idle: bool, attendance_active: bool) -> bool {
 }
 
 fn serve_bound_host(
-    listener: impl interprocess::local_socket::traits::Listener<Stream = Stream>,
+    listener: interprocess::local_socket::Listener,
     service: licoup::domain::client_conversation::ConversationService,
     runtime: PersistentConversationRuntime,
     stop: Option<Arc<AtomicBool>>,
 ) -> Result<()> {
+    serve_listener(listener, Some((service, runtime)), stop)
+}
+
+fn serve_listener(
+    listener: interprocess::local_socket::Listener,
+    conversation: Option<(
+        licoup::domain::client_conversation::ConversationService,
+        PersistentConversationRuntime,
+    )>,
+    stop: Option<Arc<AtomicBool>>,
+) -> Result<()> {
     HOST_STOP_REQUESTED.store(false, Ordering::Release);
     register_termination_signal_handler();
-    let attendance = AttendanceOwner::spawn(service.clone())?;
+    #[cfg(unix)]
+    let listener_fd = {
+        use std::os::fd::AsFd;
+        let interprocess::local_socket::Listener::UdSocket(uds) = &listener;
+        uds.as_fd()
+    };
+    let attendance = conversation
+        .as_ref()
+        .map(|(service, _)| AttendanceOwner::spawn(service.clone()))
+        .transpose()?;
     let mut sessions = Vec::new();
     let result = loop {
         if let Err(error) = reap_finished_conversation_sessions(&mut sessions) {
@@ -690,7 +722,9 @@ fn serve_bound_host(
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Acquire))
             || HOST_STOP_REQUESTED.load(Ordering::Acquire)
-            || runtime.is_host_stop_requested()
+            || conversation
+                .as_ref()
+                .is_some_and(|(_, runtime)| runtime.is_host_stop_requested())
         {
             break Ok(());
         }
@@ -702,34 +736,56 @@ fn serve_bound_host(
                 if stream.set_nonblocking(false).is_err() {
                     continue;
                 }
-                runtime.client_connected();
-                let session_runtime = runtime.clone();
-                let failed_spawn_runtime = runtime.clone();
-                let conversation_service = service.clone();
+                let session = conversation.clone();
+                if let Some((_, runtime)) = &session {
+                    runtime.client_connected();
+                }
                 match thread::Builder::new()
                     .name("conversation-rpc".into())
                     .spawn(move || {
-                        let _client = ConversationClientOwner(session_runtime.clone());
                         let (receiver, sender) = stream.split();
-                        let _ = serve_stdio_rpc_with_persistent_conversation(
-                            BufReader::new(receiver),
-                            sender,
-                            execute_rpc_cli,
-                            session_runtime.clone(),
-                            conversation_service,
-                        );
+                        match session {
+                            Some((service, runtime)) => {
+                                let _client = ConversationClientOwner(runtime.clone());
+                                let _ = serve_stdio_rpc_with_persistent_conversation(
+                                    BufReader::new(receiver),
+                                    sender,
+                                    execute_rpc_cli,
+                                    runtime,
+                                    service,
+                                );
+                            }
+                            None => {
+                                let _ = super::stdio_rpc::serve_stdio_rpc(
+                                    BufReader::new(receiver),
+                                    sender,
+                                    execute_rpc_cli,
+                                );
+                            }
+                        }
                     }) {
                     Ok(session) => sessions.push(session),
                     Err(_) => {
-                        failed_spawn_runtime.client_disconnected();
+                        if let Some((_, runtime)) = &conversation {
+                            runtime.client_disconnected();
+                        }
                         break Err(anyhow!("conversation host session worker failed"));
                     }
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 // Per D19, GUI client exit does not stop the host, and generic idle
-                // does not stop the host. Explicit stop is the only stop.
-                thread::sleep(CONNECT_RETRY);
+                // does not stop the host. Explicit stop is the only stop. Block in
+                // poll so a connect wakes the loop instantly while an idle host
+                // checks its stop flags five times a second instead of spinning.
+                #[cfg(unix)]
+                {
+                    use nix::poll::{PollFd, PollFlags, poll};
+                    let mut fds = [PollFd::new(&listener_fd, PollFlags::POLLIN)];
+                    let _ = poll(&mut fds, 200);
+                }
+                #[cfg(not(unix))]
+                thread::sleep(Duration::from_millis(100));
             }
             Err(_) => {
                 thread::sleep(CONNECT_RETRY);
@@ -739,19 +795,21 @@ fn serve_bound_host(
     // Close admission first, then wait for every admitted turn and RPC session
     // to finish before checkpointing and releasing host ownership. No elapsed
     // time or endpoint probe is used as evidence that writers are quiescent.
-    runtime.request_host_stop();
-    runtime.wait_for_admitted_turns();
-    runtime.wait_for_clients_to_disconnect();
+    if let Some((_, runtime)) = &conversation {
+        runtime.request_host_stop();
+        runtime.wait_for_admitted_turns();
+        runtime.wait_for_clients_to_disconnect();
+    }
     let session_result = sessions.into_iter().try_for_each(|session| {
         session
             .join()
             .map_err(|_| anyhow!("conversation host session worker failed"))
     });
-    let checkpoint_result = service
-        .store()
-        .checkpoint()
+    let checkpoint_result = conversation
+        .map(|(service, _)| service.store().checkpoint())
+        .transpose()
         .map_err(|_| anyhow!("conversation host checkpoint failed"));
-    let attendance_result = attendance.shutdown();
+    let attendance_result = attendance.map(AttendanceOwner::shutdown).transpose();
     result?;
     session_result?;
     checkpoint_result?;
@@ -866,8 +924,8 @@ mod tests {
         )
         .expect("synthetic persistent dispatcher runs");
         let response: serde_json::Value = serde_json::from_slice(&output).unwrap();
-        assert_eq!(
-            response["ok"], true,
+        assert!(
+            response.get("error").is_none(),
             "synthetic dispatcher response: {response}"
         );
         let reference_root = root.join("reference-owner");
@@ -916,11 +974,11 @@ mod tests {
         probe
             .execute(serde_json::json!({"action":"conversation.list"}))
             .expect("owner remains valid after attendance/listener startup");
-        assert_eq!(
-            response["ok"], true,
+        assert!(
+            response.get("error").is_none(),
             "synthetic actual-listener response: {response}"
         );
-        let stop = serde_json::json!({"protocol":"licoup.stdio.v1","id":"stop","workflowId":request["workflowId"],"method":"shutdown","params":{"host":true}});
+        let stop = serde_json::json!({"jsonrpc":"2.0","id":"stop","method":"shutdown","params":{"host":true}});
         serde_json::to_writer(reader.get_mut(), &stop).unwrap();
         reader.get_mut().write_all(b"\n").unwrap();
         reader.get_mut().flush().unwrap();
@@ -1280,9 +1338,8 @@ mod tests {
         thread::spawn(move || {
             let mut stream = connect_test_host(&post_root);
             let request = json!({
-                "protocol": licoup::platform::conversation_host_transport::STDIO_RPC_PROTOCOL,
+                "jsonrpc": "2.0",
                 "id": "post-while-held",
-                "workflowId": "listener-wake",
                 "method": "client.conversation.execute",
                 "params": {
                     "action": "conversation.message.post",
@@ -1302,7 +1359,7 @@ mod tests {
         let follow_up = rx
             .recv_timeout(Duration::from_secs(8))
             .expect("actual host RPC post must return while wake cognition is held");
-        assert_eq!(follow_up["ok"], true, "{follow_up}");
+        assert!(follow_up.get("error").is_none(), "{follow_up}");
         let posted_event = follow_up["result"]["result"]["event"]["id"]
             .as_str()
             .expect("ordinary post must persist an event");
@@ -1709,9 +1766,8 @@ mod tests {
 
         let mut stream = connect_test_host(&root);
         let request = serde_json::json!({
-            "protocol": licoup::platform::conversation_host_transport::STDIO_RPC_PROTOCOL,
+            "jsonrpc": "2.0",
             "id": "stop-req",
-            "workflowId": "stop-wf",
             "method": "shutdown",
             "params": { "host": true },
         });
@@ -1723,7 +1779,7 @@ mod tests {
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
         let response: serde_json::Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(response["ok"], true);
+        assert!(response.get("error").is_none(), "{response}");
         assert_eq!(response["result"]["status"], "shutdown");
         assert_eq!(response["result"]["host_stop_requested"], true);
         drop(reader);

@@ -8,9 +8,8 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 
 function runHost() {
   return spawnSync(
-    process.execPath,
+    "cargo",
     [
-      "tools/scripts/cargo-client.mjs",
       "test",
       "-p",
       "licoup",

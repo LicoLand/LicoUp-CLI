@@ -6,9 +6,8 @@ use licoup::ffi::generated::client_state::{
 #[test]
 fn stdio_rpc_parses_typed_state_requests_without_cli_arguments() {
     let get = serde_json::to_vec(&json!({
-        "protocol": STDIO_RPC_PROTOCOL,
+        "jsonrpc": "2.0",
         "id": "request-get",
-        "workflowId": "workflow-state",
         "method": "state.get",
         "params": {"collection": "settings"},
     }))
@@ -28,9 +27,8 @@ fn stdio_rpc_parses_typed_state_requests_without_cli_arguments() {
     }
 
     let set = serde_json::to_vec(&json!({
-        "protocol": STDIO_RPC_PROTOCOL,
+        "jsonrpc": "2.0",
         "id": "request-set",
-        "workflowId": "workflow-state",
         "method": "state.set",
         "params": {
             "collection": "targets",
@@ -60,9 +58,8 @@ fn stdio_rpc_parses_typed_state_requests_without_cli_arguments() {
 fn stdio_rpc_rejects_invalid_state_without_echoing_private_payload() {
     let private_payload = ["credential", "canary"].join("-");
     let request = serde_json::to_vec(&json!({
-        "protocol": STDIO_RPC_PROTOCOL,
+        "jsonrpc": "2.0",
         "id": "request-state",
-        "workflowId": "workflow-state",
         "method": "state.get",
         "params": {
             "collection": "private-path-canary",
@@ -71,7 +68,13 @@ fn stdio_rpc_rejects_invalid_state_without_echoing_private_payload() {
     }))
     .unwrap();
     let error = parse_stdio_rpc_request(&request).expect_err("invalid collection must fail");
-    assert_eq!(error.code, "invalid_collection");
-    assert!(!error.code.contains("private-path-canary"));
-    assert!(!error.code.contains("credential-canary"));
+    assert_eq!(error.code, INVALID_PARAMS);
+    let encoded = error.message.clone()
+        + &error
+            .data
+            .as_ref()
+            .map(|d| d.to_string())
+            .unwrap_or_default();
+    assert!(!encoded.contains("private-path-canary"));
+    assert!(!encoded.contains("credential-canary"));
 }

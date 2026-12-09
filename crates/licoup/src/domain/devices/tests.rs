@@ -420,7 +420,7 @@ impl LocalStation {
             assert_eq!(
                 processor
                     .borrow_mut()
-                    .accept(sequence.get(), handle.clone(), &packet),
+                    .accept(sequence.get(), *handle, &packet),
                 Verdict::Done
             );
             delivered.push(packet);
@@ -442,7 +442,7 @@ impl LocalStation {
             assert_eq!(
                 processor
                     .borrow_mut()
-                    .accept(sequence.get(), handle.clone(), packet),
+                    .accept(sequence.get(), *handle, packet),
                 Verdict::Done
             );
         }

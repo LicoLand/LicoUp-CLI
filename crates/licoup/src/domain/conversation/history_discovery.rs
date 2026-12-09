@@ -186,6 +186,7 @@ fn retain_newest_deepseek_generations(candidates: &mut Vec<HistoryFileCandidate>
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn discover_path(
     adapter: HistoryAdapter,
     path: &Path,
@@ -252,6 +253,15 @@ fn discover_path(
             && depth > 0
             && !hermes_store_directory_admitted(store_root, path)
         {
+            record_skip(discovery, path, "excluded_non_history_directory");
+            return;
+        }
+        // Devin's CLI home holds one conversation database at its root beside
+        // massive operational trees (`logs/`, `session_locks/`, `summaries/`,
+        // `plugins_cache/` — tens of thousands of files that never carry
+        // conversations). Browse reads only the root-level `sessions.db` and
+        // never descends.
+        if adapter == HistoryAdapter::Devin && !explicitly_selected && depth > 0 {
             record_skip(discovery, path, "excluded_non_history_directory");
             return;
         }

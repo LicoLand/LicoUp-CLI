@@ -120,7 +120,7 @@ pub(super) fn install_standing_host() {
         });
         match turn_control::register("opencode-serve", attach_url, session_id, observer) {
             Ok(guard) => ServeTurnAdmission::Admitted(ServeTurnGuard::held(guard)),
-            Err(()) => ServeTurnAdmission::AtCapacity,
+            Err(_) => ServeTurnAdmission::AtCapacity,
         }
     }
 

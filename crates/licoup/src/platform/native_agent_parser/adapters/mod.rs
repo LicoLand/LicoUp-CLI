@@ -70,7 +70,7 @@ use licoup_agent_adapter_sdk::port::{AdapterParserSet, ParserRegistration};
 /// Thirteen entries are the moved packages' own registrations rather than constants
 /// restated here, so the declaration a package publishes and the declaration
 /// this host dispatches are one value and cannot drift.
-pub(in crate::platform) static REGISTRATIONS: [ParserRegistration; 13] = [
+pub(in crate::platform) static REGISTRATIONS: [ParserRegistration; 15] = [
     // The Antigravity package answers both protocol-agnostic queries from its own
     // protocol facts — the identity rule is its parser's, and the transitions are
     // its own reply projection — so this entry is the package's own registration.
@@ -119,6 +119,11 @@ pub(in crate::platform) static REGISTRATIONS: [ParserRegistration; 13] = [
     // and the session reader it owns; the mesh never dispatches this Agent, so
     // both SDK queries stay declared and unanswered exactly as before.
     licoup_agent_deepseek::registration::REGISTRATION,
+    // The Devin and Factory packages answer with their own registrations, in
+    // the same `RuntimeAdapter` order, so the parser inventory cannot drift
+    // from the driver inventory that now carries them.
+    licoup_agent_devin::registration::REGISTRATION,
+    licoup_agent_factory::registration::REGISTRATION,
 ];
 
 /// The parser registrations this host injects into the adapter SDK.

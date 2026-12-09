@@ -4,7 +4,6 @@ pub mod contracts;
 pub mod core;
 pub mod domain;
 pub mod ffi;
-pub mod migrate;
 pub mod platform;
 
 /// The agent-execution port every caller above the platform layer reaches.
@@ -30,6 +29,7 @@ pub use agent_port::{
 /// Every declarative state machine this host compiles from
 /// `resources/state-machines`. The JSON configuration is the transition
 /// authority; an owner that reads a machine names it through this module.
+#[allow(clippy::enum_variant_names)]
 pub(crate) mod state_machines {
     include!(concat!(env!("OUT_DIR"), "/state_machines.rs"));
 }
@@ -118,6 +118,19 @@ pub fn install_environment_ports() -> Result<(), &'static str> {
     // running.
     licoup_agent_kimi::port::execution::install(
         licoup_agent_kimi::port::execution::ExecutionPort {
+            admits_execution: admits_agent_execution,
+        },
+    )?;
+    // Devin and Factory answer the same execution-admission question through
+    // the same host barrier: a host that never installs these ports refuses
+    // rather than running.
+    licoup_agent_devin::port::execution::install(
+        licoup_agent_devin::port::execution::ExecutionPort {
+            admits_execution: admits_agent_execution,
+        },
+    )?;
+    licoup_agent_factory::port::execution::install(
+        licoup_agent_factory::port::execution::ExecutionPort {
             admits_execution: admits_agent_execution,
         },
     )?;
@@ -270,7 +283,7 @@ fn stop_subagent_claim(
 /// this process fact, so the platform layer answers a package's compatibility
 /// admission through it instead of reaching into the domain layer.
 pub fn running_product_version() -> anyhow::Result<&'static str> {
-    domain::client_state_migration::running_product_version()
+    domain::product_identity::running_product_version()
 }
 
 /// The Agent inventory port this host composes, for the `agent run` process
@@ -288,3 +301,35 @@ pub fn agent_target_port() -> licoup_agent_targets::port::AgentTargetPort {
 // `target_port`; this alias keeps the two naming one path without widening the
 // host's public surface.
 pub(crate) use licoup_agent_targets::port;
+
+#[cfg(test)]
+mod composition_probe_tests {
+    #[test]
+    fn packaged_driver_registries_parse_in_the_composed_host() {
+        crate::install_environment_ports().expect("ports");
+        crate::platform::runtime_adapters::install();
+        let inventory = licoup_agent_drivers::runtime_adapters::registry::DRIVER_INVENTORY_JSON;
+        let readiness = licoup_agent_drivers::runtime_adapters::registry::READINESS_JSON;
+        assert!(
+            licoup_agent_drivers::runtime_adapters::registry::parse_runtime_driver_registry(
+                inventory, readiness
+            )
+            .is_ok(),
+            "packaged driver inventory and readiness must parse in the composed host"
+        );
+        assert!(
+            licoup_agent_drivers::runtime_adapters::registry::parse_native_capability_registry(
+                licoup_agent_drivers::runtime_adapters::registry::NATIVE_CAPABILITY_JSON
+            )
+            .is_ok(),
+            "packaged native capability registry must parse"
+        );
+        for target in ["codex", "devin", "factory"] {
+            assert!(
+                licoup_agent_drivers::runtime_adapters::registry::runtime_driver_profile(target)
+                    .is_some(),
+                "runtime driver profile must resolve for {target}"
+            );
+        }
+    }
+}

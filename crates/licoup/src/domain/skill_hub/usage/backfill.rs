@@ -50,6 +50,11 @@ pub(super) const SCANNER_REVISION: &str = "skill-usage-backfill-v1";
 const SCAN_SOURCE_KIND: &str = "skill-usage-scan-source";
 const MAX_STORED_DIGESTS: usize = 8_192;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
+/// Changed files flushed to the ledger per lock acquisition.
+const SCAN_BATCH_FILES: usize = 128;
+/// One transcript line never grows the read buffer past this bound; a longer
+/// line is skipped as a record while byte accounting keeps the watermark exact.
+const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Agents whose local history the conversation domain can discover. Kept in
 /// sync with `agent_usage::contract::SUPPORTED_AGENTS`.
@@ -268,6 +273,11 @@ fn scan_agent(
     // Classification snapshot; every file is revalidated against fresh
     // collection state inside the usage lock before counts are applied.
     let states = load_scan_states(store, adapter.id())?;
+    // Scan results accumulate in memory and flush in bounded batches: one
+    // lock acquisition, one collection read, and one collection write per
+    // batch instead of per file. A 16 MB ledger across thousands of history
+    // files otherwise rewrites gigabytes and dominates the scan cost.
+    let mut batch: Vec<FileScan> = Vec::new();
     for path in paths {
         if !is_append_format(&path) {
             continue;
@@ -276,32 +286,80 @@ fn scan_agent(
             continue;
         };
         let prior = states.get(&source_key(adapter.id(), &path)).cloned();
-        if scan_file(
-            store,
+        match scan_file_parse(
             adapter,
             &path,
             &metadata,
             prior.as_ref(),
             force_refresh,
             &mut stats,
-        )
-        .is_err()
-        {
-            stats.files_failed = stats.files_failed.saturating_add(1);
+        ) {
+            Ok(Some(scan)) => {
+                batch.push(scan);
+                if batch.len() >= SCAN_BATCH_FILES
+                    && flush_batch(store, adapter.id(), &mut batch, &mut stats).is_err()
+                {
+                    stats.files_failed = stats.files_failed.saturating_add(batch.len() as u64);
+                    batch.clear();
+                }
+            }
+            Ok(None) => {}
+            Err(_) => {
+                stats.files_failed = stats.files_failed.saturating_add(1);
+            }
         }
+    }
+    if flush_batch(store, adapter.id(), &mut batch, &mut stats).is_err() {
+        stats.files_failed = stats.files_failed.saturating_add(batch.len() as u64);
     }
     Ok(stats)
 }
 
-fn scan_file(
+/// Apply a batch of parsed file scans under a single usage-lock acquisition:
+/// the collection is decoded once, scan sources and day buckets are indexed
+/// by key so every update lands in O(1), and the document is written once.
+fn flush_batch(
     store: &ClientStateStore,
+    agent_id: &str,
+    batch: &mut Vec<FileScan>,
+    stats: &mut AgentScanStats,
+) -> Result<()> {
+    if batch.is_empty() {
+        return Ok(());
+    }
+    let lock = ledger::usage_lock(store)?;
+    lock.lock_exclusive()?;
+    let recorded = record_file_scans_batch(store, agent_id, batch);
+    let unlock_result = lock.unlock();
+    let counts = recorded?;
+    unlock_result?;
+    for (added, duplicates) in counts {
+        stats.invocations_added = stats.invocations_added.saturating_add(added);
+        stats.invocations_duplicate = stats.invocations_duplicate.saturating_add(duplicates);
+    }
+    batch.clear();
+    Ok(())
+}
+
+struct FileScan {
+    key: String,
+    path: std::path::PathBuf,
+    metadata: SourceMetadata,
+    parsed: ParsedFile,
+    append: bool,
+}
+
+/// Classify and parse one file without touching the ledger. Returns `None`
+/// for unchanged files; the batch flush applies every returned scan under
+/// one lock and revalidates digests against fresh collection state.
+fn scan_file_parse(
     adapter: HistoryAdapter,
     path: &Path,
     metadata: &SourceMetadata,
     prior: Option<&ScanSourceState>,
     force_refresh: bool,
     stats: &mut AgentScanStats,
-) -> Result<()> {
+) -> Result<Option<FileScan>> {
     let agent_id = adapter.id();
     let key = source_key(agent_id, path);
     let current_revision = prior.is_some_and(|state| state.revision == SCANNER_REVISION);
@@ -315,7 +373,7 @@ fn scan_file(
         })
     {
         stats.files_unchanged = stats.files_unchanged.saturating_add(1);
-        return Ok(());
+        return Ok(None);
     }
     let append = !force_refresh
         && current_revision
@@ -343,77 +401,108 @@ fn scan_file(
     } else {
         stats.files_replaced = stats.files_replaced.saturating_add(1);
     }
-
-    let lock = ledger::usage_lock(store)?;
-    lock.lock_exclusive()?;
-    let recorded = record_file_scan(store, agent_id, &key, path, metadata, &parsed, append);
-    let unlock_result = lock.unlock();
-    let (added, duplicates) = recorded?;
-    unlock_result?;
-    stats.invocations_added = stats.invocations_added.saturating_add(added);
-    stats.invocations_duplicate = stats.invocations_duplicate.saturating_add(duplicates);
-    Ok(())
+    Ok(Some(FileScan {
+        key,
+        path: path.to_path_buf(),
+        metadata: SourceMetadata {
+            modified_ns: metadata.modified_ns,
+            size: metadata.size,
+            file_id: metadata.file_id.clone(),
+        },
+        parsed,
+        append,
+    }))
 }
 
-/// Apply one file's scan inside the usage lock: dedup against fresh state,
-/// merge day buckets, and advance the watermark in the same document write.
-fn record_file_scan(
+/// Apply a batch of file scans inside the usage lock: dedup against fresh
+/// state, merge day buckets, and advance every watermark in one document
+/// write. Scan sources update in place (or push when new) so the key index
+/// built once per batch never invalidates.
+fn record_file_scans_batch(
     store: &ClientStateStore,
     agent_id: &str,
-    source_key: &str,
-    path: &Path,
-    metadata: &SourceMetadata,
-    parsed: &ParsedFile,
-    append: bool,
-) -> Result<(u64, u64)> {
+    batch: &[FileScan],
+) -> Result<Vec<(u64, u64)>> {
     let mut document = store.read_collection(ledger::COLLECTION)?;
     let items = collection_items_mut(&mut document)?;
-    let mut fresh = take_scan_source(items, source_key);
-    let mut added = 0_u64;
-    let mut duplicates = 0_u64;
-    let mut by_day = BTreeMap::<String, (BTreeMap<String, u64>, OffsetDateTime)>::new();
-    for invocation in &parsed.invocations {
-        let digest = invocation_digest(
-            agent_id,
-            source_key,
-            &invocation.dedup_key,
-            &invocation.skill_id,
-        );
-        if !fresh.digests.insert(digest) {
-            duplicates = duplicates.saturating_add(1);
-            continue;
+    let mut source_positions = std::collections::HashMap::new();
+    for (index, item) in items.iter().enumerate() {
+        if item.get("kind").and_then(Value::as_str) == Some(SCAN_SOURCE_KIND)
+            && let Some(key) = item.get("sourceKey").and_then(Value::as_str)
+        {
+            source_positions.insert(key.to_owned(), index);
         }
-        let entry = by_day
-            .entry(invocation.day.clone())
-            .or_insert_with(|| (BTreeMap::new(), invocation.occurred_at));
-        *entry.0.entry(invocation.skill_id.clone()).or_default() += 1;
-        if invocation.occurred_at > entry.1 {
-            entry.1 = invocation.occurred_at;
+    }
+    let mut bucket_positions = ledger::bucket_positions(items);
+    let mut results = Vec::with_capacity(batch.len());
+    for scan in batch {
+        let metadata = &scan.metadata;
+        let parsed = &scan.parsed;
+        let mut fresh = source_positions
+            .get(scan.key.as_str())
+            .and_then(|index| ScanSourceState::from_json(&items[*index]))
+            .unwrap_or_default();
+        let mut added = 0_u64;
+        let mut duplicates = 0_u64;
+        let mut by_day = BTreeMap::<String, (BTreeMap<String, u64>, OffsetDateTime)>::new();
+        for invocation in &parsed.invocations {
+            let digest = invocation_digest(
+                agent_id,
+                &scan.key,
+                &invocation.dedup_key,
+                &invocation.skill_id,
+            );
+            if !fresh.digests.insert(digest) {
+                duplicates = duplicates.saturating_add(1);
+                continue;
+            }
+            let entry = by_day
+                .entry(invocation.day.clone())
+                .or_insert_with(|| (BTreeMap::new(), invocation.occurred_at));
+            *entry.0.entry(invocation.skill_id.clone()).or_default() += 1;
+            if invocation.occurred_at > entry.1 {
+                entry.1 = invocation.occurred_at;
+            }
+            added = added.saturating_add(1);
         }
-        added = added.saturating_add(1);
+        for (day, (counts, occurred_at)) in &by_day {
+            ledger::upsert_day_buckets_with_positions(
+                items,
+                &mut bucket_positions,
+                agent_id,
+                day,
+                counts,
+                *occurred_at,
+            )?;
+        }
+        if !scan.append || parsed.end_bytes > fresh.parsed_bytes {
+            fresh.parsed_bytes = parsed.end_bytes;
+            fresh.size = metadata.size;
+            fresh.modified_ns = metadata.modified_ns;
+            fresh.file_id = metadata.file_id.clone();
+            fresh.append_guard = append_guard(&scan.path, parsed.end_bytes)?;
+        }
+        fresh.revision = SCANNER_REVISION.to_owned();
+        if fresh.digests.len() > MAX_STORED_DIGESTS {
+            fresh.digests = fresh
+                .digests
+                .iter()
+                .take(MAX_STORED_DIGESTS)
+                .cloned()
+                .collect();
+        }
+        let record = fresh.to_json(&scan.key, agent_id);
+        match source_positions.get(scan.key.as_str()) {
+            Some(index) => items[*index] = record,
+            None => {
+                source_positions.insert(scan.key.clone(), items.len());
+                items.push(record);
+            }
+        }
+        results.push((added, duplicates));
     }
-    for (day, (counts, occurred_at)) in &by_day {
-        ledger::upsert_day_buckets(items, agent_id, day, counts, *occurred_at)?;
-    }
-    if !append || parsed.end_bytes > fresh.parsed_bytes {
-        fresh.parsed_bytes = parsed.end_bytes;
-        fresh.size = metadata.size;
-        fresh.modified_ns = metadata.modified_ns;
-        fresh.file_id = metadata.file_id.clone();
-        fresh.append_guard = append_guard(path, parsed.end_bytes)?;
-    }
-    fresh.revision = SCANNER_REVISION.to_owned();
-    if fresh.digests.len() > MAX_STORED_DIGESTS {
-        fresh.digests = fresh
-            .digests
-            .iter()
-            .take(MAX_STORED_DIGESTS)
-            .cloned()
-            .collect();
-    }
-    items.push(fresh.to_json(source_key, agent_id));
     store.write_collection(ledger::COLLECTION, document)?;
-    Ok((added, duplicates))
+    Ok(results)
 }
 
 fn parse_file_range(path: &Path, start_offset: u64) -> Result<ParsedFile> {
@@ -439,7 +528,7 @@ fn parse_file_range(path: &Path, start_offset: u64) -> Result<ParsedFile> {
         while matches!(bytes.last(), Some(b'\n' | b'\r')) {
             bytes.pop();
         }
-        if bytes.is_empty() {
+        if bytes.is_empty() || bytes.len() > MAX_LINE_BYTES {
             continue;
         }
         let Ok(record) = serde_json::from_slice::<Value>(&bytes) else {
@@ -565,18 +654,6 @@ fn load_scan_states(
             Some((key, ScanSourceState::from_json(item)?))
         })
         .collect())
-}
-
-fn take_scan_source(items: &mut Vec<Value>, source_key: &str) -> ScanSourceState {
-    items
-        .iter()
-        .position(|item| {
-            item.get("kind").and_then(Value::as_str) == Some(SCAN_SOURCE_KIND)
-                && item.get("sourceKey").and_then(Value::as_str) == Some(source_key)
-        })
-        .map(|index| items.remove(index))
-        .and_then(|item| ScanSourceState::from_json(&item))
-        .unwrap_or_default()
 }
 
 fn count_scan_sources(store: &ClientStateStore) -> Result<u64> {

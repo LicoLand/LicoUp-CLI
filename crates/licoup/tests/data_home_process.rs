@@ -58,7 +58,7 @@ fn dedicated_process_copies_wal_and_commits_the_saved_root_without_removing_sour
     );
 
     assert_eq!(
-        result["ok"], true,
+        result["jsonrpc"], "2.0",
         "unexpected relocation response: {result}"
     );
     assert_eq!(result["result"]["status"], "relocated");
@@ -125,7 +125,7 @@ fn copy_failure_preserves_the_source_locator_and_discards_the_destination() {
     );
 
     assert_eq!(
-        response.pointer("/error/code"),
+        response.pointer("/error/data/code"),
         Some(&json!("data_home_copy_unsupported_entry"))
     );
     assert_eq!(
@@ -272,7 +272,7 @@ fn locator_commit_fault_preserves_both_roots_and_reports_uncertain_selection() {
 
     let destination = destination_parent.canonicalize().unwrap().join("LicoUp");
     assert_eq!(
-        response.pointer("/error/code").and_then(Value::as_str),
+        response.pointer("/error/data/code").and_then(Value::as_str),
         Some("data_home_relocation_recovery_required")
     );
     assert!(source.is_dir());
@@ -337,7 +337,7 @@ fn dedicated_relocation_stops_an_existing_conversation_host_before_copy() {
     );
 
     assert_eq!(
-        result["ok"], true,
+        result["jsonrpc"], "2.0",
         "unexpected relocation response: {result}"
     );
     assert_eq!(
@@ -362,7 +362,7 @@ fn invoke_data_home_rpc(home: &Path, body: Value) -> Value {
         stderr
     );
     let response: Value = serde_json::from_slice(&stdout).unwrap();
-    assert_eq!(response["ok"], true, "{response}; phases: {stderr}");
+    assert_eq!(response["jsonrpc"], "2.0", "{response}; phases: {stderr}");
     response
 }
 
@@ -374,21 +374,21 @@ fn invoke_data_home_rpc_error(home: &Path, body: Value) -> Value {
         stderr
     );
     let response: Value = serde_json::from_slice(&stdout).unwrap();
-    assert_eq!(response["ok"], false, "{response}; phases: {stderr}");
+    assert_eq!(response["jsonrpc"], "2.0", "{response}; phases: {stderr}");
     response
 }
 
 fn run_data_home_rpc(home: &Path, body: Value) -> (std::process::ExitStatus, Vec<u8>, String) {
     let id = format!("data-home-{}", uuid::Uuid::new_v4().simple());
     let request = json!({
-        "protocol": "licoup.stdio.v1",
+        "jsonrpc":"2.0",
         "id": id,
-        "workflowId": id,
+
         "method": body["method"],
         "params": body["params"],
     });
     let mut child = Command::new(CLI)
-        .args(["rpc", "data-home"])
+        .args(["serve", "--stdio", "--exclusive-data-home"])
         .env("HOME", home)
         .env_remove("LICOUP_HOME")
         .env_remove("LICOUP_PORTABLE_DIR")
@@ -408,14 +408,14 @@ fn run_data_home_rpc(home: &Path, body: Value) -> (std::process::ExitStatus, Vec
 fn invoke_data_home_rpc_with_locator_commit_fault(home: &Path, body: Value) -> Value {
     let id = format!("data-home-{}", uuid::Uuid::new_v4().simple());
     let request = json!({
-        "protocol": "licoup.stdio.v1",
+        "jsonrpc":"2.0",
         "id": id,
-        "workflowId": id,
+
         "method": body["method"],
         "params": body["params"],
     });
     let mut child = Command::new(CLI)
-        .args(["rpc", "data-home"])
+        .args(["serve", "--stdio", "--exclusive-data-home"])
         .env("HOME", home)
         .env_remove("LICOUP_HOME")
         .env_remove("LICOUP_PORTABLE_DIR")

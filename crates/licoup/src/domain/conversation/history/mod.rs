@@ -53,7 +53,9 @@ mod catalog;
 mod codex;
 mod cursor_openagent;
 mod delegated_transcripts;
+mod devin_sqlite;
 mod execution_provenance;
+mod factory_jsonl;
 mod generic;
 mod kimi;
 mod lico_agent;
@@ -97,12 +99,19 @@ use session_merge::collect_history_model_names;
 #[allow(unused_imports)]
 use session_metadata::*;
 
+pub(crate) use crate::domain::conversation::source_catalog::{
+    HistoryAdapter as BrowseHistoryAdapter, adapter_for_agent as browse_adapter_for_agent,
+};
 pub(crate) use acop_bridge::{
     codec_for as acop_codec_for, sessions_from_store as acop_sessions_from_store,
 };
+pub(crate) use catalog::stream_catalog_browse_page;
 pub(crate) use cursor_openagent::parse_sqlite_sessions;
+pub(crate) use devin_sqlite::parse_devin_sessions_db;
+pub(crate) use factory_jsonl::parse_factory_session_jsonl;
 pub(crate) use generic::{parse_json_sessions, parse_jsonl_sessions, parse_text_session};
 pub(crate) use lico_agent::parse_lico_agent_session;
+pub(crate) use query::browse_catalog_applies as browse_catalog_scan_applies;
 pub(crate) use query::{
     conversation_append, conversation_delete, conversation_list, conversation_stream, model_catalog,
 };

@@ -143,7 +143,7 @@ pub(super) fn stage_github_package(
     ensure!(
         final_url
             .path_segments()
-            .and_then(|segments| segments.filter(|segment| !segment.is_empty()).next_back())
+            .and_then(|mut segments| segments.rfind(|segment| !segment.is_empty()))
             == Some(expected_commit),
         "collaboration_plugin_github_resolved_commit_mismatch"
     );

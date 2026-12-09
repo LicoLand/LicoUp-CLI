@@ -401,6 +401,12 @@ pub enum StrategyActionKind {
     StrategyDefinitionList,
     #[serde(rename = "strategy.definition.inspect")]
     StrategyDefinitionInspect,
+    #[serde(rename = "strategy.definition.delete")]
+    StrategyDefinitionDelete,
+    #[serde(rename = "strategy.definition.rename-slot")]
+    StrategyDefinitionRenameSlot,
+    #[serde(rename = "strategy.definition.delete-slot")]
+    StrategyDefinitionDeleteSlot,
     #[serde(rename = "strategy.runtime.discover")]
     StrategyRuntimeDiscover,
     #[serde(rename = "strategy.runtime.list")]

@@ -1,13 +1,61 @@
 use super::*;
 use licoup::domain::client_conversation::ConversationService;
 use licoup::platform::runtime_adapters::RuntimeAdapterError;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, OnceLock};
+use std::time::Duration;
 
 const MAX_CONVERSATION_SERVICE_ROOTS: usize = 4;
 
 #[derive(Default)]
 struct ConversationServices {
     entries: VecDeque<(Option<PathBuf>, ConversationService)>,
+}
+
+/// One cancellable in-flight operation on this session: a catalog observer
+/// waiting on its notice condvar, or a conversation turn the runtime owns.
+struct CancellationEntry {
+    flag: AtomicBool,
+    notice: (Mutex<()>, Condvar),
+    turn_handle: Mutex<Option<String>>,
+}
+
+impl CancellationEntry {
+    fn new() -> Self {
+        Self {
+            flag: AtomicBool::new(false),
+            notice: (Mutex::new(()), Condvar::new()),
+            turn_handle: Mutex::new(None),
+        }
+    }
+}
+
+type CancelRegistry = Arc<Mutex<HashMap<String, Arc<CancellationEntry>>>>;
+
+/// Process-wide catalog mutation generation. Every refresh/invalidate/purge/
+/// reconnect dispatched in this process bumps it, so catalog.observe
+/// subscriptions — fed by RPC frames or by one-shot CLI operations routed
+/// through this same host — wake without polling SQLite.
+static CATALOG_CHANGE_HUB: OnceLock<Arc<(Mutex<u64>, Condvar)>> = OnceLock::new();
+
+fn catalog_change_hub() -> Arc<(Mutex<u64>, Condvar)> {
+    Arc::clone(CATALOG_CHANGE_HUB.get_or_init(|| Arc::new((Mutex::new(0), Condvar::new()))))
+}
+
+fn notify_catalog_changed() {
+    let hub = catalog_change_hub();
+    let (lock, cv) = &*hub;
+    {
+        let mut generation = lock.lock().unwrap_or_else(|poison| poison.into_inner());
+        *generation += 1;
+    }
+    cv.notify_all();
+}
+
+fn catalog_generation() -> u64 {
+    let hub = catalog_change_hub();
+    *hub.0.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
 #[path = "server/client_conversation.rs"]
@@ -124,7 +172,7 @@ where
     F: FnMut(Vec<String>, Option<PathBuf>) -> Result<licoup::ffi::commands::CliExecution>,
 {
     let writer = Arc::new(StdioRpcWriter::new(writer));
-    let mut bound_workflow_id: Option<String> = None;
+    let cancellations: CancelRegistry = Arc::new(Mutex::new(HashMap::new()));
     let mut conversation_workers = Vec::new();
     let mut conversation_services = ConversationServices::default();
     if let Some(service) = initial_conversation_service {
@@ -148,12 +196,7 @@ where
                 return recover_stdio_rpc_writer(writer);
             }
             StdioRpcLine::TooLarge => {
-                write_stdio_rpc_error_shared(
-                    writer.ordered(),
-                    None,
-                    bound_workflow_id.as_deref(),
-                    "request_too_large",
-                )?;
+                write_stdio_rpc_error_shared(writer.ordered(), None, None, "request_too_large")?;
                 continue;
             }
             StdioRpcLine::Request(bytes) => bytes,
@@ -161,30 +204,10 @@ where
         let request = match parse_stdio_rpc_request(&bytes) {
             Ok(request) => request,
             Err(error) => {
-                write_stdio_rpc_error_shared(
-                    writer.ordered(),
-                    error.id.as_deref(),
-                    error.workflow_id.as_deref(),
-                    error.code,
-                )?;
+                write_rpc_request_error(writer.ordered(), &error)?;
                 continue;
             }
         };
-        if bound_workflow_id
-            .as_deref()
-            .is_some_and(|workflow_id| workflow_id != request.workflow_id.as_str())
-        {
-            write_stdio_rpc_error_shared(
-                writer.ordered(),
-                Some(&request.id),
-                Some(&request.workflow_id),
-                "workflow_mismatch",
-            )?;
-            continue;
-        }
-        if bound_workflow_id.is_none() {
-            bound_workflow_id = Some(request.workflow_id.clone());
-        }
         let data_home_mutation = matches!(
             &request.method,
             StdioRpcMethod::DataHomeRelocate { .. }
@@ -212,6 +235,7 @@ where
         // catch-unwind guard) becomes a structured error delta and the frame
         // loop keeps serving; only a response-write failure or the explicit
         // shutdown acknowledgment may end the loop.
+        let json_id = request.json_id.clone();
         let dispatch = catch_unwind(AssertUnwindSafe(|| -> Result<bool> {
             match request.method {
                 StdioRpcMethod::StateGet {
@@ -223,6 +247,7 @@ where
                         request.lane,
                         &request.id,
                         &request.workflow_id,
+                        &json_id,
                         state_request,
                         portable_data_dir,
                     )?;
@@ -236,6 +261,7 @@ where
                         request.lane,
                         &request.id,
                         &request.workflow_id,
+                        &json_id,
                         state_request,
                         portable_data_dir,
                     )?;
@@ -245,13 +271,17 @@ where
                         .get("host")
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false);
-                    if stop_host && let Some(runtime) = conversation_runtime.as_ref() {
-                        runtime.request_host_stop();
+                    if stop_host {
+                        if let Some(runtime) = conversation_runtime.as_ref() {
+                            runtime.request_host_stop();
+                        } else {
+                            conversation_host::stop_degraded_host();
+                        }
                     }
-                    write_stdio_rpc_success_shared(
-                        writer.lane_target(request.lane),
-                        &request.id,
-                        &request.workflow_id,
+                    write_json_success(
+                        &writer,
+                        request.lane,
+                        &json_id,
                         json!({"status": "shutdown", "host_stop_requested": stop_host}),
                     )?;
                     // Shutdown closes the RPC session, not the Agent turns it has
@@ -297,6 +327,143 @@ where
                     )?;
                     return Ok(true);
                 }
+                StdioRpcMethod::RpcPing => {
+                    write_json_success(
+                        &writer,
+                        request.lane,
+                        &json_id,
+                        json!({"ok": true, "protocol": "jsonrpc-2.0"}),
+                    )?;
+                }
+                StdioRpcMethod::RpcCancel { params } => {
+                    let cancel_id = params.get("id").cloned().unwrap_or(Value::Null);
+                    let key = match &cancel_id {
+                        Value::String(text) => text.clone(),
+                        Value::Number(number) => number.to_string(),
+                        _ => String::new(),
+                    };
+                    let entry = cancellations
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .get(&key)
+                        .cloned();
+                    let cancelled = if let Some(entry) = entry {
+                        entry.flag.store(true, Ordering::Release);
+                        {
+                            let _guard = entry
+                                .notice
+                                .0
+                                .lock()
+                                .unwrap_or_else(|poison| poison.into_inner());
+                            entry.notice.1.notify_all();
+                        }
+                        if let Some(handle) = entry
+                            .turn_handle
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner())
+                            .clone()
+                            && let Some(runtime) = conversation_runtime.as_ref()
+                        {
+                            runtime.cancel_opened_turn(&handle);
+                        }
+                        true
+                    } else {
+                        false
+                    };
+                    write_json_success(
+                        &writer,
+                        request.lane,
+                        &json_id,
+                        json!({"cancelled": cancelled}),
+                    )?;
+                }
+                StdioRpcMethod::TargetsScan { params } => {
+                    let args = targets_scan_args(&params);
+                    dispatch_admitted_cli(
+                        AdmittedCliResponse {
+                            writer: &writer,
+                            lane: request.lane,
+                            json_id: &json_id,
+                            request_id: &request.id,
+                            workflow_id: &request.workflow_id,
+                        },
+                        &mut blocking_commands,
+                        args,
+                        None,
+                        "targets_scan_failed",
+                    )?;
+                }
+                StdioRpcMethod::TargetsAdd { params } => {
+                    let args = targets_add_args(&params);
+                    dispatch_admitted_cli(
+                        AdmittedCliResponse {
+                            writer: &writer,
+                            lane: request.lane,
+                            json_id: &json_id,
+                            request_id: &request.id,
+                            workflow_id: &request.workflow_id,
+                        },
+                        &mut blocking_commands,
+                        args,
+                        None,
+                        "targets_add_failed",
+                    )?;
+                }
+                StdioRpcMethod::GatewayCredentialsCreate { params } => {
+                    let args = vec![
+                        "llm-gateway".to_string(),
+                        "credentials".to_string(),
+                        "create".to_string(),
+                        "--stdin-json".to_string(),
+                        params.to_string(),
+                    ];
+                    dispatch_admitted_cli(
+                        AdmittedCliResponse {
+                            writer: &writer,
+                            lane: request.lane,
+                            json_id: &json_id,
+                            request_id: &request.id,
+                            workflow_id: &request.workflow_id,
+                        },
+                        &mut blocking_commands,
+                        args,
+                        None,
+                        "gateway_credentials_create_failed",
+                    )?;
+                }
+                StdioRpcMethod::GatewayCredentialsUpdate { params } => {
+                    let Some(credential_id) = params.get("credentialId").and_then(Value::as_str)
+                    else {
+                        write_stdio_rpc_error_shared(
+                            writer.lane_target(request.lane),
+                            Some(&request.id),
+                            Some(&request.workflow_id),
+                            "gateway_credentials_update_failed",
+                        )?;
+                        return Ok(false);
+                    };
+                    let args = vec![
+                        "llm-gateway".to_string(),
+                        "credentials".to_string(),
+                        "update".to_string(),
+                        credential_id.to_string(),
+                        "--stdin-json".to_string(),
+                        params.to_string(),
+                    ];
+                    dispatch_admitted_cli(
+                        AdmittedCliResponse {
+                            writer: &writer,
+                            lane: request.lane,
+                            json_id: &json_id,
+                            request_id: &request.id,
+                            workflow_id: &request.workflow_id,
+                        },
+                        &mut blocking_commands,
+                        args,
+                        None,
+                        "gateway_credentials_update_failed",
+                    )?;
+                }
                 StdioRpcMethod::Conversation {
                     operation,
                     params,
@@ -328,12 +495,7 @@ where
                                 rejection,
                             )?;
                         } else {
-                            write_stdio_rpc_success_shared(
-                                writer.lane_target(request.lane),
-                                &request.id,
-                                &request.workflow_id,
-                                rejection,
-                            )?;
+                            write_json_success(&writer, request.lane, &json_id, rejection)?;
                         }
                         return Ok(false);
                     }
@@ -342,16 +504,13 @@ where
                             .as_ref()
                             .expect("persistent operation validated");
                         match runtime.start_background(&params, portable_data_dir) {
-                            Ok(value) => write_stdio_rpc_success_shared(
-                                writer.lane_target(request.lane),
-                                &request.id,
-                                &request.workflow_id,
-                                value,
-                            )?,
-                            Err(error) => write_stdio_rpc_client_error_shared(
-                                writer.lane_target(request.lane),
-                                Some(&request.id),
-                                Some(&request.workflow_id),
+                            Ok(value) => {
+                                write_json_success(&writer, request.lane, &json_id, value)?
+                            }
+                            Err(error) => write_json_client_error(
+                                &writer,
+                                request.lane,
+                                &json_id,
                                 &licoup::platform::runtime_adapters::client_error::client_error(
                                     &error,
                                 ),
@@ -371,13 +530,19 @@ where
                             )?;
                             return Ok(false);
                         }
-                        match conversation::spawn_send(
+                        let entry = Arc::new(CancellationEntry::new());
+                        cancellations
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner())
+                            .insert(request.id.clone(), Arc::clone(&entry));
+                        match conversation::spawn_send_cancellable(
                             Arc::clone(&writer),
                             request.id.clone(),
                             request.workflow_id.clone(),
                             params,
                             portable_data_dir,
                             runtime.clone(),
+                            Arc::clone(&entry),
                         ) {
                             Ok(worker) => conversation_workers.push(worker),
                             Err(error) => write_stdio_rpc_terminal_error(
@@ -393,18 +558,12 @@ where
                             .as_ref()
                             .expect("persistent operation validated");
                         match runtime.detach_execution(&params) {
-                            Ok(value) => write_stdio_rpc_success_shared(
-                                writer.lane_target(request.lane),
-                                &request.id,
-                                &request.workflow_id,
-                                value,
-                            )?,
-                            Err(error) => write_stdio_rpc_client_error_shared(
-                                writer.lane_target(request.lane),
-                                Some(&request.id),
-                                Some(&request.workflow_id),
-                                &error,
-                            )?,
+                            Ok(value) => {
+                                write_json_success(&writer, request.lane, &json_id, value)?
+                            }
+                            Err(error) => {
+                                write_json_client_error(&writer, request.lane, &json_id, &error)?
+                            }
                         }
                     } else if operation == "execution" {
                         let runtime = conversation_runtime
@@ -450,10 +609,10 @@ where
                         let runtime = conversation_runtime
                             .as_ref()
                             .expect("persistent operation validated");
-                        write_stdio_rpc_success_shared(
-                            writer.lane_target(request.lane),
-                            &request.id,
-                            &request.workflow_id,
+                        write_json_success(
+                            &writer,
+                            request.lane,
+                            &json_id,
                             runtime.active(&params),
                         )?;
                     } else if matches!(
@@ -480,12 +639,9 @@ where
                             }
                         }));
                         match execution {
-                            Ok(value) => write_stdio_rpc_success_shared(
-                                writer.lane_target(request.lane),
-                                &request.id,
-                                &request.workflow_id,
-                                value,
-                            )?,
+                            Ok(value) => {
+                                write_json_success(&writer, request.lane, &json_id, value)?
+                            }
                             Err(_) => write_stdio_rpc_error_shared(
                                 writer.lane_target(request.lane),
                                 Some(&request.id),
@@ -498,12 +654,9 @@ where
                             .as_ref()
                             .expect("persistent operation validated");
                         match runtime.request_cancel(&params) {
-                            Ok(value) => write_stdio_rpc_success_shared(
-                                writer.lane_target(request.lane),
-                                &request.id,
-                                &request.workflow_id,
-                                value,
-                            )?,
+                            Ok(value) => {
+                                write_json_success(&writer, request.lane, &json_id, value)?
+                            }
                             Err(error) => write_stdio_rpc_terminal_error(
                                 writer.lane_target(request.lane),
                                 &request.id,
@@ -553,10 +706,10 @@ where
                     if client_conversation::requires_worker(&params)
                         && conversation_runtime.is_none()
                     {
-                        write_stdio_rpc_success_shared(
-                            writer.lane_target(request.lane),
-                            &request.id,
-                            &request.workflow_id,
+                        write_json_success(
+                            &writer,
+                            request.lane,
+                            &json_id,
                             persistent_runtime_rejection(),
                         )?;
                         return Ok(false);
@@ -568,10 +721,10 @@ where
                     ) {
                         Ok(service) => service,
                         Err(error) => {
-                            write_stdio_rpc_client_error_shared(
-                                writer.lane_target(request.lane),
-                                Some(&request.id),
-                                Some(&request.workflow_id),
+                            write_json_client_error(
+                                &writer,
+                                request.lane,
+                                &json_id,
                                 &stdio_rpc_command_error(&error),
                             )?;
                             return Ok(false);
@@ -579,10 +732,10 @@ where
                     };
                     if client_conversation::requires_worker(&params) {
                         if !conversation::has_capacity(&conversation_workers) {
-                            write_stdio_rpc_client_error_shared(
-                                writer.lane_target(request.lane),
-                                Some(&request.id),
-                                Some(&request.workflow_id),
+                            write_json_client_error(
+                                &writer,
+                                request.lane,
+                                &json_id,
                                 &stdio_rpc_client_error("conversation_capacity_exhausted"),
                             )?;
                             return Ok(false);
@@ -596,10 +749,10 @@ where
                             portable_data_dir,
                         ) {
                             Ok(worker) => conversation_workers.push(worker),
-                            Err(_) => write_stdio_rpc_success_shared(
-                                writer.lane_target(request.lane),
-                                &request.id,
-                                &request.workflow_id,
+                            Err(_) => write_json_success(
+                                &writer,
+                                request.lane,
+                                &json_id,
                                 json!({
                                     "ok": false,
                                     "error": {
@@ -628,10 +781,10 @@ where
                     if strategy_requires_persistent_runtime(&params)
                         && conversation_runtime.is_none()
                     {
-                        write_stdio_rpc_success_shared(
-                            writer.lane_target(request.lane),
-                            &request.id,
-                            &request.workflow_id,
+                        write_json_success(
+                            &writer,
+                            request.lane,
+                            &json_id,
                             persistent_runtime_rejection(),
                         )?;
                         return Ok(false);
@@ -658,16 +811,13 @@ where
                         service.execute(params)
                     }));
                     match execution {
-                        Ok(Ok(value)) => write_stdio_rpc_success_shared(
-                            writer.lane_target(request.lane),
-                            &request.id,
-                            &request.workflow_id,
-                            value,
-                        )?,
-                        Ok(Err(error)) => write_stdio_rpc_client_error_shared(
-                            writer.lane_target(request.lane),
-                            Some(&request.id),
-                            Some(&request.workflow_id),
+                        Ok(Ok(value)) => {
+                            write_json_success(&writer, request.lane, &json_id, value)?
+                        }
+                        Ok(Err(error)) => write_json_client_error(
+                            &writer,
+                            request.lane,
+                            &json_id,
                             &stdio_rpc_command_error(&error),
                         )?,
                         Err(_) => write_stdio_rpc_error_shared(
@@ -690,18 +840,12 @@ where
                         selection_request.dispatch()
                     }));
                     match execution {
-                        Ok(Ok(value)) => write_stdio_rpc_success_shared(
-                            writer.lane_target(request.lane),
-                            &request.id,
-                            &request.workflow_id,
-                            value,
-                        )?,
-                        Ok(Err(error)) => write_stdio_rpc_client_error_shared(
-                            writer.lane_target(request.lane),
-                            Some(&request.id),
-                            Some(&request.workflow_id),
-                            &error,
-                        )?,
+                        Ok(Ok(value)) => {
+                            write_json_success(&writer, request.lane, &json_id, value)?
+                        }
+                        Ok(Err(error)) => {
+                            write_json_client_error(&writer, request.lane, &json_id, &error)?
+                        }
                         Err(_) => write_stdio_rpc_error_shared(
                             writer.lane_target(request.lane),
                             Some(&request.id),
@@ -715,24 +859,59 @@ where
                     params,
                     portable_data_dir,
                 } => {
+                    let subscribe = operation == "observe"
+                        && params
+                            .get("subscribe")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                    if subscribe {
+                        let entry = Arc::new(CancellationEntry::new());
+                        cancellations
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner())
+                            .insert(request.id.clone(), Arc::clone(&entry));
+                        match spawn_catalog_observation(
+                            Arc::clone(&writer),
+                            request.id.clone(),
+                            request.workflow_id.clone(),
+                            params.clone(),
+                            portable_data_dir,
+                            entry,
+                            Arc::clone(&cancellations),
+                        ) {
+                            Ok(worker) => conversation_workers.push(worker),
+                            Err(error) => write_json_client_error(
+                                &writer,
+                                request.lane,
+                                &json_id,
+                                &stdio_rpc_command_error(&error),
+                            )?,
+                        }
+                        return Ok(false);
+                    }
                     let execution = catch_unwind(AssertUnwindSafe(|| {
                         let _guard = PortableDataDirOverrideGuard::set(portable_data_dir);
                         licoup::domain::catalog_convergence::dispatch(
-                            &["catalog".to_string(), operation],
+                            &["catalog".to_string(), operation.clone()],
                             &params,
                         )
                     }));
+                    let mutated = matches!(
+                        operation.as_str(),
+                        "refresh" | "invalidate" | "purge" | "reconnect"
+                    );
                     match execution {
-                        Ok(Ok(value)) => write_stdio_rpc_success_shared(
-                            writer.lane_target(request.lane),
-                            &request.id,
-                            &request.workflow_id,
-                            value,
-                        )?,
-                        Ok(Err(error)) => write_stdio_rpc_client_error_shared(
-                            writer.lane_target(request.lane),
-                            Some(&request.id),
-                            Some(&request.workflow_id),
+                        Ok(Ok(value)) => {
+                            let failed = value.get("ok").and_then(Value::as_bool) == Some(false);
+                            if mutated && !failed {
+                                notify_catalog_changed();
+                            }
+                            write_json_success(&writer, request.lane, &json_id, value)?
+                        }
+                        Ok(Err(error)) => write_json_client_error(
+                            &writer,
+                            request.lane,
+                            &json_id,
                             &stdio_rpc_command_error(&error),
                         )?,
                         Err(_) => write_stdio_rpc_error_shared(
@@ -749,16 +928,16 @@ where
                 } => {
                     if rpc_args_dispatch_conversation(&args) {
                         match licoup::ffi::commands::admit_cli_command(args) {
-                            Ok(_) => write_stdio_rpc_success_shared(
-                                writer.lane_target(request.lane),
-                                &request.id,
-                                &request.workflow_id,
+                            Ok(_) => write_json_success(
+                                &writer,
+                                request.lane,
+                                &json_id,
                                 persistent_runtime_rejection(),
                             )?,
-                            Err(error) => write_stdio_rpc_client_error_shared(
-                                writer.lane_target(request.lane),
-                                Some(&request.id),
-                                Some(&request.workflow_id),
+                            Err(error) => write_json_client_error(
+                                &writer,
+                                request.lane,
+                                &json_id,
                                 &stdio_rpc_command_error(&error),
                             )?,
                         }
@@ -785,10 +964,10 @@ where
                     let admitted = match blocking_commands::admit(&args) {
                         Ok(command) => command,
                         Err(error) => {
-                            write_stdio_rpc_client_error_shared(
-                                writer.lane_target(request.lane),
-                                Some(&request.id),
-                                Some(&request.workflow_id),
+                            write_json_client_error(
+                                &writer,
+                                request.lane,
+                                &json_id,
                                 &stdio_rpc_command_error(&error),
                             )?;
                             return Ok(false);
@@ -802,10 +981,10 @@ where
                             command,
                             portable_data_dir,
                         ) {
-                            write_stdio_rpc_client_error_shared(
-                                writer.lane_target(request.lane),
-                                Some(&request.id),
-                                Some(&request.workflow_id),
+                            write_json_client_error(
+                                &writer,
+                                request.lane,
+                                &json_id,
                                 &stdio_rpc_command_error(&error.into()),
                             )?;
                         }
@@ -836,6 +1015,290 @@ where
                 continue;
             }
         }
+    }
+}
+
+/// Spawn one catalog.observe subscription worker. The first stream event is
+/// the immediate observation state; every later catalog mutation in this host
+/// emits `{"changed": true}`; `rpc.cancel` completes the subscription with
+/// `{"cancelled": true}` as its terminal result frame.
+fn spawn_catalog_observation<W: Write + Send + 'static>(
+    writer: Arc<StdioRpcWriter<W>>,
+    request_id: String,
+    workflow_id: String,
+    params: Value,
+    portable_data_dir: Option<PathBuf>,
+    entry: Arc<CancellationEntry>,
+    cancellations: CancelRegistry,
+) -> Result<std::thread::JoinHandle<()>> {
+    let worker = std::thread::Builder::new()
+        .name("catalog-observe".to_owned())
+        .spawn(move || {
+            let mut sequence = 0_u64;
+            // Initial observation state as the first stream event.
+            let initial = {
+                let _guard = PortableDataDirOverrideGuard::set(portable_data_dir.clone());
+                licoup::domain::catalog_convergence::dispatch(
+                    &["catalog".to_string(), "observe".to_string()],
+                    &params,
+                )
+            };
+            match initial {
+                Ok(value) => {
+                    sequence += 1;
+                    if write_rpc_stream_event(
+                        writer.stream(),
+                        &typed_id_value(&request_id, &workflow_id),
+                        "catalog",
+                        sequence,
+                        value,
+                    )
+                    .is_err()
+                    {
+                        return;
+                    }
+                }
+                Err(error) => {
+                    let _ = write_stdio_rpc_client_error_shared(
+                        writer.stream(),
+                        Some(&request_id),
+                        Some(&workflow_id),
+                        &stdio_rpc_command_error(&error),
+                    );
+                    cancellations
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .remove(&request_id);
+                    return;
+                }
+            }
+            let hub = catalog_change_hub();
+            let mut seen_generation = catalog_generation();
+            loop {
+                // Wait on the entry notice (cancel) with a bounded wake so
+                // catalog generation bumps are observed promptly even though
+                // they live on a separate condvar.
+                {
+                    let guard = entry
+                        .notice
+                        .0
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    if !entry.flag.load(Ordering::Acquire) {
+                        let _ = entry
+                            .notice
+                            .1
+                            .wait_timeout(guard, Duration::from_millis(100))
+                            .unwrap_or_else(|poison| poison.into_inner());
+                    }
+                }
+                if entry.flag.load(Ordering::Acquire) {
+                    let _ = write_stdio_rpc_success_shared(
+                        writer.stream(),
+                        &request_id,
+                        &workflow_id,
+                        json!({"cancelled": true}),
+                    );
+                    break;
+                }
+                let generation = catalog_generation();
+                let _ = &hub;
+                if generation != seen_generation {
+                    seen_generation = generation;
+                    sequence += 1;
+                    if write_rpc_stream_event(
+                        writer.stream(),
+                        &typed_id_value(&request_id, &workflow_id),
+                        "catalog",
+                        sequence,
+                        json!({"changed": true}),
+                    )
+                    .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+            cancellations
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .remove(&request_id);
+        })?;
+    Ok(worker)
+}
+
+/// Write a success response preserving the request id's exact JSON type.
+/// Notifications (no id) never produce a response frame.
+/// Build the admitted CLI arguments for one `targets.scan` RPC. Public
+/// booleans become their CLI text options; the target selection travels in
+/// `--stdin-json`, the only keys the admitted command accepts there.
+fn targets_scan_args(params: &Value) -> Vec<String> {
+    let mut args = vec!["targets".to_string(), "scan".to_string()];
+    for (key, flag) in [
+        (
+            "includeAccessibleEnvironments",
+            "--include-accessible-environments",
+        ),
+        (
+            "includeHistoryModelCatalog",
+            "--include-history-model-catalog",
+        ),
+        (
+            "enableAgentCliModelLookup",
+            "--enable-agent-cli-model-lookup",
+        ),
+    ] {
+        let value = match params.get(key) {
+            Some(Value::Bool(flag)) => Some(flag.to_string()),
+            Some(Value::String(text)) => Some(text.clone()),
+            _ => None,
+        };
+        if let Some(value) = value {
+            args.push(flag.to_string());
+            args.push(value);
+        }
+    }
+    if let Some(root) = params.get("stateRoot").and_then(Value::as_str) {
+        args.push("--state-root".to_string());
+        args.push(root.to_string());
+    }
+    let mut private = serde_json::Map::new();
+    for key in ["targetIds", "modelCatalogTargetIds"] {
+        if let Some(value) = params.get(key) {
+            private.insert(key.to_string(), value.clone());
+        }
+    }
+    if !private.is_empty() {
+        args.push("--stdin-json".to_string());
+        args.push(Value::Object(private).to_string());
+    }
+    args
+}
+
+/// Build the admitted CLI arguments for one `targets.add` RPC: the public
+/// target facts as CLI options, the private placement facts in `--stdin-json`.
+fn targets_add_args(params: &Value) -> Vec<String> {
+    let mut args = vec!["targets".to_string(), "add".to_string()];
+    for (key, flag) in [
+        ("target", "--target"),
+        ("configPath", "--config-path"),
+        ("binaryPath", "--binary-path"),
+        ("historyRoot", "--history-root"),
+        ("stateRoot", "--state-root"),
+    ] {
+        if let Some(value) = params.get(key).and_then(Value::as_str) {
+            args.push(flag.to_string());
+            args.push(value.to_string());
+        }
+    }
+    let mut private = serde_json::Map::new();
+    for key in ["target", "label", "kind", "location", "runtimeConnection"] {
+        if let Some(value) = params.get(key) {
+            private.insert(key.to_string(), value.clone());
+        }
+    }
+    if !private.is_empty() {
+        args.push("--stdin-json".to_string());
+        args.push(Value::Object(private).to_string());
+    }
+    args
+}
+
+/// Dispatch one dedicated RPC method's admitted CLI command: slow admitted
+/// commands (a target scan probing model catalogs) leave the ordered lane on
+/// a blocking worker; everything else executes inline. Either way the success
+/// value is the JSON-RPC result itself, the shape these methods answer in.
+struct AdmittedCliResponse<'a, W: Write + Send + 'static> {
+    writer: &'a Arc<StdioRpcWriter<W>>,
+    lane: StdioRpcFrameLane,
+    json_id: &'a Option<Value>,
+    request_id: &'a str,
+    workflow_id: &'a str,
+}
+
+fn dispatch_admitted_cli<W: Write + Send + 'static>(
+    response: AdmittedCliResponse<'_, W>,
+    blocking_commands: &mut blocking_commands::Workers,
+    args: Vec<String>,
+    portable_data_dir: Option<PathBuf>,
+    failure_code: &'static str,
+) -> Result<()> {
+    let AdmittedCliResponse {
+        writer,
+        lane,
+        json_id,
+        request_id,
+        workflow_id,
+    } = response;
+    let admitted = match blocking_commands::admit(&args) {
+        Ok(command) => command,
+        Err(_) => {
+            write_stdio_rpc_error_shared(
+                writer.lane_target(lane),
+                Some(request_id),
+                Some(workflow_id),
+                failure_code,
+            )?;
+            return Ok(());
+        }
+    };
+    if let Some(command) = admitted {
+        if blocking_commands
+            .spawn_json(
+                Arc::clone(writer),
+                request_id.to_string(),
+                workflow_id.to_string(),
+                command,
+                portable_data_dir,
+            )
+            .is_err()
+        {
+            write_stdio_rpc_error_shared(
+                writer.lane_target(lane),
+                Some(request_id),
+                Some(workflow_id),
+                failure_code,
+            )?;
+        }
+        return Ok(());
+    }
+    match licoup::ffi::commands::execute_cli(args) {
+        Ok(licoup::ffi::commands::CliExecution::Json(value)) => {
+            write_json_success(writer, lane, json_id, value)?;
+        }
+        _ => {
+            write_stdio_rpc_error_shared(
+                writer.lane_target(lane),
+                Some(request_id),
+                Some(workflow_id),
+                failure_code,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn write_json_success<W: Write>(
+    writer: &Arc<StdioRpcWriter<W>>,
+    lane: StdioRpcFrameLane,
+    json_id: &Option<Value>,
+    result: Value,
+) -> io::Result<()> {
+    match json_id {
+        None => Ok(()),
+        Some(id) => write_rpc_success(writer.lane_target(lane), id, result),
+    }
+}
+
+fn write_json_client_error<W: Write>(
+    writer: &Arc<StdioRpcWriter<W>>,
+    lane: StdioRpcFrameLane,
+    json_id: &Option<Value>,
+    error: &licoup::ffi::generated::client_error::ClientError,
+) -> io::Result<()> {
+    match json_id {
+        None => Ok(()),
+        Some(id) => write_rpc_client_error(writer.lane_target(lane), id, error),
     }
 }
 

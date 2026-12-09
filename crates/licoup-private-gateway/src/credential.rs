@@ -52,16 +52,72 @@ pub enum LlmApiKeyProvider {
     Kimi,
     DeepSeek,
     Kilo,
+    OpenAi,
+    Anthropic,
+    Google,
+    Xai,
+    Mistral,
+    #[serde(alias = "zhipu")]
+    Zai,
+    Qwen,
+    MiniMax,
+    Cohere,
+    StepFun,
+    Xiaomi,
+    Upstage,
+    Perplexity,
+    Nova,
+    Baidu,
+    Volcengine,
+    Tencent,
 }
 
 impl LlmApiKeyProvider {
-    pub const ALL: [Self; 3] = [Self::Kimi, Self::DeepSeek, Self::Kilo];
+    pub const ALL: [Self; 20] = [
+        Self::Kimi,
+        Self::DeepSeek,
+        Self::Kilo,
+        Self::OpenAi,
+        Self::Anthropic,
+        Self::Google,
+        Self::Xai,
+        Self::Mistral,
+        Self::Zai,
+        Self::Qwen,
+        Self::MiniMax,
+        Self::Cohere,
+        Self::StepFun,
+        Self::Xiaomi,
+        Self::Upstage,
+        Self::Perplexity,
+        Self::Nova,
+        Self::Baidu,
+        Self::Volcengine,
+        Self::Tencent,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Kimi => "kimi",
             Self::DeepSeek => "deepseek",
             Self::Kilo => "kilo",
+            Self::OpenAi => "openai",
+            Self::Anthropic => "anthropic",
+            Self::Google => "google",
+            Self::Xai => "xai",
+            Self::Mistral => "mistral",
+            Self::Zai => "zai",
+            Self::Qwen => "qwen",
+            Self::MiniMax => "minimax",
+            Self::Cohere => "cohere",
+            Self::StepFun => "stepfun",
+            Self::Xiaomi => "xiaomi",
+            Self::Upstage => "upstage",
+            Self::Perplexity => "perplexity",
+            Self::Nova => "nova",
+            Self::Baidu => "baidu",
+            Self::Volcengine => "volcengine",
+            Self::Tencent => "tencent",
         }
     }
 
@@ -70,6 +126,23 @@ impl LlmApiKeyProvider {
             Self::Kimi => "Kimi",
             Self::DeepSeek => "DeepSeek",
             Self::Kilo => "Kilo",
+            Self::OpenAi => "OpenAI",
+            Self::Anthropic => "Anthropic",
+            Self::Google => "Google Gemini",
+            Self::Xai => "xAI",
+            Self::Mistral => "Mistral",
+            Self::Zai => "Z.ai",
+            Self::Qwen => "Qwen",
+            Self::MiniMax => "MiniMax",
+            Self::Cohere => "Cohere",
+            Self::StepFun => "StepFun",
+            Self::Xiaomi => "Xiaomi MiMo",
+            Self::Upstage => "Upstage",
+            Self::Perplexity => "Perplexity",
+            Self::Nova => "Amazon Nova",
+            Self::Baidu => "Baidu ERNIE",
+            Self::Volcengine => "ByteDance Seed",
+            Self::Tencent => "Tencent Hunyuan",
         }
     }
 }
@@ -82,6 +155,9 @@ impl CredentialKind for LlmApiKeyProvider {
     }
 
     fn from_str(value: &str) -> Option<Self> {
+        if value == "zhipu" {
+            return Some(Self::Zai);
+        }
         Self::ALL.into_iter().find(|kind| kind.as_str() == value)
     }
 }

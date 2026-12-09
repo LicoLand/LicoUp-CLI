@@ -329,70 +329,9 @@ the `ConnectionState` delta will inform the UI.
 **Responsibility**: Bidirectional transport of Commands (↑) and StateDelta (↓) over stdio.
 Type safety enforced by **codegen from a shared schema** using **structured enums**.
 
-### Upward (Flutter → Rust): Command Frames
-
-```
-Frame {
-  jsonrpc: "2.0",
-  method: "conversation.command",
-  params: {
-    conversation_id: String,
-    membership_id: String,
-    command: CommandPayload  // generated structured enum
-  }
-}
-```
-
-### Downward (Rust → Flutter): State Delta Frames
-
-```
-Frame {
-  jsonrpc: "2.0",
-  method: "conversation.delta",
-  params: {
-    conversation_id: String,
-    delta: ConversationDelta  // generated structured enum (see above)
-  }
-}
-```
-
-### Codegen Contract
-
-- Schema definition location: `schemas/conversation_protocol/`
-- Generates Dart: typed Command builders + ConversationDelta decoders
-- Generates Rust: typed Command decoders + ConversationDelta builders
-- Schema changes require version bump; mismatched frames rejected at L2
-- **Zero hand-written serialization** after codegen is established
-- Delta format is **structured enum**, NOT generic JSON Patch
-
-### Parser Layered Architecture
-
-The protocol layer shares a layered parser architecture with the Agent adapter
-parsers (L4). Two layers, reused across both directions:
-
-```
-┌─────────────────────────────────────────────────────────┐
-│ Frame Layer (shared infrastructure)                      │
-│   raw bytes → length-delimited frames → typed envelope  │
-│   Streaming partial parse, error recovery, backpressure │
-│   Used by: L2 (Flutter↔Rust) AND L4 (Rust↔Agent)       │
-├─────────────────────────────────────────────────────────┤
-│ Payload Layer (direction-specific)                       │
-│                                                         │
-│   L2 upward:  envelope → ConversationCommand (decode)   │
-│   L2 downward: ConversationDelta → envelope (encode)    │
-│   L4 downward: agent wire bytes → AdapterEvent (decode) │
-│                                                         │
-│   L2 instances are codegen-generated (controlled proto) │
-│   L4 instances are per-agent manual parsers (varied)    │
-└─────────────────────────────────────────────────────────┘
-```
-
-**Why this matters**: The existing `native_agent_parser/` is already a Payload Layer
-implementation for L4. The protocol codegen produces Payload Layer implementations
-for L2. Both share Frame Layer infrastructure: streaming decode, partial frame
-handling, error boundaries, and backpressure propagation. This avoids duplicating
-low-level byte handling logic across two directions.
+Use the [Desktop process contract](../CLI-JSONRPC-CONTRACT.md) for request,
+response and notification shapes. Adapter protocols below this boundary have
+their own parsers; they do not define the Desktop transport.
 
 ### Connection State
 
@@ -806,7 +745,7 @@ Extending to `Vec<TurnState>` requires only a delta enum addition, not an archit
 
 ## Implementation Priority
 
-1. **Schema + Codegen** — Define `schemas/conversation_protocol/` and generate both sides
+1. **Transport** — Use the native method registry and the Desktop JSON-RPC contract
 2. **L3 Projection completeness** — Ensure every Rust state change emits projection
 3. **L5 Settlement rules** — Remove false-completion/false-failure logic
 4. **L6 Faithful rendering** — Delete Flutter state fabrication

@@ -2586,6 +2586,7 @@ pub fn find_admitted_parent_grant(
     }
 }
 
+#[allow(clippy::type_complexity)]
 pub fn pending_obligation_scan_evidence(
     unit: &ContinuityUnitOfWork<'_>,
 ) -> Result<(Vec<String>, Vec<String>, i64, i64, usize), ContinuityFailure> {

@@ -224,10 +224,41 @@ pub fn ensure_continuity_schema(unit: &ContinuityUnitOfWork<'_>) -> StoreResult<
     };
     let current_version = current
         .as_deref()
-        .map(parse_continuity_schema_version)
+        .map(|value| {
+            value
+                .parse::<u32>()
+                .map_err(|_| anyhow!("continuity_schema_unsupported_version"))
+        })
         .transpose()?;
     if current_version == Some(CURRENT_CONTINUITY_SCHEMA_VERSION) {
         let mut dirty = ensure_designation_epoch(unit)?;
+        dirty |= ensure_adoption_policy_keys(unit)?;
+        return Ok(dirty);
+    }
+    if let Some(version) = current_version
+        && version > CURRENT_CONTINUITY_SCHEMA_VERSION
+    {
+        // Forward-compatibility boundary: a newer owner wrote this store.
+        // Repair any of this build's tables that are missing, but leave the
+        // newer version marker and every unrecognized row exactly as they
+        // are instead of rewriting the store down to this build's version.
+        let mut missing_table = false;
+        for statement in STATEMENTS {
+            if let Some(rest) = statement.strip_prefix("CREATE TABLE IF NOT EXISTS ") {
+                let name = rest.split_whitespace().next().unwrap_or("");
+                let present: i64 = unit.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+                    [name],
+                    |row| row.get(0),
+                )?;
+                if present == 0 {
+                    missing_table = true;
+                }
+            }
+            unit.execute(statement, [])?;
+        }
+        let mut dirty = missing_table;
+        dirty |= ensure_designation_epoch(unit)?;
         dirty |= ensure_adoption_policy_keys(unit)?;
         return Ok(dirty);
     }
@@ -280,16 +311,6 @@ fn ensure_adoption_policy_keys(unit: &ContinuityUnitOfWork<'_>) -> StoreResult<b
         }
     }
     Ok(dirty)
-}
-
-pub(crate) fn parse_continuity_schema_version(value: &str) -> StoreResult<u32> {
-    let version = value
-        .parse::<u32>()
-        .map_err(|_| anyhow!("continuity_schema_unsupported_version"))?;
-    if version > CURRENT_CONTINUITY_SCHEMA_VERSION {
-        return Err(anyhow!("continuity_schema_unsupported_version"));
-    }
-    Ok(version)
 }
 
 fn migrate_outstanding_pending_state(unit: &ContinuityUnitOfWork<'_>) -> StoreResult<()> {

@@ -137,7 +137,7 @@ preserve the source; retries resume cleanup without replacing a verified
 current item. The batch is bounded by the credential inventory and retained
 native session, with no client response deadline while the user authenticates.
 Completion is recorded by the
-[state migration owner](../architecture/CLIENT-UPDATE-AND-STATE-MIGRATION.md#startup-admission).
+state migration owner.
 Migration does not enable credentials or start provider requests. See Apple's
 [keychain implementations](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
 and [provisioning requirements](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles).

@@ -662,17 +662,12 @@ mod tests {
     #[test]
     fn request_methods_classify_their_reply_lane() {
         fn lane_of(method: &str) -> StdioRpcFrameLane {
-            let protocol_method =
-                licoup::contracts::conversation_protocol::ConversationProtocolMethod::from_wire(
-                    method,
-                )
-                .unwrap_or_else(|| panic!("{method} is a protocol method"));
-            let frame = licoup::contracts::conversation_protocol::ConversationCommand::frame(
-                "request-1",
-                "workflow-1",
-                protocol_method,
-                json!({}),
-            );
+            let frame = json!({
+                "jsonrpc": "2.0",
+                "id": "request-1",
+                "method": method,
+                "params": {},
+            });
             let bytes = serde_json::to_vec(&frame).expect("frame serializes");
             parse_stdio_rpc_request(&bytes)
                 .unwrap_or_else(|_| panic!("{method} parses"))

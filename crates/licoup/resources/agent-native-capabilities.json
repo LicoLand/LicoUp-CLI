@@ -3,55 +3,97 @@
   "agents": [
     {
       "agentId": "openclaw",
-      "capabilities": ["cli", "acp", "gateway"]
+      "capabilities": [
+        "cli",
+        "acp",
+        "gateway"
+      ]
     },
     {
       "agentId": "claude-code",
-      "capabilities": ["cli"]
+      "capabilities": [
+        "cli"
+      ]
     },
     {
       "agentId": "codex",
-      "capabilities": ["desktop", "cli", "app-server"]
+      "capabilities": [
+        "desktop",
+        "cli",
+        "app-server"
+      ]
     },
     {
       "agentId": "antigravity",
-      "capabilities": ["desktop", "cli"]
+      "capabilities": [
+        "desktop",
+        "cli"
+      ]
     },
     {
       "agentId": "opencode",
-      "capabilities": ["cli", "local-server"]
+      "capabilities": [
+        "cli",
+        "local-server"
+      ]
     },
     {
       "agentId": "copilot",
-      "capabilities": ["cli", "acp"]
+      "capabilities": [
+        "cli",
+        "acp"
+      ]
     },
     {
       "agentId": "kilo-code",
-      "capabilities": ["cli", "local-server"]
-    },
-    {
-      "agentId": "cursor",
-      "capabilities": ["desktop", "cli"]
+      "capabilities": [
+        "cli",
+        "local-server"
+      ]
     },
     {
       "agentId": "hermes",
-      "capabilities": ["cli", "acp", "tui-gateway"]
+      "capabilities": [
+        "cli",
+        "acp",
+        "tui-gateway"
+      ]
     },
     {
       "agentId": "kimi-code",
-      "capabilities": ["cli", "acp", "web-server"]
+      "capabilities": [
+        "cli",
+        "acp",
+        "web-server"
+      ]
     },
     {
       "agentId": "pi",
-      "capabilities": ["cli", "rpc"]
+      "capabilities": [
+        "cli",
+        "rpc"
+      ]
     },
     {
       "agentId": "deepseek-harness",
-      "capabilities": ["cli", "rpc"]
+      "capabilities": [
+        "cli",
+        "rpc"
+      ]
     },
     {
-      "agentId": "lico-agent",
-      "capabilities": ["cli", "rpc"]
+      "agentId": "devin",
+      "capabilities": [
+        "cli",
+        "acp"
+      ]
+    },
+    {
+      "agentId": "factory",
+      "capabilities": [
+        "cli",
+        "acp"
+      ]
     }
   ],
   "quotaSources": [

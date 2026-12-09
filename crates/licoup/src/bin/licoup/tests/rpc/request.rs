@@ -1,23 +1,12 @@
 use super::*;
 
 #[test]
-fn stdio_rpc_protocol_matches_the_persistent_host_boundary() {
-    assert_eq!(
-        STDIO_RPC_PROTOCOL,
-        licoup::platform::conversation_host_transport::STDIO_RPC_PROTOCOL
-    );
-}
-
-#[test]
-fn stdio_rpc_parses_exact_method_and_absolute_portable_path() {
-    let portable = env::temp_dir().join("licoup-rpc-portable");
+fn stdio_rpc_parses_exact_method_and_params() {
     let request = serde_json::to_vec(&json!({
-        "protocol": STDIO_RPC_PROTOCOL,
+        "jsonrpc": "2.0",
         "id": "request-1",
-        "workflowId": "workflow-1",
         "method": "catalog.list",
         "params": {"source": "cache"},
-        "portableDataDir": portable,
     }))
     .unwrap();
 
@@ -26,27 +15,47 @@ fn stdio_rpc_parses_exact_method_and_absolute_portable_path() {
         Err(error) => panic!("request should parse, error code: {}", error.code),
     };
     assert_eq!(parsed.id, "request-1");
-    assert_eq!(parsed.workflow_id, "workflow-1");
     match parsed.method {
         StdioRpcMethod::Catalog {
-            operation,
-            params,
-            portable_data_dir,
+            operation, params, ..
         } => {
             assert_eq!(operation, "list");
             assert_eq!(params, json!({"source": "cache"}));
-            assert_eq!(portable_data_dir, Some(portable));
         }
         _ => panic!("expected a catalog request"),
     }
 }
 
 #[test]
+fn stdio_rpc_parses_numeric_id_preserving_json_type() {
+    let request = serde_json::to_vec(&json!({
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "rpc.ping",
+    }))
+    .unwrap();
+    let parsed = parse_stdio_rpc_request(&request).expect("request should parse");
+    assert_eq!(parsed.json_id, Some(json!(7)));
+    assert_eq!(parsed.id, "7");
+}
+
+#[test]
+fn stdio_rpc_parses_notification_without_id() {
+    let request = serde_json::to_vec(&json!({
+        "jsonrpc": "2.0",
+        "method": "rpc.ping",
+    }))
+    .unwrap();
+    let parsed = parse_stdio_rpc_request(&request).expect("notification should parse");
+    assert_eq!(parsed.json_id, None);
+    assert_eq!(parsed.id, "");
+}
+
+#[test]
 fn stdio_rpc_parses_client_conversation_execute() {
     let request = serde_json::to_vec(&json!({
-        "protocol": STDIO_RPC_PROTOCOL,
+        "jsonrpc": "2.0",
         "id": "request-1",
-        "workflowId": "workflow-1",
         "method": "client.conversation.execute",
         "params": {"action": "conversation.list", "includeArchived": false},
     }))
@@ -67,9 +76,8 @@ fn stdio_rpc_parses_client_conversation_execute() {
 #[test]
 fn stdio_rpc_parses_persistent_background_dispatch() {
     let request = serde_json::to_vec(&json!({
-        "protocol": STDIO_RPC_PROTOCOL,
+        "jsonrpc": "2.0",
         "id": "request-1",
-        "workflowId": "workflow-1",
         "method": "agent.conversation.dispatch",
         "params": {
             "agentId": "codex",
@@ -95,9 +103,8 @@ fn stdio_rpc_parses_persistent_background_dispatch() {
 #[test]
 fn stdio_rpc_parses_strategy_execute() {
     let request = serde_json::to_vec(&json!({
-        "protocol": STDIO_RPC_PROTOCOL,
+        "jsonrpc": "2.0",
         "id": "request-1",
-        "workflowId": "workflow-1",
         "method": "strategy.execute",
         "params": {
             "action": "strategy.run.active",
@@ -117,34 +124,84 @@ fn stdio_rpc_parses_strategy_execute() {
 }
 
 #[test]
-fn stdio_rpc_rejects_invalid_protocol_and_relative_portable_path() {
-    let invalid_protocol = serde_json::to_vec(&json!({
-        "protocol": "unsupported",
+fn stdio_rpc_parses_cli_execute_args() {
+    let request = serde_json::to_vec(&json!({
+        "jsonrpc": "2.0",
         "id": "request-1",
-        "workflowId": "workflow-1",
+        "method": "cli.execute",
+        "params": {"args": ["usage", "summary"]},
+    }))
+    .unwrap();
+    let parsed = parse_stdio_rpc_request(&request).expect("request should parse");
+    match parsed.method {
+        StdioRpcMethod::Execute { args, .. } => {
+            assert_eq!(args, vec!["usage".to_string(), "summary".to_string()]);
+        }
+        _ => panic!("expected a cli.execute request"),
+    }
+}
+
+#[test]
+fn stdio_rpc_rejects_invalid_envelopes_with_jsonrpc_error_codes() {
+    // Not JSON at all -> parse error -32700
+    let error = parse_stdio_rpc_request(b"not json").expect_err("invalid JSON must fail");
+    assert_eq!(error.code, PARSE_ERROR);
+    assert_eq!(error.json_id, Value::Null);
+
+    // Missing/wrong jsonrpc field -> invalid request -32600
+    let invalid_protocol = serde_json::to_vec(&json!({
+        "jsonrpc": "1.0",
+        "id": "request-1",
         "method": "shutdown",
     }))
     .unwrap();
-    let error = match parse_stdio_rpc_request(&invalid_protocol) {
-        Ok(_) => panic!("unsupported protocol must be rejected"),
-        Err(error) => error,
-    };
-    assert_eq!(error.code, "invalid_protocol");
+    let error = parse_stdio_rpc_request(&invalid_protocol)
+        .expect_err("unsupported protocol must be rejected");
+    assert_eq!(error.code, INVALID_REQUEST);
 
-    let relative_path = serde_json::to_vec(&json!({
-        "protocol": STDIO_RPC_PROTOCOL,
+    // portableDataDir inside params -> invalid params -32602, id preserved
+    let portable = serde_json::to_vec(&json!({
+        "jsonrpc": "2.0",
         "id": "request-1",
-        "workflowId": "workflow-1",
-        "method": "execute",
-        "args": ["usage", "summary"],
-        "portableDataDir": "relative/path",
+        "method": "cli.execute",
+        "params": {"args": ["usage"], "portableDataDir": "/tmp/anywhere"},
     }))
     .unwrap();
-    let error = match parse_stdio_rpc_request(&relative_path) {
-        Ok(_) => panic!("relative portable path must be rejected"),
-        Err(error) => error,
-    };
-    assert_eq!(error.code, "invalid_portable_data_dir");
+    let error = parse_stdio_rpc_request(&portable).expect_err("portableDataDir must be rejected");
+    assert_eq!(error.code, INVALID_PARAMS);
+    assert_eq!(error.json_id, json!("request-1"));
+
+    // Unknown method -> method not found -32601
+    let unknown = serde_json::to_vec(&json!({
+        "jsonrpc": "2.0",
+        "id": "request-1",
+        "method": "no.such.method",
+    }))
+    .unwrap();
+    let error = parse_stdio_rpc_request(&unknown).expect_err("unknown method must be rejected");
+    assert_eq!(error.code, METHOD_NOT_FOUND);
+    assert_eq!(error.json_id, json!("request-1"));
+
+    // Invalid id type (bool) -> invalid request
+    let bad_id = serde_json::to_vec(&json!({
+        "jsonrpc": "2.0",
+        "id": true,
+        "method": "rpc.ping",
+    }))
+    .unwrap();
+    let error = parse_stdio_rpc_request(&bad_id).expect_err("bool id must be rejected");
+    assert_eq!(error.code, INVALID_REQUEST);
+
+    // Non-object params -> invalid params
+    let bad_params = serde_json::to_vec(&json!({
+        "jsonrpc": "2.0",
+        "id": "request-1",
+        "method": "rpc.ping",
+        "params": [1, 2, 3],
+    }))
+    .unwrap();
+    let error = parse_stdio_rpc_request(&bad_params).expect_err("array params must be rejected");
+    assert_eq!(error.code, INVALID_PARAMS);
 }
 
 #[test]

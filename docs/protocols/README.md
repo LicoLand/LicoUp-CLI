@@ -8,7 +8,6 @@
 - [Lico Arc candidate station adapter](licoarc-station-adapter.md) ·
   [Lico Arc 候选通讯站 Adapter](licoarc-station-adapter.zh-CN.md)
 - [Semantic conversation contract](semantic-conversation.md)
-- [Client artifact verification receipts](client-artifact-verification-receipts.md)
 
 LicoUp schemas and implementations named inside each document are authoritative
 only for client-internal contracts and current implementation facts. Lico Arc

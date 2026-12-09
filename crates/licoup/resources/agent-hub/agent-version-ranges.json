@@ -11,55 +11,65 @@
   "ranges": [
     {
       "agentId": "codex",
-      "schemes": ["semver"],
-      "supported": [],
-      "unsupported": []
-    },
-    {
-      "agentId": "cursor",
-      "schemes": ["date-hash", "semver"],
+      "schemes": [
+        "semver"
+      ],
       "supported": [],
       "unsupported": []
     },
     {
       "agentId": "opencode",
-      "schemes": ["semver"],
+      "schemes": [
+        "semver"
+      ],
       "supported": [],
       "unsupported": []
     },
     {
       "agentId": "claude-code",
-      "schemes": ["semver"],
+      "schemes": [
+        "semver"
+      ],
       "supported": [],
       "unsupported": []
     },
     {
       "agentId": "pi",
-      "schemes": ["semver"],
+      "schemes": [
+        "semver"
+      ],
       "supported": [],
       "unsupported": []
     },
     {
       "agentId": "openclaw",
-      "schemes": ["semver"],
+      "schemes": [
+        "semver"
+      ],
       "supported": [],
       "unsupported": []
     },
     {
       "agentId": "hermes",
-      "schemes": ["semver"],
+      "schemes": [
+        "semver"
+      ],
       "supported": [],
       "unsupported": []
     },
     {
       "agentId": "antigravity",
-      "schemes": ["semver"],
+      "schemes": [
+        "semver"
+      ],
       "supported": [],
       "unsupported": []
     },
     {
       "agentId": "deepseek-harness",
-      "schemes": ["semver"],
+      "schemes": [
+        "semver"
+      ],
       "supported": [],
       "unsupported": []
     }

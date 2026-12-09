@@ -443,3 +443,65 @@ fn report_adds_all_time_totals_beside_the_bounded_window() {
     assert_eq!(empty_window["totalInvocations"], 0);
     assert_eq!(empty_window["allTimeInvocations"], 10);
 }
+
+#[test]
+fn backfill_batches_many_files_with_exact_counts_and_idempotent_rescan() {
+    use std::time::Instant;
+
+    let store = test_store("backfill-batch");
+    let root = fixture_root("batch");
+    fs::create_dir_all(&root).unwrap();
+    // 60 synthetic history files, each with two skill invocations on distinct
+    // days, exercise the bounded batch flush path many times over.
+    for index in 0..60 {
+        fs::write(
+            root.join(format!("session-{index}.jsonl")),
+            format!(
+                "{{\"type\":\"assistant\",\"timestamp\":\"2026-07-10T00:00:01Z\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"id\":\"toolu-{index}-a\",\"name\":\"Skill\",\"input\":{{\"skill\":\"batch-skill\"}}}}]}}}}\n\
+                 {{\"type\":\"assistant\",\"timestamp\":\"2026-07-11T00:00:02Z\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"id\":\"toolu-{index}-b\",\"name\":\"Skill\",\"input\":{{\"skill\":\"batch-skill\"}}}}]}}}}\n"
+            ),
+        )
+        .unwrap();
+    }
+    let params = json!({"agent": "claude-code", "historyRoot": root.to_string_lossy()});
+
+    let started = Instant::now();
+    let first = scan(&store, &params).unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(first["filesScanned"], 60);
+    assert_eq!(first["invocationsAdded"], 120);
+    assert_eq!(first["invocationsDuplicate"], 0);
+    assert!(
+        elapsed.as_secs() < 30,
+        "batched scan took {elapsed:?}, far beyond the per-file-write regime"
+    );
+
+    // Exact aggregate counts across both days.
+    let first_day = report(
+        &store,
+        &json!({"agent": "claude-code", "from": "2026-07-10", "to": "2026-07-10"}),
+    )
+    .unwrap();
+    assert_eq!(first_day["totalInvocations"], 60);
+    let second_day = report(
+        &store,
+        &json!({"agent": "claude-code", "from": "2026-07-11", "to": "2026-07-11"}),
+    )
+    .unwrap();
+    assert_eq!(second_day["totalInvocations"], 60);
+
+    // Second scan is fully idempotent: no writes, no duplicates.
+    let second = scan(&store, &params).unwrap();
+    assert_eq!(second["filesScanned"], 0);
+    assert_eq!(second["filesUnchanged"], 60);
+    assert_eq!(second["invocationsAdded"], 0);
+
+    // A forced re-scan re-finds every invocation but digests suppress them all.
+    let mut refreshed = params.clone();
+    refreshed["forceRefresh"] = json!(true);
+    let third = scan(&store, &refreshed).unwrap();
+    assert_eq!(third["invocationsFound"], 120);
+    assert_eq!(third["invocationsAdded"], 0);
+    assert_eq!(third["invocationsDuplicate"], 120);
+    fs::remove_dir_all(root).unwrap();
+}

@@ -142,7 +142,13 @@ fn summarize_agent_history(
     if def.id == "codex" {
         return Ok(agent_usage_codex::summarize(params, window, warnings).unwrap_or_default());
     }
-    if crate::domain::conversation::source_catalog::usage_adapter_for_agent(def.id).is_none() {
+    // Devin bypasses the per-file adapter catalog: its multi-gigabyte
+    // session store is metered by the dedicated watermark rollup inside
+    // `agent_usage_native`, so it must reach the native pipeline even though
+    // no file adapter is registered for it.
+    if def.id != "devin"
+        && crate::domain::conversation::source_catalog::usage_adapter_for_agent(def.id).is_none()
+    {
         return Ok(HistoryUsageSummary {
             source: Some("native-usage-source-unavailable"),
             skipped: vec![json!({"code": "native_usage_source_unavailable", "agentId": def.id})],

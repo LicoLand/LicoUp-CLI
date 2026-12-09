@@ -72,7 +72,15 @@ impl ProtocolConfig {
                     params,
                     &["reasoningEffort", "reasoning_effort", "variant"],
                 ),
-                mode: text_param(params, &["runtimeMode", "agentMode", "conversationMode"]),
+                mode: text_param(
+                    params,
+                    &[
+                        "permissionMode",
+                        "runtimeMode",
+                        "agentMode",
+                        "conversationMode",
+                    ],
+                ),
                 runtime_agent: text_param(params, &["runtimeAgent", "customAgent"]),
                 allow_all,
             },

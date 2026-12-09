@@ -47,7 +47,7 @@ flowchart TB
 
     subgraph TIER2["【第 2 层】Bridging Contract 桥接协议层 (Contract Layer)"]
         direction LR
-        RPC_DESK["桌面端 JSON-RPC<br/>(licoup.stdio.v1 方法帧)"]:::box
+        RPC_DESK["桌面端 JSON-RPC<br/>(JSON-RPC 2.0 方法帧)"]:::box
         RPC_OBSERVER["双向 Observer 事件流<br/>(实时 Parts · 状态机步进)"]:::box
     end
 
@@ -242,7 +242,7 @@ Conversation 作为一个垂直业务切片，在水平四层中均有明确的�
 
 ### ② 第 2 层：Bridging Contract 桥接协议层（Contract Layer）
 - **通信通道**：
-  - 桌面端：`licoup.stdio.v1` 强类型 JSON-RPC 方法帧；
+  - 桌面端：`JSON-RPC 2.0` 强类型 JSON-RPC 方法帧；
 - **数据穿透保证**：
   - 完整透传 `(Principal + Profile + Event)` 强类型数据载荷；
   - 建立双向 Observer 事件流通道，实时回传后端状态机步进、增量文本与终态证据。

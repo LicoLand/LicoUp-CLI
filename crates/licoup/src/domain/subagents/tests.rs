@@ -385,6 +385,7 @@ struct FixtureHost {
     dynamic_providers: Mutex<BTreeMap<String, ProviderId>>,
     working_directories: Mutex<BTreeMap<String, String>>,
     runtime_session_ids: Mutex<BTreeMap<String, String>>,
+    #[allow(clippy::type_complexity)]
     profiles: Mutex<BTreeMap<String, (Option<String>, Option<String>, Option<String>)>>,
     simulate_profile_failure: AtomicBool,
     simulate_cwd_failure: AtomicBool,

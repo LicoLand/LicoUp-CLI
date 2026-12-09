@@ -76,6 +76,9 @@ pub fn capability_probe(
 /// The result carries the raw protocol failure the engine reported; projecting
 /// it onto the host's normalized execution vocabulary stays with the
 /// composition, because that vocabulary is the host's and not this Agent's.
+// Copilot executions keep the shared adapter entry shape — one executable,
+// one turn request — like the sibling codex and claude-code drivers.
+#[allow(clippy::too_many_arguments)]
 pub fn execute(
     executable: &str,
     params: &Value,

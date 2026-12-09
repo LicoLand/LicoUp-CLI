@@ -36,10 +36,19 @@ impl PersistentConversationRuntime {
                 .filter(|value| valid_turn_handle(value))
                 .ok_or_else(|| stdio_rpc_client_error("invalid_execution_scope"))
         };
-        let key = (
-            required("workflowId")?.to_owned(),
-            required("requestId")?.to_owned(),
-        );
+        // JSON-RPC 2.0 carries no workflow id: the observer key is the
+        // request id string in both positions (legacy key shape). The id is
+        // matched by JSON value equality — strings verbatim, numbers in their
+        // stringified form — never by turn-handle validation, because it is
+        // the observer's own request id, not a conversation handle.
+        let (type_tag, request_key) = match params.get("requestId") {
+            Some(Value::String(text)) if !text.is_empty() && text.len() <= 160 => {
+                ("s", text.clone())
+            }
+            Some(Value::Number(number)) => ("n", number.to_string()),
+            _ => return Err(stdio_rpc_client_error("invalid_execution_scope")),
+        };
+        let key = (type_tag.to_string(), request_key);
         let handle = required("turnHandle")?;
         let conversation_id = required("conversationId")?;
         let membership_id = required("membershipId")?;
@@ -195,6 +204,7 @@ fn execution_state(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn replay_execution<W: Write>(
     writer: &Arc<StdioRpcWriter<W>>,
     request_id: &str,
@@ -387,7 +397,7 @@ mod tests {
         spawn_execution(
             local.clone(),
             "local".into(),
-            "workflow".into(),
+            "s".into(),
             params(&turn, 0),
             runtime,
         )
@@ -396,13 +406,13 @@ mod tests {
         .unwrap();
         let raw_from_replay = frames(&local)
             .iter()
-            .filter_map(|frame| frame.pointer("/event/record"))
+            .filter_map(|frame| frame.pointer("/params/event/record"))
             .filter(|record| record["kind"] == "protocol.synthetic.sent")
             .map(|record| record["rawText"].as_str().unwrap())
             .collect::<String>();
         assert_eq!(raw_from_replay, original);
         let public = Arc::new(StdioRpcWriter::new(Vec::new()));
-        replay_turn(&public, "public", "workflow", &turn, 0).unwrap();
+        replay_turn(&public, "public", "s", &turn, 0).unwrap();
         let public = String::from_utf8(public.lock_for_test().clone()).unwrap();
         assert!(!public.contains("toolArguments"));
         assert!(!public.contains("retained verbatim"));
@@ -483,7 +493,7 @@ mod tests {
         spawn_execution(
             writer.clone(),
             "request".into(),
-            "workflow".into(),
+            "s".into(),
             params(&turn, 0),
             runtime.clone(),
         )
@@ -493,7 +503,7 @@ mod tests {
         let all = frames(&writer);
         let records = all
             .iter()
-            .filter_map(|frame| frame.pointer("/event/record"))
+            .filter_map(|frame| frame.pointer("/params/event/record"))
             .collect::<Vec<_>>();
         assert_eq!(records.len(), 3);
         assert_eq!(records[0]["kind"], "request");
@@ -514,7 +524,7 @@ mod tests {
         spawn_execution(
             resumed.clone(),
             "reconnect".into(),
-            "workflow".into(),
+            "s".into(),
             params(&turn, 3),
             runtime,
         )
@@ -523,7 +533,10 @@ mod tests {
         .unwrap();
         let resumed = frames(&resumed);
         assert_eq!(resumed.len(), 2);
-        assert_eq!(resumed[0]["event"]["event"], "agent.execution.ready");
+        assert_eq!(
+            resumed[0]["params"]["event"]["event"],
+            "agent.execution.ready"
+        );
         assert_eq!(resumed[1]["result"]["cursor"], 3);
     }
 
@@ -541,7 +554,7 @@ mod tests {
         spawn_execution(
             local.clone(),
             "local".into(),
-            "workflow".into(),
+            "s".into(),
             params(&turn, 0),
             runtime,
         )
@@ -554,7 +567,7 @@ mod tests {
                 .contains("synthetic unpublished full raw text")
         );
         let public = Arc::new(StdioRpcWriter::new(Vec::new()));
-        replay_turn(&public, "public", "workflow", &turn, 0).unwrap();
+        replay_turn(&public, "public", "s", &turn, 0).unwrap();
         assert!(
             String::from_utf8(public.lock_for_test().clone())
                 .unwrap()
@@ -578,7 +591,7 @@ mod tests {
         spawn_execution(
             writer.clone(),
             "read".into(),
-            "workflow".into(),
+            "s".into(),
             params(&turn, 0),
             runtime,
         )
@@ -612,13 +625,16 @@ mod tests {
             .update_dispatch(&scope.dispatch_id, DispatchState::Completed, None, None)
             .unwrap();
         let writer = Arc::new(StdioRpcWriter::new(Vec::new()));
-        spawn_execution(writer.clone(),"historical".into(),"workflow".into(),json!({
+        spawn_execution(writer.clone(),"historical".into(),"s".into(),json!({
             "turnHandle":scope.dispatch_id,"conversationId":scope.conversation_id,"membershipId":scope.membership_id,
         }),runtime).unwrap().join().unwrap();
         let frames = frames(&writer);
         assert_eq!(frames.len(), 2);
-        assert_eq!(frames[0]["event"]["event"], "agent.execution.ready");
-        assert_eq!(frames[0]["event"]["cursor"], 0);
+        assert_eq!(
+            frames[0]["params"]["event"]["event"],
+            "agent.execution.ready"
+        );
+        assert_eq!(frames[0]["params"]["event"]["cursor"], 0);
         assert_eq!(frames[1]["result"]["status"], "completed");
         assert_eq!(frames[1]["result"]["terminalPayloadAvailable"], false);
     }
@@ -635,7 +651,7 @@ mod tests {
         write_execution_record(
             &writer,
             "read",
-            "workflow",
+            "s",
             &turn.scope,
             licoup_conversation::store::ExecutionRecord {
                 id: "synthetic:2".into(),
@@ -651,13 +667,17 @@ mod tests {
         assert!(frames.len() > 1);
         let joined = frames
             .iter()
-            .map(|frame| frame["event"]["record"]["rawText"].as_str().unwrap())
+            .map(|frame| {
+                frame["params"]["event"]["record"]["rawText"]
+                    .as_str()
+                    .unwrap()
+            })
             .collect::<String>();
         assert_eq!(joined, raw);
         for (index, frame) in frames.iter().enumerate() {
-            assert_eq!(frame["event"]["partIndex"], index);
-            assert_eq!(frame["event"]["partCount"], frames.len());
-            assert_eq!(frame["event"]["record"]["cursor"], 2);
+            assert_eq!(frame["params"]["event"]["partIndex"], index);
+            assert_eq!(frame["params"]["event"]["partCount"], frames.len());
+            assert_eq!(frame["params"]["event"]["record"]["cursor"], 2);
         }
     }
 
@@ -694,20 +714,14 @@ mod tests {
             tx,
             disconnected: disconnected.clone(),
         }));
-        let worker = spawn_execution(
-            writer,
-            "live".into(),
-            "workflow".into(),
-            params(&turn, 0),
-            runtime,
-        )
-        .unwrap();
+        let worker =
+            spawn_execution(writer, "live".into(), "s".into(), params(&turn, 0), runtime).unwrap();
         assert_eq!(
-            rx.recv_timeout(Duration::from_secs(5)).unwrap()["event"]["record"]["kind"],
+            rx.recv_timeout(Duration::from_secs(5)).unwrap()["params"]["event"]["record"]["kind"],
             "request"
         );
         let ready = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(ready["event"]["observationAvailable"], true);
+        assert_eq!(ready["params"]["event"]["observationAvailable"], true);
         assert!(!worker.is_finished());
         assert!(rx.try_recv().is_err());
         let raw_observer = PersistentConversationRuntime::raw_execution_observer(&turn);
@@ -718,11 +732,11 @@ mod tests {
         );
         let raw_frame = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(
-            raw_frame["event"]["record"]["kind"],
+            raw_frame["params"]["event"]["record"]["kind"],
             "protocol.synthetic.received"
         );
         assert_eq!(
-            raw_frame["event"]["record"]["rawText"],
+            raw_frame["params"]["event"]["record"]["rawText"],
             "unprojected original tool arguments"
         );
         assert_eq!(turn.state.lock().unwrap().high_water, 0);
@@ -730,7 +744,7 @@ mod tests {
         PersistentConversationRuntime::record_event(&turn,json!({"event":licoup_conversation::projection::USER_MESSAGE_EVENT_KIND,"payload":{"text":"synthetic follow up","extra":["original metadata"]}})).unwrap();
         let speech = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(
-            speech["event"]["record"]["rawText"]
+            speech["params"]["event"]["record"]["rawText"]
                 .as_str()
                 .unwrap()
                 .contains("original metadata")
@@ -742,10 +756,12 @@ mod tests {
         )
         .unwrap();
         assert!(
-            rx.recv_timeout(Duration::from_secs(5)).unwrap()["event"]["record"]["cursor"]
+            rx.recv_timeout(Duration::from_secs(5)).unwrap()["params"]["event"]["record"]["cursor"]
                 .as_u64()
                 .unwrap()
-                > speech["event"]["record"]["cursor"].as_u64().unwrap()
+                > speech["params"]["event"]["record"]["cursor"]
+                    .as_u64()
+                    .unwrap()
         );
         disconnected.store(true, Ordering::Release);
         PersistentConversationRuntime::record_event(
@@ -778,7 +794,7 @@ mod tests {
                 spawn_execution(
                     Arc::new(StdioRpcWriter::new(Vec::new())),
                     "invalid".into(),
-                    "workflow".into(),
+                    "s".into(),
                     request,
                     runtime.clone()
                 )
@@ -804,25 +820,23 @@ mod tests {
             let worker = spawn_execution(
                 writer,
                 request_id.clone(),
-                "workflow".into(),
+                "s".into(),
                 params(&turn, 0),
                 runtime.clone(),
             )
             .unwrap();
             assert_eq!(
-                rx.recv_timeout(Duration::from_secs(5)).unwrap()["event"]["record"]["kind"],
+                rx.recv_timeout(Duration::from_secs(5)).unwrap()["params"]["event"]["record"]["kind"],
                 "request"
             );
             assert_eq!(
-                rx.recv_timeout(Duration::from_secs(5)).unwrap()["event"]["event"],
+                rx.recv_timeout(Duration::from_secs(5)).unwrap()["params"]["event"]["event"],
                 "agent.execution.ready"
             );
             let mut detach = params(&turn, 0);
             detach["requestId"] = json!(request_id);
-            detach["workflowId"] = json!("workflow");
             assert_eq!(runtime.detach_execution(&detach).unwrap()["detached"], true);
             let terminal = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-            assert_eq!(terminal["kind"], "terminal");
             assert_eq!(terminal["result"]["detached"], true);
             assert_eq!(terminal["result"]["status"], "accepted");
             assert_eq!(terminal["result"]["observationAvailable"], false);
@@ -856,7 +870,7 @@ mod tests {
             let worker = spawn_execution(
                 writer,
                 request_id.into(),
-                "workflow".into(),
+                "s".into(),
                 params(&turn, 0),
                 runtime.clone(),
             )
@@ -867,7 +881,6 @@ mod tests {
         }
         let mut detach = params(&turn, 0);
         detach["requestId"] = json!("first");
-        detach["workflowId"] = json!("workflow");
         let mut wrong = detach.clone();
         wrong["membershipId"] = json!("another-member");
         assert!(runtime.detach_execution(&wrong).is_err());
@@ -886,13 +899,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            observers[0].1.recv_timeout(Duration::from_secs(5)).unwrap()["event"]["record"]["kind"],
+            observers[0].1.recv_timeout(Duration::from_secs(5)).unwrap()["params"]["event"]["record"]
+                ["kind"],
             "runtime"
         );
         finish(&turn);
         let (second, rx) = observers.remove(0);
         assert_eq!(
-            rx.recv_timeout(Duration::from_secs(5)).unwrap()["event"]["record"]["kind"],
+            rx.recv_timeout(Duration::from_secs(5)).unwrap()["params"]["event"]["record"]["kind"],
             "terminal"
         );
         assert_eq!(

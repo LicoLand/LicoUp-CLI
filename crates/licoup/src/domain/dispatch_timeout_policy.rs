@@ -60,6 +60,9 @@ pub fn timeout_unbounded(params: &Value) -> bool {
 
 /// Resolve the turn deadline. `timeoutMs` 0 or omission uses the writable
 /// policy unless the caller set the unbounded override.
+// The composed port answers a unit error matching the adapter SDK registry
+// convention; each caller maps it to its field code.
+#[allow(clippy::result_unit_err)]
 pub fn resolve_dispatch_timeout(params: &Value) -> Result<u64, ()> {
     if timeout_unbounded(params) {
         return Ok(0);
@@ -176,11 +179,8 @@ fn text_param(params: &Value, keys: &[&str]) -> Option<String> {
 }
 
 fn redacted_store_error(error: &str) -> String {
-    if error.contains("unsupported") || error.contains("mismatch") {
-        "timeout_policy_unavailable".to_owned()
-    } else {
-        "timeout_policy_unavailable".to_owned()
-    }
+    let _ = error;
+    "timeout_policy_unavailable".to_owned()
 }
 
 #[cfg(test)]

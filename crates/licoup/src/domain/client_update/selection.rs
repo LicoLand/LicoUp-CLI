@@ -15,7 +15,7 @@ use super::{
 };
 
 pub(super) fn verify_update_selection(params: &Value) -> Result<VerifiedManifest> {
-    let running_track = crate::domain::client_state_migration::ReleaseTrack::running()?;
+    let running_track = crate::domain::product_identity::ReleaseTrack::running()?;
     let target_track = target_release_track(params)?;
     let current_version = product_version(params)?;
     let target_id = selected_target_id(params)?;
@@ -69,19 +69,8 @@ pub(super) fn verify_update_selection(params: &Value) -> Result<VerifiedManifest
         &manifest,
         &current_version,
         &target_id,
-        target_track == crate::domain::client_state_migration::ReleaseTrack::Stable,
+        target_track == crate::domain::product_identity::ReleaseTrack::Stable,
     )?;
-    for release in manifest
-        .get("releases")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        validate_migration_frontier_structure(release.get("migrationFrontier"))?;
-    }
-    if let Some(selected) = selected_release.as_ref() {
-        validate_candidate_frontier(selected.release.get("migrationFrontier"))?;
-    }
     let verified = VerifiedManifest::from_selection(
         running_track.as_str().to_owned(),
         target_track.as_str().to_owned(),
@@ -105,78 +94,6 @@ pub(super) fn verify_update_selection(params: &Value) -> Result<VerifiedManifest
     Ok(verified)
 }
 
-fn validate_migration_frontier_structure(value: Option<&Value>) -> Result<()> {
-    let value = value.ok_or_else(|| anyhow!("client update migrationFrontier is required"))?;
-    ensure_exact_object_keys(
-        value,
-        &["frontierId", "domains"],
-        "client update migration frontier contract is not closed",
-    )?;
-    let frontier_id = value
-        .get("frontierId")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| anyhow!("client update migration frontierId is required"))?;
-    super::params::validate_public_identifier(frontier_id, "client update migration frontierId")?;
-    let domains = value
-        .get("domains")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("client update migration frontier domains are required"))?;
-    ensure!(
-        !domains.is_empty(),
-        "client update migration frontier domains are required"
-    );
-    let mut domain_ids = std::collections::BTreeSet::new();
-    for domain in domains {
-        ensure_exact_object_keys(
-            domain,
-            &["domainId", "targetSchemaVersion", "requiredStepIds"],
-            "client update migration frontier domain contract is not closed",
-        )?;
-        let domain_id = domain
-            .get("domainId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| anyhow!("client update migration frontier domainId is required"))?;
-        super::params::validate_public_identifier(
-            domain_id,
-            "client update migration frontier domainId",
-        )?;
-        ensure!(
-            domain_ids.insert(domain_id),
-            "client update migration frontier contains a duplicate domainId"
-        );
-        ensure!(
-            domain
-                .get("targetSchemaVersion")
-                .and_then(Value::as_u64)
-                .is_some_and(|version| version > 0 && version <= u32::MAX as u64),
-            "client update migration frontier targetSchemaVersion is invalid"
-        );
-        let step_ids = domain
-            .get("requiredStepIds")
-            .and_then(Value::as_array)
-            .ok_or_else(|| {
-                anyhow!("client update migration frontier requiredStepIds are required")
-            })?;
-        let mut seen_steps = std::collections::BTreeSet::new();
-        for step_id in step_ids {
-            let step_id = step_id.as_str().ok_or_else(|| {
-                anyhow!("client update migration frontier requiredStepId is invalid")
-            })?;
-            super::params::validate_public_identifier(
-                step_id,
-                "client update migration frontier requiredStepId",
-            )?;
-            ensure!(
-                seen_steps.insert(step_id),
-                "client update migration frontier contains a duplicate requiredStepId"
-            );
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn ensure_exact_object_keys(
     value: &Value,
     expected: &[&str],
@@ -187,58 +104,6 @@ pub(super) fn ensure_exact_object_keys(
         object.len() == expected.len() && expected.iter().all(|field| object.contains_key(*field)),
         message
     );
-    Ok(())
-}
-
-fn validate_candidate_frontier(value: Option<&Value>) -> Result<()> {
-    let value = value.ok_or_else(|| anyhow!("client update migrationFrontier is required"))?;
-    let embedded = crate::domain::client_state_migration::frontier_projection()?;
-    let candidate_domains = value
-        .get("domains")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("client update migration frontier domains are required"))?;
-    let candidate_by_id = candidate_domains
-        .iter()
-        .filter_map(|domain| {
-            domain
-                .get("domainId")
-                .and_then(Value::as_str)
-                .map(|domain_id| (domain_id, domain))
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
-    for current in embedded
-        .get("domains")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let domain_id = current["domainId"]
-            .as_str()
-            .ok_or_else(|| anyhow!("embedded migration frontier is invalid"))?;
-        let candidate = candidate_by_id
-            .get(domain_id)
-            .ok_or_else(|| anyhow!("client update migration frontier removes a current domain"))?;
-        let current_version = current["targetSchemaVersion"]
-            .as_u64()
-            .ok_or_else(|| anyhow!("embedded migration frontier is invalid"))?;
-        let candidate_version = candidate["targetSchemaVersion"].as_u64().ok_or_else(|| {
-            anyhow!("client update migration frontier targetSchemaVersion is invalid")
-        })?;
-        ensure!(
-            candidate_version >= current_version,
-            "client update migration frontier regresses a current domain"
-        );
-        let current_steps = current["requiredStepIds"]
-            .as_array()
-            .ok_or_else(|| anyhow!("embedded migration frontier is invalid"))?;
-        let candidate_steps = candidate["requiredStepIds"].as_array().ok_or_else(|| {
-            anyhow!("client update migration frontier requiredStepIds are required")
-        })?;
-        ensure!(
-            candidate_steps.starts_with(current_steps),
-            "client update migration frontier rewrites current migration history"
-        );
-    }
     Ok(())
 }
 

@@ -648,24 +648,37 @@ mod tests {
             ]
         );
 
-        crate::install_test_environment_ports();
-        let params = json!({
-            "agent": "lico-agent",
-            "root": sessions,
-            "stateRoot": dir.join("state"),
-            "now": OffsetDateTime::now_utc().format(&Rfc3339).unwrap(),
-            "forceRefresh": true,
-        });
-        for _ in 0..2 {
-            let report = licoup::domain::agent_usage::scan(&params).unwrap();
-            assert_eq!(report["summary"]["promptTokens"], 24);
-            assert_eq!(report["summary"]["completionTokens"], 6);
-            assert_eq!(report["summary"]["totalTokens"], 30);
-            assert_eq!(report["agents"][0]["history"]["cachedInputTokens"], 8);
-            let sources = &report["agents"][0]["history"]["tokenSourceBreakdown"];
-            assert_eq!(sources["explicitRecords"], 2);
-            assert_eq!(sources["estimatedTotalTokens"], 0);
-        }
+        // Each identical call persisted its own usage record exactly once: the
+        // two records carry the same per-call counts instead of one cumulative
+        // total or an estimated duplicate.
+        let usage_records = records
+            .iter()
+            .filter(|record| record["type"] == "usage.record")
+            .collect::<Vec<_>>();
+        assert_eq!(usage_records.len(), 2);
+        let prompt_tokens: u64 = usage_records
+            .iter()
+            .map(|record| record["usage"]["promptTokens"].as_u64().unwrap_or_default())
+            .sum();
+        let completion_tokens: u64 = usage_records
+            .iter()
+            .map(|record| {
+                record["usage"]["completionTokens"]
+                    .as_u64()
+                    .unwrap_or_default()
+            })
+            .sum();
+        let cached_tokens: u64 = usage_records
+            .iter()
+            .map(|record| {
+                record["usage"]["cachedInputTokens"]
+                    .as_u64()
+                    .unwrap_or_default()
+            })
+            .sum();
+        assert_eq!(prompt_tokens, 24);
+        assert_eq!(completion_tokens, 6);
+        assert_eq!(cached_tokens, 8);
         let _ = std::fs::remove_dir_all(dir);
     }
 

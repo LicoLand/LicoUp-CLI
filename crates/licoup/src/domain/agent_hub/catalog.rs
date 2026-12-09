@@ -118,6 +118,7 @@ fn member_facts(params: &Value, members: &[AgentCatalogEntry]) -> Vec<DiscoveryF
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn project_member_card(
     entry: &AgentCatalogEntry,
     warehouse: &recipes::Warehouse,
@@ -351,6 +352,7 @@ fn registry_card(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn card_json(
     id: &str,
     label: &str,

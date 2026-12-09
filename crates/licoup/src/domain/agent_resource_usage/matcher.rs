@@ -31,9 +31,7 @@ where
     let mut sum = 0u64;
     let mut saw_value = false;
     for value in values {
-        let Some(value) = value else {
-            return None;
-        };
+        let value = value?;
         saw_value = true;
         sum = sum.saturating_add(value);
     }

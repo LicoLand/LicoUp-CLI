@@ -89,6 +89,12 @@ pub struct PtyOutputParser {
     output: String,
 }
 
+impl Default for PtyOutputParser {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PtyOutputParser {
     /// A parser for one turn's stdout, holding no state between turns.
     pub fn new() -> Self {

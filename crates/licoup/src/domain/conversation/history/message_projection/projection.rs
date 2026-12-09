@@ -55,6 +55,7 @@ pub(in crate::domain::conversation::history) fn plain_history_message(
     Some(message)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::domain::conversation::history) fn structured_history_message(
     adapter: HistoryAdapter,
     path: &Path,

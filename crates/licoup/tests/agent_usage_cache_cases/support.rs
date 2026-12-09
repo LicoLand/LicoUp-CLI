@@ -5,7 +5,7 @@ pub(super) use rusqlite::Connection as SqliteConnection;
 pub(super) use serde_json::{Value, json};
 pub(super) use std::fs;
 pub(super) use std::io::Write;
-pub(super) use std::path::PathBuf;
+pub(super) use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(super) fn find_explicit_usage(value: &Value) -> Option<&Value> {
@@ -47,7 +47,7 @@ fn collect_explicit_usages<'a>(value: &'a Value, usages: &mut Vec<&'a Value>) {
     }
 }
 
-pub(super) fn scan_params(history_root: &PathBuf, state_root: &PathBuf) -> Value {
+pub(super) fn scan_params(history_root: &Path, state_root: &Path) -> Value {
     json!({
         "agent": "codex",
         "root": history_root.to_string_lossy(),

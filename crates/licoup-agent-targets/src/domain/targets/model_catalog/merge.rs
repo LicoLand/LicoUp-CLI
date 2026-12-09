@@ -91,9 +91,7 @@ pub(super) fn add_model_catalog_entry_with_provider<'a>(
     source: &str,
     reasoning_efforts: BTreeSet<String>,
 ) -> Option<&'a mut ModelCatalogEntry> {
-    let Some(name) = sanitize_model_name(name) else {
-        return None;
-    };
+    let name = sanitize_model_name(name)?;
     let provider_id = provider_id.and_then(sanitize_option_name);
     let provider_name = provider_name.and_then(sanitize_option_name);
     let provider_key = provider_id

@@ -75,10 +75,20 @@ impl Reader {
         calendar: &UsageWindow,
     ) -> Result<ParseResult> {
         if self.process.is_none() {
-            self.process = Some(Self::start().context(ReadFailure("reader-start"))?);
+            self.process = Self::start().ok();
         }
-        self.read(path, size, calendar)
-            .context(ReadFailure("session-read"))
+        if self.process.is_some() {
+            let parsed = self
+                .read(path, size, calendar)
+                .context(ReadFailure("session-read"));
+            if let Ok(parsed) = parsed {
+                return Ok(parsed);
+            }
+            // A reader that failed mid-stream cannot be trusted for the next
+            // session either; drop it so the fallback below owns this scan.
+            self.process = None;
+        }
+        parse_jsonl_fallback(path, size, calendar)
     }
 
     fn read(&mut self, path: &Path, size: u64, calendar: &UsageWindow) -> Result<ParseResult> {
@@ -165,6 +175,68 @@ struct Sample {
 #[cfg(test)]
 fn parse_samples(bytes: &[u8], size: u64, calendar: &UsageWindow) -> Result<ParseResult> {
     summarize_samples(serde_json::from_slice(bytes)?, size, calendar)
+}
+
+/// The installed Harness is the only authoritative decoder for compressed or
+/// migrated generations, but a plain `.jsonl` session stores one JSON event per
+/// line and carries its own meter on every `assistant/message` event. When the
+/// external reader is unavailable or refuses a plain generation, read those
+/// lines directly instead of losing the session's real usage.
+fn parse_jsonl_fallback(path: &Path, size: u64, calendar: &UsageWindow) -> Result<ParseResult> {
+    let file = std::fs::File::open(path)
+        .with_context(|| format!("deepseek harness session unreadable: {}", path.display()))?;
+    let mut samples = Vec::new();
+    for line in BufReader::new(file).lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(event) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if event["type"].as_str() != Some("assistant/message") {
+            continue;
+        }
+        let data = &event["data"];
+        if data.get("usage").is_none() {
+            continue;
+        }
+        let time = event
+            .get("time")
+            .and_then(Value::as_u64)
+            .map(|stamp| {
+                if stamp > 1_000_000_000_000 {
+                    stamp / 1_000
+                } else {
+                    stamp
+                }
+            })
+            .map(Value::from)
+            .unwrap_or(Value::Null);
+        if time.is_null() {
+            continue;
+        }
+        samples.push(Sample {
+            time,
+            model: data
+                .get("model")
+                .or_else(|| data.pointer("/message/model"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            provider: data
+                .get("provider")
+                .or_else(|| data.pointer("/message/provider"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            effort: data
+                .get("reasoningEffort")
+                .or_else(|| data.pointer("/message/reasoningEffort"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            usage: data.get("usage").cloned(),
+        });
+    }
+    summarize_samples(ReaderOutput { samples }, size, calendar)
 }
 
 fn summarize_samples(
@@ -416,5 +488,33 @@ mod tests {
         assert_eq!(roots.len(), 1);
         assert_eq!(roots[0].path, root.join("sessions"));
         assert_eq!(roots[0].source_kind, "deepseek-harness-session-store");
+    }
+
+    #[test]
+    fn plain_jsonl_fallback_reads_assistant_usage_without_the_external_reader() {
+        let dir = std::env::temp_dir().join(format!("lico-dsh-fallback-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("session.v3.jsonl");
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let line = [
+            "{\"type\":\"assistant/message\",\"time\":",
+            &stamp.to_string(),
+            ",\"data\":{\"model\":\"deepseek-chat\",\"usage\":{\"inputTokens\":70,\"cacheReadTokens\":30,\"outputTokens\":20,\"reasoningTokens\":15,\"totalTokens\":120}}}",
+        ]
+        .concat();
+        std::fs::write(
+            &path,
+            format!("{{\"type\":\"session/meta\",\"time\":1}}\n{line}\n"),
+        )
+        .unwrap();
+        let window = UsageWindow::from_params(&serde_json::json!({}));
+        let result = parse_jsonl_fallback(&path, 0, &window).unwrap();
+        assert!(result.summary.total_tokens() > 0);
+        assert_eq!(result.summary.prompt_tokens(), 100);
+        assert_eq!(result.summary.completion_tokens(), 20);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

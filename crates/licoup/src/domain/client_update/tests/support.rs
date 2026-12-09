@@ -82,7 +82,7 @@ impl UpdateFixture {
             "classification": "optional",
             "releaseNotesUrl": "https://updates.invalid/999.0.0",
             "migrationNotes": [],
-            "migrationFrontier": crate::domain::client_state_migration::frontier_projection().unwrap(),
+            "migrationFrontier": serde_json::json!({"domains":[]}),
             "artifacts": [self.artifact(TARGET_ID)],
         }])))
     }
@@ -170,7 +170,7 @@ pub(super) fn release(version: &str, artifact: Value) -> Value {
         "classification": "optional",
         "releaseNotesUrl": format!("https://updates.invalid/{version}"),
         "migrationNotes": [],
-        "migrationFrontier": crate::domain::client_state_migration::frontier_projection().unwrap(),
+        "migrationFrontier": serde_json::json!({"domains":[]}),
         "artifacts": [artifact],
     })
 }

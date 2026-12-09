@@ -225,14 +225,6 @@ pub fn target_defs() -> Vec<TargetDef> {
             ],
         },
         TargetDef {
-            id: "cursor",
-            label: "Cursor CLI",
-            kind: "desktop-agent",
-            config_hint: "Cursor runtime configuration and desktop history",
-            binary_names: &["cursor-agent", "cursor"],
-            process_names: &["cursor-agent.exe", "cursor-agent", "cursor.exe", "cursor"],
-        },
-        TargetDef {
             id: "hermes",
             label: "Hermes Agent CLI",
             kind: "vm-cli",
@@ -281,18 +273,6 @@ pub fn target_defs() -> Vec<TargetDef> {
             process_names: &["dsh.exe", "dsh"],
         },
         TargetDef {
-            id: "lico-agent",
-            label: "Lico Agent CLI",
-            kind: "cli",
-            config_hint: "LicoUp first-party Agent sessions",
-            // The runtime is the running `licoup` executable re-exec'd with
-            // argv[1] = `lico-agent`: availability comes from
-            // `std::env::current_exe()`, and no separate `lico-agent` binary
-            // or process image name ever exists to scan for.
-            binary_names: &[],
-            process_names: &[],
-        },
-        TargetDef {
             id: "workbuddy",
             label: "WorkBuddy Desktop",
             kind: "desktop-agent",
@@ -324,6 +304,22 @@ pub fn target_defs() -> Vec<TargetDef> {
             binary_names: &["trae-cli"],
             process_names: &["trae-cli"],
         },
+        TargetDef {
+            id: "devin",
+            label: "Devin Desktop",
+            kind: "desktop-agent",
+            config_hint: "Devin desktop application data and CLI sessions",
+            binary_names: &["devin"],
+            process_names: &["devin", "Devin"],
+        },
+        TargetDef {
+            id: "factory",
+            label: "Factory Desktop",
+            kind: "desktop-agent",
+            config_hint: "Factory desktop application data and Droid CLI sessions",
+            binary_names: &["droid", "factory"],
+            process_names: &["droid.exe", "droid", "Factory.exe", "Factory"],
+        },
     ]
 }
 
@@ -353,6 +349,10 @@ pub fn normalize_target(value: &str) -> String {
         "workbuddy-cli" | "workbuddy_cli" => "codebuddy".to_string(),
         "trae_work" | "traework" => "trae-work".to_string(),
         "trae-cli" | "trae_cli" | "trae_agent" => "trae-agent".to_string(),
+        "droid" | "factory-droid" | "factory_droid" | "factory-cli" | "factory_cli" => {
+            "factory".to_string()
+        }
+        "devin-ai" | "devin_ai" | "devin-cli" | "devin_cli" => "devin".to_string(),
         other => other.to_string(),
     }
 }

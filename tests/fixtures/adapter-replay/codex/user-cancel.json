@@ -87,13 +87,13 @@
         {
           "effect": "protocol",
           "fail": {
-            "error": "codex_turn_not_completed",
+            "error": "codex_turn_cancelled",
             "message": "Codex interrupted the requested turn.",
             "sessionId": "synthetic-session",
             "stage": "turn/completed",
             "threadId": "synthetic-session",
             "turnId": "synthetic-turn",
-            "turnStatus": "interrupted",
+            "turnStatus": "cancelled",
             "userInteractionRequired": false
           }
         }

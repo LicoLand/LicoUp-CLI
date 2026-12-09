@@ -20,6 +20,12 @@ pub(super) fn usage_roots(adapter: HistoryAdapter, roots: Vec<HistoryRoot>) -> V
     roots
         .into_iter()
         .filter_map(|mut root| {
+            if adapter == HistoryAdapter::Hermes
+                && root.source_kind == "hermes-home"
+                && root.path.file_name().and_then(|value| value.to_str()) != Some("sessions")
+            {
+                root.path = root.path.join("sessions");
+            }
             if adapter == HistoryAdapter::Antigravity
                 && matches!(
                     root.source_kind.as_str(),
@@ -69,6 +75,9 @@ pub(super) fn is_usage_source(adapter: HistoryAdapter, path: &Path, source_kind:
         }
         HistoryAdapter::Copilot if source_kind.starts_with("vscode-copilot-") => {
             matches!(file_name.as_str(), "state.vscdb" | "store.db")
+        }
+        HistoryAdapter::Factory if source_kind == "factory-session-store" => {
+            file_name.ends_with(".settings.json")
         }
         HistoryAdapter::Pi if source_kind == "pi-session-store" => is_append_format(path),
         HistoryAdapter::LicoAgent if source_kind == "lico-agent-session-store" => {

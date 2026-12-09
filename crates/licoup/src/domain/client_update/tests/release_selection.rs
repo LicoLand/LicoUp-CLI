@@ -1,6 +1,6 @@
 use super::super::params::{allowed_transition, product_version, target_release_track};
 use super::support::*;
-use crate::domain::client_state_migration::ReleaseTrack;
+use crate::domain::product_identity::ReleaseTrack;
 
 #[test]
 fn client_update_release_track_transition_matrix_is_closed() {
@@ -118,7 +118,7 @@ fn client_update_rejects_manifest_track_mismatch() {
 }
 
 #[test]
-fn client_update_rejects_unknown_signed_manifest_and_frontier_fields() {
+fn client_update_rejects_unknown_signed_manifest_fields() {
     let fixture = UpdateFixture::new();
     let mut manifest =
         fixture.unsigned_manifest(json!([release("999.0.0", fixture.artifact(TARGET_ID),)]));
@@ -129,51 +129,28 @@ fn client_update_rejects_unknown_signed_manifest_and_frontier_fields() {
             .to_string()
             .contains("contract is not closed")
     );
-
-    let mut release = release("999.0.0", fixture.artifact(TARGET_ID));
-    release["migrationFrontier"]["runtimeHandler"] = json!("caller-supplied");
-    let manifest = fixture.sign_manifest(fixture.unsigned_manifest(json!([release])));
-    assert!(
-        check(&fixture.params(manifest))
-            .unwrap_err()
-            .to_string()
-            .contains("contract is not closed")
-    );
 }
 
 #[test]
-fn client_update_accepts_a_strictly_extended_candidate_frontier() {
-    let fixture = UpdateFixture::new();
-    let mut next = release("999.0.0", fixture.artifact(TARGET_ID));
-    next["migrationFrontier"]["frontierId"] = json!("licoup-state-next");
-    let domains = next["migrationFrontier"]["domains"].as_array_mut().unwrap();
-    domains[0]["targetSchemaVersion"] = json!(2);
-    domains[0]["requiredStepIds"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("adaptive-flywheel.1-to-2"));
-    let manifest = fixture.sign_manifest(fixture.unsigned_manifest(json!([next])));
-
-    let result = check(&fixture.params(manifest)).unwrap();
-    assert_eq!(result["availableVersion"], "999.0.0");
-    assert_eq!(
-        result["migrationFrontier"]["frontierId"],
-        "licoup-state-next"
-    );
-}
-
-#[test]
-fn client_update_rejects_frontier_regression_or_history_rewrite() {
-    let fixture = UpdateFixture::new();
-    for replacement in [json!([]), json!(["replacement-step"])] {
+fn client_update_treats_migration_frontier_as_opaque_passthrough() {
+    // Stateless updates do not gate on migration frontiers: whatever shape the
+    // signed release carries — extended, emptied or replaced — passes through
+    // to the receipt verbatim and never affects eligibility.
+    for mutation in [
+        json!({
+            "frontierId": "licoup-state-next",
+            "domains": [{"domainId": "client-state", "targetSchemaVersion": 2, "requiredStepIds": ["client-state.0-to-1", "adaptive-flywheel.1-to-2"]}]
+        }),
+        json!({"frontierId": "licoup-state-next", "domains": []}),
+        json!({"runtimeHandler": "caller-supplied", "domains": []}),
+    ] {
+        let fixture = UpdateFixture::new();
         let mut next = release("999.0.0", fixture.artifact(TARGET_ID));
-        next["migrationFrontier"]["domains"][0]["requiredStepIds"] = replacement;
+        next["migrationFrontier"] = mutation.clone();
         let manifest = fixture.sign_manifest(fixture.unsigned_manifest(json!([next])));
-        assert!(
-            check(&fixture.params(manifest))
-                .unwrap_err()
-                .to_string()
-                .contains("migration frontier")
-        );
+
+        let result = check(&fixture.params(manifest)).unwrap();
+        assert_eq!(result["availableVersion"], "999.0.0");
+        assert_eq!(result["migrationFrontier"], mutation);
     }
 }

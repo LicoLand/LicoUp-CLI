@@ -23,6 +23,7 @@ fn install_params(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn local_deployment_params(
     request_origin: Option<&str>,
     selected_feature_ids: Option<&str>,

@@ -13,7 +13,7 @@ fn explicit_state_roots_isolate_model_registry_for_fresh_and_retained_usage() {
         json!({"timestamp":"2026-07-10T10:00:00Z","type":"turn_context","payload":{"turn_id":"synthetic-turn","model":"scoped-selector","effort":"high"}}).to_string(),
         token_event("2026-07-10T10:00:01Z", (6, 2, 4), (6, 2, 4)),
     ].join("\n") + "\n").unwrap();
-    let write_catalog = |root: &PathBuf, id: &str| {
+    let write_catalog = |root: &Path, id: &str| {
         fs::create_dir_all(root.join("model-registry")).unwrap();
         fs::write(
             root.join("model-registry/catalog.json"),

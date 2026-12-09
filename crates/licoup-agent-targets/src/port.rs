@@ -193,12 +193,10 @@ pub mod fixtures {
         ("opencode", "opencode-serve-http-v1", 3),
         ("copilot", "copilot-acp-v1-stdio-ndjson", 0),
         ("kilo-code", "kilo-code-serve-http-v1", 0),
-        ("cursor", "cursor-agent-cli-v1", 3),
         ("hermes", "hermes-acp-stdio-jsonrpc", 0),
         ("kimi-code", "kimi-code-acp-v1-stdio-ndjson", 3),
         ("pi", "pi-rpc-stdio-jsonl", 0),
         ("deepseek-harness", "deepseek-harness-sdk-stdio-jsonrpc", 0),
-        ("lico-agent", "lico-agent-rpc-stdio-jsonl", 0),
     ];
 
     fn profile(agent_id: &str) -> Option<RuntimeDriverFacts> {

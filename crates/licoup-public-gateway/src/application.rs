@@ -50,7 +50,7 @@ impl CliClient {
         let binary = std::env::var_os("LICOUP_CLI_BINARY")
             .ok_or_else(|| anyhow!("mcp_cli_binary_required"))?;
         let mut child = Command::new(binary)
-            .args(["rpc", "stdio"])
+            .args(["serve", "--stdio"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -82,8 +82,7 @@ impl CliClient {
         serde_json::to_writer(
             &mut *input,
             &json!({
-                "protocol":"licoup.stdio.v1", "id":id,
-                "workflowId":"mcp-service", "method":"execute", "args":args
+                "jsonrpc":"2.0", "id":id, "method":"cli.execute", "params":{"args":args}
             }),
         )?;
         input.write_all(b"\n")?;
@@ -97,17 +96,14 @@ impl CliClient {
             return Err(anyhow!("mcp_cli_response_invalid"));
         }
         let frame: Value = serde_json::from_slice(&bytes)?;
-        if frame["protocol"] != "licoup.stdio.v1"
-            || frame["id"] != id
-            || frame["workflowId"] != "mcp-service"
-        {
+        if frame["jsonrpc"] != "2.0" || frame["id"] != id {
             return Err(anyhow!("mcp_cli_response_invalid"));
         }
-        if frame["ok"] != true {
+        if frame.get("error").is_some() {
             return Err(anyhow!("mcp_cli_request_failed"));
         }
         frame
-            .get("result")
+            .pointer("/result/json")
             .cloned()
             .ok_or_else(|| anyhow!("mcp_cli_response_invalid"))
     }

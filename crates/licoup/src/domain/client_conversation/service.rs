@@ -214,8 +214,29 @@ impl ConversationService {
         };
         let drain = continuity
             .after_runtime_settlement(conversation_id, payload)
-            .map_err(|err| anyhow!(format!("{:?}", err.code)))?;
-        Ok(drain_json(&drain))
+            .map_err(|err| anyhow!(format!("{:?}", err.code)));
+        continuity.notify_attendance();
+        Ok(drain_json(&drain?))
+    }
+
+    pub fn next_attendance_wait(&self) -> Option<std::time::Duration> {
+        self.continuity
+            .as_ref()
+            .and_then(|continuity| continuity.next_attendance_wait())
+    }
+
+    pub fn attendance_wake_pair(
+        &self,
+    ) -> Option<std::sync::Arc<(std::sync::Mutex<()>, std::sync::Condvar)>> {
+        self.continuity
+            .as_ref()
+            .map(|continuity| continuity.attendance_wake_pair())
+    }
+
+    pub fn notify_attendance(&self) {
+        if let Some(continuity) = &self.continuity {
+            continuity.notify_attendance();
+        }
     }
 
     /// Route native Agent work through a process-owned coordinator while
@@ -308,6 +329,12 @@ impl ConversationService {
     }
 
     pub fn execute(&self, request: Value) -> Result<Value> {
+        let result = self.execute_inner(request);
+        self.notify_attendance();
+        result
+    }
+
+    fn execute_inner(&self, request: Value) -> Result<Value> {
         let object = request
             .as_object()
             .ok_or_else(|| anyhow!("invalid_request"))?;

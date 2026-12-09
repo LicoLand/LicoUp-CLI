@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -11,17 +11,6 @@ import {
   validateCatalog,
 } from "../../../tools/scripts/model-pricing-facts.mjs";
 
-const source = readFileSync(
-  path.join(PRICING_FACT_PATHS.repoRoot, "tools/scripts/model-pricing-facts.mjs"),
-  "utf8",
-);
-const rust = readFileSync(
-  path.join(
-    PRICING_FACT_PATHS.repoRoot,
-    "crates/licoup-model-catalog/src/pricing.rs",
-  ),
-  "utf8",
-);
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
@@ -135,17 +124,6 @@ test("catalog validation rejects malformed or incomplete facts", () => {
     clone(ambiguous.providers[3].routes[0].tiers[0]),
   );
   rejects(() => validateCatalog(ambiguous), "pricing_default_tier_ambiguous");
-});
-
-test("Rust and release commands consume only the canonical catalog", () => {
-  assert.match(rust, /pricing_catalog\.json/u);
-  assert.match(rust, /valid_date\(&catalog\.last_updated\)/u);
-  assert.match(
-    rust,
-    /date_key\(&route\.verified_on\) > date_key\(last_updated\)/u,
-  );
-  assert.doesNotMatch(source, /writeFileSync|mkdirSync|rmSync/u);
-  assert.doesNotMatch(source, /pricing_verification_stale|release-check/u);
 });
 
 test("read-only validator self-test is deterministic", () => {

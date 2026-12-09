@@ -2,7 +2,7 @@
 use serde_json::Value;
 use std::path::PathBuf;
 
-pub const CONVERSATION_PROTOCOL_VERSION: &str = "licoup.stdio.v1";
+pub const CONVERSATION_PROTOCOL_VERSION: &str = "jsonrpc-2.0";
 pub const CONVERSATION_PROTOCOL_MAX_FRAME_BYTES: usize = 16777216;
 pub const CONVERSATION_PROTOCOL_MAX_RESPONSE_BYTES: usize = 16777216;
 pub const CONVERSATION_PROTOCOL_MAX_ID_BYTES: usize = 128;
@@ -11,9 +11,15 @@ pub const CONVERSATION_PROTOCOL_MAX_CLIENT_ARGS: usize = 256;
 pub const CONVERSATION_PROTOCOL_MAX_ERROR_CODE_BYTES: usize = 64;
 pub const CONVERSATION_PROTOCOL_MAX_STDERR_BYTES: usize = 524288;
 
-pub const CONVERSATION_PROTOCOL_METHODS: [&str; 43] = [
-    "execute",
+pub const CONVERSATION_PROTOCOL_METHODS: &[&str] = &[
+    "cli.execute",
+    "rpc.ping",
+    "system.ping",
+    "rpc.cancel",
+    "$/cancelRequest",
     "shutdown",
+    "state.get",
+    "state.set",
     "catalog.status",
     "catalog.invalidate",
     "catalog.refresh",
@@ -22,8 +28,6 @@ pub const CONVERSATION_PROTOCOL_METHODS: [&str; 43] = [
     "catalog.reconnect",
     "catalog.list",
     "catalog.observe",
-    "state.get",
-    "state.set",
     "agent.conversation.open",
     "agent.conversation.history",
     "agent.conversation.cleanup",
@@ -227,7 +231,7 @@ impl ConversationCommand {
             workflow_id: None,
             code: "invalid_json",
         })?;
-        let object = value.as_object().ok_or_else(|| ConversationCommandError {
+        let object = value.as_object().ok_or(ConversationCommandError {
             id: None,
             workflow_id: None,
             code: "invalid_request",

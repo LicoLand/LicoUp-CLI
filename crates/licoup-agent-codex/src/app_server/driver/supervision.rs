@@ -105,6 +105,30 @@ pub(super) fn run_protocol_loop(
                             && let Some(acknowledged) = pending_steers.remove(&request_id)
                         {
                             let _ = acknowledged.send(accepted);
+                            // An accepted turn/interrupt is the turn's terminal
+                            // fact: the app-server confirmed the cancel, so the
+                            // run settles as cancelled instead of waiting on a
+                            // turn/completed that may never arrive.
+                            if accepted && request_id.starts_with("lico-interrupt-") {
+                                if let Some((thread_id, turn_id)) = protocol.active_turn_binding() {
+                                    crate::port::turn_event::emit_turn_event(
+                                        "dispatch.turn.failed",
+                                        thread_id,
+                                        turn_id,
+                                        serde_json::json!({
+                                            "turnStatus": "cancelled",
+                                            "code": "codex_turn_cancelled",
+                                        }),
+                                    );
+                                }
+                                let mut failure = protocol.contextualize(ProtocolFailure::new(
+                                    "codex_turn_cancelled",
+                                    "Codex cancelled the requested turn.",
+                                    crate::upstream::UPSTREAM_CANCEL_METHOD,
+                                ));
+                                failure.turn_status = Some("cancelled".to_owned());
+                                return (None, Some(failure), None, false);
+                            }
                         }
                         continue;
                     };

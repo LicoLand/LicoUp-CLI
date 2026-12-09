@@ -793,11 +793,7 @@ fn handle_commands(_command: AdmittedCommand) -> Result<CliExecution> {
     // Process-entry lanes served by the binary before command admission (see
     // bin/licoup.rs): they are argv surfaces the release contract checks, not
     // admitted commands.
-    let lane_paths: [[&str; 2]; 3] = [
-        ["rpc", "stdio"],
-        ["rpc", "conversation"],
-        ["rpc", "data-home"],
-    ];
+    let lane_paths: [[&str; 2]; 1] = [["rpc", "stdio"]];
     let mut commands: Vec<Value> = cli_command_schemas()
         .into_iter()
         .map(|schema| serde_json::to_value(schema).expect("command schema serializes"))
@@ -815,7 +811,7 @@ fn handle_commands(_command: AdmittedCommand) -> Result<CliExecution> {
         "commands": commands,
         "rpc": {
             "protocol": CONVERSATION_PROTOCOL_VERSION,
-            "methods": CONVERSATION_PROTOCOL_METHODS.as_slice(),
+            "methods": CONVERSATION_PROTOCOL_METHODS,
             "stream": ["rpc", "conversation"],
             "bridge": ["rpc", "stdio"],
             "call": ["rpc", "call"],
@@ -4553,20 +4549,6 @@ fn build_command_table() -> CommandTable {
     });
     table.register_command(CommandSpec {
         source_module: "state.rs",
-        handler_name: "handle_state_admit",
-        path: &["state", "admit"],
-        required_positionals: &[RequiredArgumentSpec {
-            name: "data-root",
-            kind: RequiredArgumentKind::Text,
-        }],
-        options: &[],
-        constraints: &[],
-        cardinality: CommandCardinality::Exact,
-        handler: state::handle_state_admit,
-        help: "",
-    });
-    table.register_command(CommandSpec {
-        source_module: "state.rs",
         handler_name: "handle_activity_list",
         path: &["activity", "list"],
         required_positionals: &[],
@@ -4835,8 +4817,9 @@ fn build_command_table() -> CommandTable {
         constraints: &[],
         cardinality: CommandCardinality::Exact,
         handler: llm_gateway::handle_migrate,
-        help: "Migrate legacy model API keys with native Keychain approval",
+        help: "Report legacy credential migration status (idempotent, stateless)",
     });
+
     table.register_command(CommandSpec {
         source_module: "llm_gateway.rs",
         handler_name: "handle_authorize",
@@ -5022,17 +5005,7 @@ fn build_command_table() -> CommandTable {
         handler: handle_process_entry,
         help: "Run the Lico Agent process (dispatched before command admission)",
     });
-    table.register_command(CommandSpec {
-        source_module: "licoup.rs",
-        handler_name: "handle_migrate",
-        path: &["migrate"],
-        required_positionals: &[],
-        options: &[],
-        constraints: &[],
-        cardinality: CommandCardinality::Options,
-        handler: handle_process_entry,
-        help: "Run the local-data migration tool (dispatched before command admission)",
-    });
+
     table.register_command(CommandSpec {
         source_module: "licoup.rs",
         handler_name: "handle_gateway_run",
@@ -5621,14 +5594,10 @@ mod tests {
         // The same process boundary still serves a subsequent valid command.
         match execute_cli(vec!["adapter".to_string(), "catalog".to_string()]) {
             Ok(CliExecution::Json(value)) => assert_eq!(value["ok"], true),
-            Ok(_) => assert!(
-                false,
-                "catalog command must return JSON after a rejected request"
-            ),
-            Err(error) => assert!(
-                false,
-                "catalog command must succeed after a rejected request: {error}"
-            ),
+            Ok(_) => panic!("catalog command must return JSON after a rejected request"),
+            Err(error) => {
+                panic!("catalog command must succeed after a rejected request: {error}")
+            }
         }
     }
 }

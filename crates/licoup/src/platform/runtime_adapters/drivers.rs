@@ -34,6 +34,8 @@ use crate::platform::acp_driver_runtime;
 // result; it holds no protocol frame, no request builder and no transport of its
 // own.
 use licoup_agent_deepseek::driver as deepseek_harness_driver;
+use licoup_agent_devin::driver as devin_driver;
+use licoup_agent_factory::driver as factory_driver;
 // The Hermes driver — the `hermes acp` launch, the fixed capability probes and
 // one bounded turn over the shared persistent ACP transport — is the Hermes
 // package's. The composition names the package and keeps the host's own
@@ -234,6 +236,10 @@ pub(super) fn acp_dialects() -> &'static [AcpParserRegistration] {
             // the one Agent on the persistent ACP dialect, and its entry borrows
             // nothing: every member is the package's own parser function.
             licoup_agent_hermes::dialect::registration(),
+            // Devin and Factory speak the same shared ACP transport; their
+            // dialects are the packages' own, installed for the same reason.
+            licoup_agent_devin::dialect::registration(),
+            licoup_agent_factory::dialect::registration(),
         ]
     })
 }
@@ -351,6 +357,22 @@ pub(super) fn registrations() -> &'static [AgentDriverRegistration] {
                 run: run_deepseek_harness,
                 parser: parsers[12],
             },
+            AgentDriverRegistration {
+                agent_id: "devin",
+                driver_id: licoup_agent_devin::dialect::DRIVER_ID,
+                runtime_protocol: devin_driver::RUNTIME_PROTOCOL,
+                probe: probe_devin,
+                run: run_devin,
+                parser: parsers[13],
+            },
+            AgentDriverRegistration {
+                agent_id: "factory",
+                driver_id: licoup_agent_factory::dialect::DRIVER_ID,
+                runtime_protocol: factory_driver::RUNTIME_PROTOCOL,
+                probe: probe_factory,
+                run: run_factory,
+                parser: parsers[14],
+            },
         ]
     })
 }
@@ -460,6 +482,26 @@ fn probe_kilo_code(executable: &str, cwd: &Path) -> Value {
 
 fn probe_kimi_code(executable: &str, cwd: &Path) -> Value {
     probe_acp_runtime(kimi_code_driver::capability_probe(
+        executable,
+        cwd,
+        2_000,
+        Some(64 * 1024),
+        16 * 1024,
+    ))
+}
+
+fn probe_devin(executable: &str, cwd: &Path) -> Value {
+    probe_acp_runtime(devin_driver::capability_probe(
+        executable,
+        cwd,
+        2_000,
+        Some(64 * 1024),
+        16 * 1024,
+    ))
+}
+
+fn probe_factory(executable: &str, cwd: &Path) -> Value {
+    probe_acp_runtime(factory_driver::capability_probe(
         executable,
         cwd,
         2_000,
@@ -810,6 +852,19 @@ fn run_kimi_code(run: &AgentRun<'_>) -> NormalizedExecution {
     acp_run!(
         RuntimeAdapter::KimiCode,
         kimi_code_driver::execute,
+        result,
+        run
+    )
+}
+
+fn run_devin(run: &AgentRun<'_>) -> NormalizedExecution {
+    acp_run!(RuntimeAdapter::Devin, devin_driver::execute, result, run)
+}
+
+fn run_factory(run: &AgentRun<'_>) -> NormalizedExecution {
+    acp_run!(
+        RuntimeAdapter::Factory,
+        factory_driver::execute,
         result,
         run
     )

@@ -9,6 +9,7 @@
 mod cache;
 mod cursor;
 mod deepseek;
+mod devin;
 mod files;
 mod identity_refresh;
 #[cfg(test)]
@@ -83,6 +84,11 @@ pub(super) fn summarize(
 ) -> Result<HistoryUsageSummary> {
     if agent.id == "openclaw" {
         return Ok(openclaw::summarize(window, warnings));
+    }
+    // Devin's store is a single multi-gigabyte SQLite database; it uses a
+    // dedicated watermark rollup instead of the per-file hashing pipeline.
+    if agent.id == "devin" {
+        return devin::summarize(scan_params, window, warnings);
     }
     // Cursor's billing ledger is hosted: the local stores it writes are not a
     // request ledger, so the file pipeline is never consulted for it.
@@ -894,6 +900,7 @@ fn plan_source_migration(
     anyhow::bail!("native usage source changed while migrating")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_source_migration(
     statements: &mut RefreshStatements<'_>,
     scope_key: &str,

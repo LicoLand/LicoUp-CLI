@@ -58,6 +58,7 @@ fn selection_profile(
     Ok(profile)
 }
 
+#[allow(clippy::type_complexity)]
 fn prepared_selection(
     params: &Value,
 ) -> Result<(

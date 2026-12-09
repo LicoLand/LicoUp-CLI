@@ -95,53 +95,21 @@ dirs = [
   "{local_appdata}/Microsoft/WindowsApps",
   "{local_appdata}/Microsoft/WinGet/Links",
   "{local_appdata}/pnpm",
+  "{local_appdata}/Programs/Cursor/resources/app/bin",
   "{local_appdata}/Programs/Microsoft VS Code/bin",
   "{local_appdata}/Programs/Microsoft VS Code Insiders/bin",
-  "{local_appdata}/Programs/Cursor/resources/app/bin",
   "{program_data}/chocolatey/bin",
   "{home}/scoop/shims",
   "{home}/.local/bin",
   "{home}/.npm-global/bin",
   "{home}/.cargo/bin",
   "{home}/.bun/bin",
+  "{program_files}/Cursor/resources/app/bin",
   "{program_files}/Microsoft VS Code/bin",
   "{program_files}/Microsoft VS Code Insiders/bin",
-  "{program_files}/Cursor/resources/app/bin",
+  "{program_files_x86}/Cursor/resources/app/bin",
   "{program_files_x86}/Microsoft VS Code/bin",
   "{program_files_x86}/Microsoft VS Code Insiders/bin",
-  "{program_files_x86}/Cursor/resources/app/bin",
-]
-
-[[agents]]
-id = "cursor"
-binaries = [
-  { oses = ["macos"], path = "/Applications/Cursor.app/Contents/Resources/app/bin" },
-  { oses = ["macos"], path = "{home}/Applications/Cursor.app/Contents/Resources/app/bin" },
-]
-apps = [
-  { oses = ["macos"], path = "/Applications/Cursor.app/Contents/MacOS/Cursor" },
-  { oses = ["macos"], path = "{home}/Applications/Cursor.app/Contents/MacOS/Cursor" },
-]
-config = [
-  { oses = ["macos"], path = "{home}/Library/Application Support/Cursor/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json" },
-  { oses = ["windows"], path = "{appdata}/Cursor/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json" },
-  { oses = ["linux"], path = "{xdg_config}/Cursor/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json" },
-]
-detection = [
-  { oses = ["macos"], path = "{home}/Library/Application Support/Cursor" },
-  { oses = ["windows"], path = "{appdata}/Cursor" },
-  { oses = ["linux"], path = "{xdg_config}/Cursor" },
-]
-history = [
-  { path = "{home}/.cursor/agents", kind = "cursor-agents" },
-  { path = "{home}/.cursor/chats", kind = "cursor-cli-chats" },
-  { path = "{home}/.cursor/projects", kind = "cursor-cli-projects" },
-  { path = "{home}/Library/Application Support/Cursor/User/workspaceStorage", kind = "cursor-workspace-storage" },
-  { path = "{home}/Library/Application Support/Cursor/User/globalStorage", kind = "cursor-global-storage" },
-  { path = "{appdata}/Cursor/User/workspaceStorage", kind = "cursor-workspace-storage" },
-  { path = "{appdata}/Cursor/User/globalStorage", kind = "cursor-global-storage" },
-  { path = "{xdg_config}/Cursor/User/workspaceStorage", kind = "cursor-workspace-storage" },
-  { path = "{xdg_config}/Cursor/User/globalStorage", kind = "cursor-global-storage" },
 ]
 
 [[agents]]
@@ -356,12 +324,6 @@ history = [
 ]
 
 [[agents]]
-id = "lico-agent"
-history = [
-  { path = "{portable}/client-state/lico-agent/sessions", kind = "lico-agent-session-store" },
-]
-
-[[agents]]
 id = "workbuddy"
 history = [
   { path = "{home}/.workbuddy", kind = "workbuddy-app-state" },
@@ -388,4 +350,30 @@ id = "trae-agent"
 id = "deepseek-harness"
 history = [
   { path = "{home}/.dsh/sessions", kind = "deepseek-harness-session-store" },
+]
+
+[[agents]]
+id = "devin"
+apps = [
+  { oses = ["macos"], path = "/Applications/Devin.app/Contents/MacOS/Devin" },
+  { oses = ["macos"], path = "{home}/Applications/Devin.app/Contents/MacOS/Devin" },
+]
+detection = [
+  { path = "{home}/.devin" },
+]
+history = [
+  { path = "{home}/.local/share/devin/cli", kind = "devin-cli-sessions" },
+]
+
+[[agents]]
+id = "factory"
+apps = [
+  { oses = ["macos"], path = "/Applications/Factory.app/Contents/MacOS/Factory" },
+  { oses = ["macos"], path = "{home}/Applications/Factory.app/Contents/MacOS/Factory" },
+]
+detection = [
+  { path = "{home}/.factory" },
+]
+history = [
+  { path = "{home}/.factory/sessions", kind = "factory-session-store" },
 ]

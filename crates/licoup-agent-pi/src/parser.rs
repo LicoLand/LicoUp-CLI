@@ -13,13 +13,13 @@ pub const CONTRACT: AdapterContract = AdapterContract::new("pi", "lf-jsonl-rpc")
 
 /// Decode one Pi JSONL frame at the parser boundary. The stdio transport owns
 /// line acquisition only and never interprets vendor payloads.
-pub fn decode_jsonl_line(line: &str) -> Result<Option<Value>, ()> {
+pub fn decode_jsonl_line(line: &str) -> serde_json::Result<Option<Value>> {
     let line = line.strip_suffix('\n').unwrap_or(line);
     let line = line.strip_suffix('\r').unwrap_or(line);
     if line.is_empty() {
         return Ok(None);
     }
-    serde_json::from_str(line).map(Some).map_err(|_| ())
+    serde_json::from_str(line).map(Some)
 }
 
 pub fn session_header_has_id(line: &str, expected_id: &str) -> bool {

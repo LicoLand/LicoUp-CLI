@@ -56,7 +56,9 @@ struct PersistentConversationRuntimeInner {
     subagent_watchdog: Mutex<BTreeMap<String, Instant>>,
     subagent_watchdog_changed: Condvar,
     subagent_watchdog_spawned: AtomicBool,
+    #[allow(clippy::type_complexity)]
     settlement_hook: Mutex<Option<Arc<dyn Fn(&str, &Value) -> Result<(), String> + Send + Sync>>>,
+    #[allow(clippy::type_complexity)]
     live_turn_observer: Mutex<Option<Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync>>>,
     host_stop_requested: AtomicBool,
 }
@@ -854,11 +856,8 @@ impl PersistentConversationRuntime {
         if response.get("ok").and_then(Value::as_bool) == Some(true) {
             return Some(response);
         }
-        if response.get("status").and_then(Value::as_str) == Some("not_active") {
-            turn.cancel_requested.store(true, Ordering::Release);
-            return None;
-        }
-        Some(response)
+        turn.cancel_requested.store(true, Ordering::Release);
+        None
     }
 
     /// Open one Membership-scoped dispatch: register the PersistentTurn and
@@ -1806,18 +1805,51 @@ fn direct_turn_params(
     Ok(params)
 }
 
-pub(super) fn spawn_send<W>(
+/// `spawn_send` with a session cancellation entry: the turn handle is bound
+/// into the entry as soon as the turn opens, so `rpc.cancel` can reach the
+/// exact turn even before it finishes binding.
+pub(super) fn spawn_send_cancellable<W>(
     writer: Arc<StdioRpcWriter<W>>,
     request_id: String,
     workflow_id: String,
     params: Value,
     portable_data_dir: Option<PathBuf>,
     runtime: PersistentConversationRuntime,
+    cancellation: Arc<super::CancellationEntry>,
+) -> std::result::Result<std::thread::JoinHandle<()>, ClientError>
+where
+    W: Write + Send + 'static,
+{
+    spawn_send_inner(
+        writer,
+        request_id,
+        workflow_id,
+        params,
+        portable_data_dir,
+        runtime,
+        Some(cancellation),
+    )
+}
+
+fn spawn_send_inner<W>(
+    writer: Arc<StdioRpcWriter<W>>,
+    request_id: String,
+    workflow_id: String,
+    params: Value,
+    portable_data_dir: Option<PathBuf>,
+    runtime: PersistentConversationRuntime,
+    cancellation: Option<Arc<super::CancellationEntry>>,
 ) -> std::result::Result<std::thread::JoinHandle<()>, ClientError>
 where
     W: Write + Send + 'static,
 {
     let turn = runtime.begin(&params)?;
+    if let Some(entry) = &cancellation {
+        *entry
+            .turn_handle
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(turn.scope.dispatch_id.clone());
+    }
     let handle = turn.scope.dispatch_id.clone();
     std::thread::Builder::new()
         .name("conversation-send".to_owned())
@@ -1986,6 +2018,7 @@ fn valid_turn_handle(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn execute<W>(
     writer: &Arc<StdioRpcWriter<W>>,
     lane: StdioRpcFrameLane,
@@ -2069,17 +2102,15 @@ where
                 return Ok(());
             }
         };
-        (
+        let accepted_ok = write_stdio_rpc_event(
+            writer.lane_target(lane),
+            request_id,
+            workflow_id,
             1,
-            write_stdio_rpc_event(
-                writer.lane_target(lane),
-                request_id,
-                workflow_id,
-                1,
-                accepted,
-            )
-            .is_ok(),
+            accepted,
         )
+        .is_ok();
+        (1, accepted_ok)
     } else {
         (0, true)
     };
@@ -2148,32 +2179,27 @@ where
                     workflow_id,
                     terminal_sequence,
                     persistent_turn.as_ref(),
-                    observer_connected.load(Ordering::Acquire),
                     stdio_rpc_client_error("conversation_persistence_failed"),
                 )
                 .map_err(Into::into);
             }
-            if observer_connected.load(Ordering::Acquire) {
-                if let Some(public) = persistent_turn.as_ref().and_then(stored_public_terminal) {
-                    write_persistent_terminal(
-                        writer,
-                        lane,
-                        request_id,
-                        workflow_id,
-                        terminal_sequence,
-                        &public,
-                    )
-                } else {
-                    write_stdio_rpc_terminal_success(
-                        writer.lane_target(lane),
-                        request_id,
-                        workflow_id,
-                        terminal_sequence,
-                        value,
-                    )
-                }
+            if let Some(public) = persistent_turn.as_ref().and_then(stored_public_terminal) {
+                write_persistent_terminal(
+                    writer,
+                    lane,
+                    request_id,
+                    workflow_id,
+                    terminal_sequence,
+                    &public,
+                )
             } else {
-                Ok(())
+                write_stdio_rpc_terminal_success(
+                    writer.lane_target(lane),
+                    request_id,
+                    workflow_id,
+                    terminal_sequence,
+                    value,
+                )
             }
         }
         Ok(Err(error)) => finish_error(
@@ -2183,7 +2209,6 @@ where
             workflow_id,
             terminal_sequence,
             persistent_turn.as_ref(),
-            observer_connected.load(Ordering::Acquire),
             licoup::platform::runtime_adapters::client_error::client_error(&error),
         ),
         Err(_) => finish_error(
@@ -2193,7 +2218,6 @@ where
             workflow_id,
             terminal_sequence,
             persistent_turn.as_ref(),
-            observer_connected.load(Ordering::Acquire),
             stdio_rpc_client_error(if persistence_failed.load(Ordering::Acquire) {
                 "conversation_persistence_failed"
             } else {
@@ -2207,13 +2231,13 @@ where
             workflow_id,
             terminal_sequence,
             persistent_turn.as_ref(),
-            observer_connected.load(Ordering::Acquire),
             stdio_rpc_client_error("command_failed"),
         ),
     }?;
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finish_error<W: Write>(
     writer: &Arc<StdioRpcWriter<W>>,
     lane: StdioRpcFrameLane,
@@ -2221,7 +2245,6 @@ fn finish_error<W: Write>(
     workflow_id: &str,
     sequence: u64,
     turn: Option<&Arc<PersistentTurn>>,
-    observer_connected: bool,
     error: ClientError,
 ) -> io::Result<()> {
     if let Some(turn) = turn {
@@ -2234,17 +2257,13 @@ fn finish_error<W: Write>(
             PersistentConversationRuntime::force_terminal(turn, terminal);
         }
     }
-    if observer_connected {
-        write_stdio_rpc_terminal_error(
-            writer.lane_target(lane),
-            request_id,
-            workflow_id,
-            sequence,
-            &error,
-        )
-    } else {
-        Ok(())
-    }
+    write_stdio_rpc_terminal_error(
+        writer.lane_target(lane),
+        request_id,
+        workflow_id,
+        sequence,
+        &error,
+    )
 }
 
 fn stored_public_terminal(turn: &Arc<PersistentTurn>) -> Option<PersistentTerminal> {
@@ -2321,34 +2340,47 @@ fn write_persistent_terminal<W: Write>(
     sequence: u64,
     terminal: &PersistentTerminal,
 ) -> io::Result<()> {
-    let frame = if terminal.ok {
-        json!({
-            "protocol": STDIO_RPC_PROTOCOL,
-            "id": request_id,
-            "workflowId": workflow_id,
-            "kind": "terminal",
-            "sequence": sequence,
-            "ok": true,
-            "result": terminal.payload,
-        })
+    if terminal.ok {
+        write_stdio_rpc_terminal_success(
+            writer.lane_target(lane),
+            request_id,
+            workflow_id,
+            sequence,
+            terminal.payload.clone(),
+        )
     } else {
-        json!({
-            "protocol": STDIO_RPC_PROTOCOL,
-            "id": request_id,
-            "workflowId": workflow_id,
-            "kind": "terminal",
-            "sequence": sequence,
-            "ok": false,
-            "error": terminal.payload,
-        })
-    };
-    if writer
-        .lane_target(lane)
-        .write_frame(STDIO_RPC_MAX_RESPONSE_BYTES, &frame)?
-    {
-        Ok(())
-    } else {
-        Err(io::Error::other("conversation terminal exceeds limit"))
+        let error: licoup::ffi::generated::client_error::ClientError =
+            serde_json::from_value(terminal.payload.clone()).unwrap_or_else(|_| {
+                let code = terminal
+                    .payload
+                    .get("code")
+                    .and_then(Value::as_str)
+                    .or_else(|| {
+                        terminal
+                            .payload
+                            .pointer("/error/code")
+                            .and_then(Value::as_str)
+                    })
+                    .filter(|code| !code.is_empty())
+                    .unwrap_or("conversation_dispatch_failed");
+                stdio_rpc_client_error(code)
+            });
+        let mut data = serde_json::to_value(&error).unwrap_or_else(|_| json!({}));
+        if let (Some(map), Some(payload)) = (data.as_object_mut(), terminal.payload.as_object()) {
+            for (key, value) in payload {
+                map.insert(key.clone(), value.clone());
+            }
+        }
+        if request_id.is_empty() {
+            return Ok(());
+        }
+        write_rpc_error(
+            writer.lane_target(lane),
+            &typed_id_value(request_id, workflow_id),
+            APPLICATION_ERROR,
+            "application error",
+            Some(data),
+        )
     }
 }
 
@@ -2643,10 +2675,9 @@ mod tests {
         let terminal = frames
             .last()
             .expect("replay must end with a terminal frame");
-        assert_eq!(
-            terminal.get("kind").and_then(Value::as_str),
-            Some("terminal"),
-            "{terminal}"
+        assert!(
+            terminal.get("result").is_some() ^ terminal.get("error").is_some(),
+            "replay must end with exactly one terminal result or error frame: {terminal}"
         );
         let event_frames = &frames[..frames.len() - 1];
         assert_eq!(
@@ -2658,7 +2689,7 @@ mod tests {
             .iter()
             .map(|frame| {
                 frame
-                    .pointer("/event/cursor")
+                    .pointer("/params/event/cursor")
                     .and_then(Value::as_u64)
                     .expect("committed replay frame must carry a cursor")
             })
@@ -2868,11 +2899,11 @@ mod tests {
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
             .collect::<Vec<_>>();
         assert_eq!(frames.len(), 3);
-        assert_eq!(frames[0]["event"]["cursor"], 2);
-        assert_eq!(frames[1]["event"]["cursor"], 3);
-        assert_eq!(frames[2]["kind"], "terminal");
-        assert_eq!(frames[0]["sequence"], 1);
-        assert_eq!(frames[2]["sequence"], 3);
+        assert_eq!(frames[0]["params"]["event"]["cursor"], 2);
+        assert_eq!(frames[1]["params"]["event"]["cursor"], 3);
+        assert!(frames[2].get("result").is_some(), "got {}", frames[2]);
+        assert_eq!(frames[0]["params"]["sequence"], 1);
+        assert_eq!(frames[2]["id"], frames[0]["params"]["requestId"]);
 
         let canonical = turn
             .store
@@ -3893,12 +3924,11 @@ mod tests {
             .iter()
             .find(|frame| frame["id"] == "request-resilience")
             .expect("terminal delta frame");
-        assert_eq!(terminal["ok"], false);
         assert!(terminal.get("result").is_none());
         // The known problem code degrades into the canonical ClientError
         // vocabulary; the exact external code is the host metadata codec for
         // frame-persistence failures.
-        assert_eq!(terminal["error"]["code"], "command_failed");
+        assert_eq!(terminal["error"]["data"]["code"], "command_failed");
 
         // The loop survived: the same runtime registers and persists a fresh,
         // healthy turn afterwards.
@@ -3922,18 +3952,16 @@ mod tests {
         let mut input = Vec::new();
         for frame in [
             json!({
-                "protocol": STDIO_RPC_PROTOCOL,
+                "jsonrpc": "2.0",
                 "id": "request-panic",
-                "workflowId": "workflow-1",
-                "method": "execute",
-                "args": ["boom"],
+                "method": "cli.execute",
+                "params": {"args": ["boom"]},
             }),
             json!({
-                "protocol": STDIO_RPC_PROTOCOL,
+                "jsonrpc": "2.0",
                 "id": "request-ok",
-                "workflowId": "workflow-1",
-                "method": "execute",
-                "args": ["ok"],
+                "method": "cli.execute",
+                "params": {"args": ["ok"]},
             }),
         ] {
             input.extend_from_slice(&serde_json::to_vec(&frame).unwrap());
@@ -3964,12 +3992,10 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[0]["id"], "request-panic");
-        assert_eq!(frames[0]["ok"], false);
-        assert_eq!(frames[0]["error"]["code"], "command_panicked");
+        assert_eq!(frames[0]["error"]["data"]["code"], "command_panicked");
         assert!(frames[0].get("result").is_none());
         assert_eq!(frames[1]["id"], "request-ok");
-        assert_eq!(frames[1]["ok"], true);
-        assert_eq!(frames[1]["result"]["ok"], true);
+        assert_eq!(frames[1]["result"]["json"]["ok"], true);
     }
 
     #[test]
@@ -4429,6 +4455,7 @@ mod tests {
         (conversation_id, owner, agent)
     }
 
+    #[allow(clippy::type_complexity)]
     fn bind_fake_codex_parent_runtime(
         store: ConversationStore,
         executable: std::path::PathBuf,
@@ -5743,7 +5770,7 @@ mod tests {
         replay_turn(&writer, "attach-public", "workflow-public", &turn, 0).unwrap();
         let frames = decode_replay_frames(&writer);
         let terminal = assert_contiguous_store_fallback_replay(&frames, high_water);
-        assert_eq!(terminal["ok"], true, "{terminal}");
+        assert_eq!(terminal["result"]["ok"], true, "{terminal}");
         assert_eq!(
             terminal["result"]["output"].as_str(),
             Some(reply),
@@ -5832,7 +5859,7 @@ mod tests {
         replay_turn(&writer, "attach-untyped", "workflow-untyped", &turn, 0).unwrap();
         let frames = decode_replay_frames(&writer);
         let terminal = assert_contiguous_store_fallback_replay(&frames, high_water);
-        assert_eq!(terminal["ok"], true, "{terminal}");
+        assert_eq!(terminal["result"]["ok"], true, "{terminal}");
         assert_eq!(
             terminal["result"]["output"].as_str(),
             Some(raw.as_str()),
@@ -5905,9 +5932,9 @@ mod tests {
         replay_turn(&writer, "attach-native-failed", "workflow-native", &turn, 0).unwrap();
         let frames = decode_replay_frames(&writer);
         let terminal = assert_contiguous_store_fallback_replay(&frames, high_water);
-        assert_eq!(terminal["ok"], false, "{terminal}");
+        assert_eq!(terminal["error"]["data"]["ok"], false, "{terminal}");
         assert_eq!(
-            public_terminal_code(&terminal["error"]),
+            terminal["error"]["data"]["error"]["code"].as_str(),
             Some(code),
             "evicted native-failed attach must keep the same native code: {terminal}"
         );
@@ -6007,16 +6034,19 @@ mod tests {
         replay_turn(&writer, "attach-cancelled", "workflow-cancelled", &turn, 0).unwrap();
         let frames = decode_replay_frames(&writer);
         let terminal = assert_contiguous_store_fallback_replay(&frames, high_water);
-        assert_eq!(terminal["ok"], false, "{terminal}");
+        assert_eq!(terminal["error"]["data"]["ok"], false, "{terminal}");
         assert_eq!(
-            terminal["error"]["turnStatus"].as_str(),
+            terminal["error"]["data"]["turnStatus"].as_str(),
             Some("cancelled"),
             "{terminal}"
         );
-        assert_eq!(terminal["error"]["output"].as_str(), Some(""));
-        assert_eq!(terminal["error"]["events"][0]["text"], "");
-        assert_eq!(terminal["error"]["events"][1]["text"], "keep-tool-fact");
-        assert_eq!(terminal["error"]["terminalTransition"]["text"], "");
+        assert_eq!(terminal["error"]["data"]["output"].as_str(), Some(""));
+        assert_eq!(terminal["error"]["data"]["events"][0]["text"], "");
+        assert_eq!(
+            terminal["error"]["data"]["events"][1]["text"],
+            "keep-tool-fact"
+        );
+        assert_eq!(terminal["error"]["data"]["terminalTransition"]["text"], "");
         assert!(
             !terminal.to_string().contains("interpretationProposal"),
             "cancelled attach must not leak envelope fragments: {terminal}"
@@ -6063,9 +6093,8 @@ mod tests {
             serde_json::to_writer(
                 &mut bytes,
                 &json!({
-                    "protocol": STDIO_RPC_PROTOCOL,
+                    "jsonrpc": "2.0",
                     "id": "forged-dispatch",
-                    "workflowId": "forged-workflow",
                     "method": "agent.conversation.dispatch",
                     "params": params,
                 }),
@@ -6075,9 +6104,8 @@ mod tests {
             serde_json::to_writer(
                 &mut bytes,
                 &json!({
-                    "protocol": STDIO_RPC_PROTOCOL,
+                    "jsonrpc": "2.0",
                     "id": "forged-shutdown",
-                    "workflowId": "forged-workflow",
                     "method": "shutdown",
                 }),
             )
@@ -6104,7 +6132,7 @@ mod tests {
             .iter()
             .find(|frame| frame["id"] == "forged-dispatch")
             .expect("public dispatch frame");
-        assert_eq!(dispatch["ok"], true, "{dispatch}");
+        assert!(dispatch.get("error").is_none(), "{dispatch}");
         let handle = dispatch["result"]["turnHandle"]
             .as_str()
             .expect("public dispatch receipt");

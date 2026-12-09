@@ -58,6 +58,9 @@ const SESSION_EVENT_QUEUE_CAPACITY: usize = 64;
 /// port and states the turn's outcome in the host's shared driver vocabulary.
 /// The result carries the raw protocol failure this Agent reported, so the
 /// host's own normalization stays with the host.
+// Kilo executions keep the shared adapter entry shape — one executable, one
+// turn request — like the sibling codex and claude-code drivers.
+#[allow(clippy::too_many_arguments)]
 pub fn execute(
     executable: &str,
     params: &Value,

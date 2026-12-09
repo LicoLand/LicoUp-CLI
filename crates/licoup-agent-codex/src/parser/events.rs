@@ -192,7 +192,14 @@ impl CodexParser {
         if status != "completed" {
             let class = closed_codex_error_class(turn);
             let (code, message) = turn_failure(status.as_str(), class);
-            let turn_status = turn_status_token(status.as_str(), class);
+            // An interrupted turn is a cancelled turn in the client contract: the
+            // persistent host and the settlement lane read `cancelled`, and the
+            // only interrupt producer on this lane is a user cancel.
+            let turn_status = if status == "interrupted" {
+                "cancelled".to_owned()
+            } else {
+                turn_status_token(status.as_str(), class)
+            };
             crate::port::turn_event::emit_turn_event(
                 "dispatch.turn.failed",
                 self.thread_id.as_deref().unwrap_or_default(),
@@ -328,9 +335,13 @@ fn turn_failure(status: &str, class: Option<&str>) -> (&'static str, &'static st
         (_, Some("ActiveTurnNotSteerable")) => "Codex could not steer the active turn.",
         _ => "Codex did not complete the requested turn.",
     };
-    let code = match class {
-        Some("UsageLimitExceeded") => "codex_usage_limit_exceeded",
-        _ => "codex_turn_not_completed",
+    let code = if status == "interrupted" {
+        "codex_turn_cancelled"
+    } else {
+        match class {
+            Some("UsageLimitExceeded") => "codex_usage_limit_exceeded",
+            _ => "codex_turn_not_completed",
+        }
     };
     (code, message)
 }

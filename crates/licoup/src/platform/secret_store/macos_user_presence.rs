@@ -750,6 +750,7 @@ pub(crate) fn production_access(
 }
 
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub fn set_secret(
     service: &str,
     coordinator: &MacosPresenceBatchCoordinator,
@@ -775,6 +776,7 @@ pub fn set_secret(
 }
 
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub fn get_secret(
     service: &str,
     coordinator: &MacosPresenceBatchCoordinator,
@@ -791,6 +793,7 @@ pub fn get_secret(
 }
 
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub fn delete_secret(
     service: &str,
     coordinator: &MacosPresenceBatchCoordinator,

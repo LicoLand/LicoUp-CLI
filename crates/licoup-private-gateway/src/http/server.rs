@@ -2,7 +2,8 @@
 
 use crate::credential::GatewayCredentialSlot;
 use crate::http::transport::{
-    GatewayExchange, GatewayStreamSink, GatewayTransportError, exchange_to_sink, list_models,
+    GatewayExchange, GatewayRequestSignals, GatewayStreamSink, GatewayTransportError,
+    exchange_to_sink, list_models,
 };
 use crate::model::llm_gateway::{CompiledGateway, GatewayResponse, MAX_GATEWAY_BODY_BYTES};
 use crate::usage::GatewayUsageRecorder;
@@ -64,8 +65,16 @@ pub fn serve_loopback(
         let credentials = Arc::clone(&credentials);
         let client_token = Arc::clone(&client_token);
         let usage = Arc::clone(&usage);
+        let worker_stop = Arc::clone(&stop);
         workers.push(thread::spawn(move || {
-            worker(receiver, gateway, credentials, client_token, usage)
+            worker(
+                receiver,
+                gateway,
+                credentials,
+                client_token,
+                usage,
+                worker_stop,
+            )
         }));
     }
     while !stop.load(Ordering::Acquire) {
@@ -106,6 +115,7 @@ fn worker(
     credentials: Arc<GatewayCredentialSlot>,
     client_token: Arc<SecretBytes>,
     usage: Arc<GatewayUsageRecorder>,
+    stop: Arc<AtomicBool>,
 ) {
     loop {
         let stream = match receiver.lock() {
@@ -115,7 +125,14 @@ fn worker(
         let Ok(mut stream) = stream else { return };
         let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
-        handle_connection(&mut stream, &gateway, &credentials, &client_token, &usage);
+        handle_connection(
+            &mut stream,
+            &gateway,
+            &credentials,
+            &client_token,
+            &usage,
+            &stop,
+        );
     }
 }
 
@@ -125,6 +142,7 @@ fn handle_connection(
     credentials: &Arc<GatewayCredentialSlot>,
     client_token: &SecretBytes,
     usage: &GatewayUsageRecorder,
+    stop: &Arc<AtomicBool>,
 ) {
     // One accepted socket serves at most 64 validated sequential requests.
     // Unused parser bytes carry over between requests so fragmented and
@@ -174,7 +192,7 @@ fn handle_connection(
             if !request_is_authorized(&request.headers, client_token) {
                 let _ = write_error(stream, 401, "gateway_client_unauthorized", keep_alive);
             } else {
-                match list_models(gateway, credentials) {
+                match list_models(gateway, credentials, &request_signals(stream, stop)) {
                     Ok(response) => {
                         let _ = write_response(stream, &response, keep_alive);
                     }
@@ -204,6 +222,7 @@ fn handle_connection(
             continue;
         }
         let user_agent = request.headers.get("user-agent").map(String::as_str);
+        let signals = request_signals(stream, stop);
         let mut sink = HttpGatewayStreamSink {
             stream,
             started: false,
@@ -214,6 +233,7 @@ fn handle_connection(
             &request.body,
             credentials,
             &mut sink,
+            &signals,
         );
         if !matches!(&result, Err(GatewayTransportError::Gateway(_))) {
             usage.record(&request.path, user_agent, &request.body);
@@ -237,6 +257,16 @@ fn handle_connection(
         if !keep_alive {
             return;
         }
+    }
+}
+
+/// Process signals for one exchange: the runtime stop flag and a socket clone
+/// the transport's watcher can poll for client disconnect. `try_clone` failing
+/// only drops the disconnect half of the watch — shutdown still cancels.
+fn request_signals(stream: &TcpStream, stop: &Arc<AtomicBool>) -> GatewayRequestSignals {
+    GatewayRequestSignals {
+        stop: Some(Arc::clone(stop)),
+        client: stream.try_clone().ok(),
     }
 }
 
@@ -758,7 +788,14 @@ mod tests {
         let server_address = listener.local_addr().unwrap();
         let server_thread = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            handle_connection(&mut stream, &gateway, &credentials, &token, &usage);
+            handle_connection(
+                &mut stream,
+                &gateway,
+                &credentials,
+                &token,
+                &usage,
+                &Arc::new(AtomicBool::new(false)),
+            );
         });
         let mut client = TcpStream::connect(server_address).unwrap();
         client
@@ -815,7 +852,14 @@ mod tests {
         let server_address = listener.local_addr().unwrap();
         let server_thread = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            handle_connection(&mut stream, &gateway, &credentials, &token, &usage);
+            handle_connection(
+                &mut stream,
+                &gateway,
+                &credentials,
+                &token,
+                &usage,
+                &Arc::new(AtomicBool::new(false)),
+            );
         });
         let mut client = TcpStream::connect(server_address).unwrap();
         let _ = client.set_read_timeout(Some(Duration::from_secs(15)));
@@ -882,7 +926,14 @@ mod tests {
         let server_address = listener.local_addr().unwrap();
         let server_thread = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            handle_connection(&mut stream, &gateway, &credentials, &token, &usage);
+            handle_connection(
+                &mut stream,
+                &gateway,
+                &credentials,
+                &token,
+                &usage,
+                &Arc::new(AtomicBool::new(false)),
+            );
         });
         let mut client = TcpStream::connect(server_address).unwrap();
         let _ = client.set_read_timeout(Some(Duration::from_secs(15)));
@@ -916,5 +967,71 @@ mod tests {
         drop(client);
         server_thread.join().unwrap();
         upstream_thread.join().unwrap();
+    }
+
+    #[test]
+    fn shutdown_joins_workers_even_when_an_upstream_stalls() {
+        // The regression this guards: a worker parked on a silent upstream made
+        // serve_loopback's join hang. The client stays connected the whole time
+        // so only the stop signal can release the worker.
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let upstream_address = upstream.local_addr().unwrap();
+        let (reached_sender, reached_receiver) = std::sync::mpsc::channel::<()>();
+        let (release_sender, release_receiver) = std::sync::mpsc::channel::<()>();
+        let upstream_thread = thread::spawn(move || {
+            let (mut stream, _) = upstream.accept().unwrap();
+            assert!(read_upstream_request(&mut stream).is_some());
+            let _ = reached_sender.send(());
+            let _ = release_receiver.recv_timeout(Duration::from_secs(60));
+        });
+        let gateway = Arc::new(fixture_gateway(upstream_address));
+        let credentials = Arc::new(fixture_slot("secret-key"));
+        let token = Arc::new(client_token());
+        let usage_root = std::env::temp_dir().join(format!(
+            "licoup-gateway-shutdown-usage-{}",
+            uuid::Uuid::new_v4()
+        ));
+        licoup_foundation::platform::file_security::ensure_private_dir(&usage_root).unwrap();
+        let usage = Arc::new(GatewayUsageRecorder::open(usage_root.join("usage.json")).unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_address = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let serve = {
+            let stop = Arc::clone(&stop);
+            thread::spawn(move || {
+                serve_loopback(listener, gateway, stop, credentials, token, usage)
+            })
+        };
+        let mut client = TcpStream::connect(server_address).unwrap();
+        let body =
+            br#"{"model":"requested","messages":[{"role":"user","content":"hi"}],"stream":false}"#;
+        client
+            .write_all(
+                format!(
+                    "POST /v1/chat/completions HTTP/1.1\r\nhost: {server_address}\r\nauthorization: Bearer {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{}",
+                    "a".repeat(43),
+                    body.len(),
+                    String::from_utf8_lossy(body),
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        reached_receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("request reached the stalled upstream");
+        stop.store(true, Ordering::SeqCst);
+
+        let (done_sender, done_receiver) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let _ = done_sender.send(serve.join());
+        });
+        let joined = done_receiver
+            .recv_timeout(Duration::from_secs(15))
+            .expect("stalled upstream must not hold graceful shutdown");
+        joined.expect("serve thread panicked").unwrap();
+        drop(client);
+        drop(release_sender);
+        upstream_thread.join().unwrap();
+        let _ = std::fs::remove_dir_all(usage_root);
     }
 }

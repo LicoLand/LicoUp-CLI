@@ -7,7 +7,7 @@
 use super::conversation_host_transport;
 use crate::contracts::conversation_protocol::{
     CONVERSATION_PROTOCOL_MAX_FRAME_BYTES, CONVERSATION_PROTOCOL_MAX_RESPONSE_BYTES,
-    ConversationCommand, ConversationProtocolMethod,
+    ConversationProtocolMethod,
 };
 use anyhow::{Result, anyhow, ensure};
 use interprocess::local_socket::{Stream, traits::Stream as _};
@@ -70,9 +70,8 @@ fn execute_with_connector(
         .map_err(|_| anyhow!("subagent_transport_failed"))?;
     let request_id = format!("subagent-{}", uuid::Uuid::new_v4().simple());
     let mut encoded = serde_json::to_vec(&json!({
-        "protocol": conversation_host_transport::STDIO_RPC_PROTOCOL,
+        "jsonrpc": "2.0",
         "id": request_id,
-        "workflowId": request_id,
         "method": method,
         "params": params,
     }))
@@ -99,16 +98,17 @@ fn execute_with_connector(
     }
     let frame: Value = serde_json::from_slice(&response)
         .map_err(|_| anyhow!("subagent_transport_invalid_response"))?;
-    if frame.get("protocol").and_then(Value::as_str)
-        != Some(conversation_host_transport::STDIO_RPC_PROTOCOL)
+    if frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
         || frame.get("id").and_then(Value::as_str) != Some(request_id.as_str())
-        || frame.get("workflowId").and_then(Value::as_str) != Some(request_id.as_str())
     {
         return Err(anyhow!("subagent_transport_invalid_response"));
     }
-    if frame.get("ok").and_then(Value::as_bool) != Some(true) {
+    if let Some(error) = frame.get("error") {
         return Err(anyhow!(stable_error_code(
-            frame.pointer("/error/code").and_then(Value::as_str)
+            error
+                .pointer("/data/code")
+                .and_then(Value::as_str)
+                .or_else(|| error.pointer("/code").and_then(Value::as_str))
         )));
     }
     let result = frame
@@ -168,20 +168,31 @@ pub(crate) fn request_for_method(
     params: &Value,
 ) -> Result<Value> {
     ensure!(params.is_object(), "invalid_params");
-    let request_id = format!("cli-{}", uuid::Uuid::new_v4().simple());
-    let mut frame = ConversationCommand::frame(&request_id, &request_id, method, params.clone());
     if method == ConversationProtocolMethod::Execute {
-        frame["args"] = frame["params"]
-            .as_object_mut()
-            .and_then(|params| params.remove("args"))
-            .ok_or_else(|| anyhow!("invalid_args"))?;
+        ensure!(
+            params
+                .get("args")
+                .and_then(Value::as_array)
+                .is_some_and(|args| !args.is_empty()),
+            "invalid_params"
+        );
     }
+    let request_id = format!("cli-{}", uuid::Uuid::new_v4().simple());
+    let wire_method = match method {
+        ConversationProtocolMethod::Execute => "cli.execute".to_string(),
+        other => other.as_str().to_string(),
+    };
+    let frame = json!({
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": wire_method,
+        "params": params.clone(),
+    });
     let encoded = serde_json::to_vec(&frame)?;
     ensure!(
         encoded.len() < CONVERSATION_PROTOCOL_MAX_FRAME_BYTES,
         "request_too_large"
     );
-    ConversationCommand::decode(&encoded).map_err(|error| anyhow!(error.code))?;
     Ok(frame)
 }
 
@@ -213,27 +224,28 @@ pub(crate) fn execute_host_call(
         let frame: Value =
             serde_json::from_slice(&bytes).map_err(|_| anyhow!("native_host_response_invalid"))?;
         ensure!(
-            frame.get("protocol") == request.get("protocol")
-                && frame.get("id") == request.get("id")
-                && frame.get("workflowId") == request.get("workflowId"),
+            frame.get("jsonrpc").and_then(Value::as_str) == Some("2.0"),
             "native_host_response_invalid"
         );
-        let terminal = match frame.get("kind").and_then(Value::as_str) {
-            Some("event") => {
-                ensure!(
-                    frame.get("event").is_some_and(Value::is_object),
-                    "native_host_response_invalid"
-                );
-                false
-            }
-            None | Some("terminal") => {
-                ensure!(
-                    frame.get("ok").is_some_and(Value::is_boolean),
-                    "native_host_response_invalid"
-                );
-                true
-            }
-            _ => return Err(anyhow!("native_host_response_invalid")),
+        // Stream notifications have no id; they belong to this request when
+        // their params.requestId matches.
+        let is_notification =
+            frame.get("method").and_then(Value::as_str) == Some("licoup.stream.event");
+        let terminal = if is_notification {
+            ensure!(
+                frame
+                    .get("params")
+                    .and_then(|params| params.get("requestId"))
+                    == request.get("id"),
+                "native_host_response_invalid"
+            );
+            false
+        } else {
+            ensure!(
+                frame.get("id") == request.get("id"),
+                "native_host_response_invalid"
+            );
+            true
         };
         if mode == HostOutput::Frames || !terminal {
             output
@@ -245,8 +257,8 @@ pub(crate) fn execute_host_call(
             if mode == HostOutput::Frames {
                 return Ok(HostResponse::Streamed);
             }
-            let result = if frame["ok"] == true {
-                frame.get("result").cloned()
+            let result = if let Some(result) = frame.get("result") {
+                Some(result.clone())
             } else {
                 frame
                     .get("error")
@@ -286,15 +298,21 @@ mod tests {
         )
         .unwrap();
         let mode = HostOutput::Frames;
-        let mut event = request.clone();
-        event["kind"] = json!("event");
-        event["sequence"] = json!(1);
-        event["event"] = json!({"text": "synthetic delta"});
-        let mut terminal = request.clone();
-        terminal["kind"] = json!("terminal");
-        terminal["sequence"] = json!(2);
-        terminal["ok"] = json!(true);
-        terminal["result"] = json!({"completed": true});
+        let request_id = request["id"].clone();
+        let event = json!({
+            "jsonrpc": "2.0",
+            "method": "licoup.stream.event",
+            "params": {
+                "requestId": request_id,
+                "sequence": 1,
+                "event": {"text": "synthetic delta"},
+            },
+        });
+        let terminal = json!({
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": {"completed": true},
+        });
         let frames = format!("{event}\n{terminal}\n").into_bytes();
         let mut output = Vec::new();
         let result = execute_host_call(

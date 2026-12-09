@@ -27,6 +27,12 @@ zeroize.workspace = true
 
 
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Storage_FileSystem",
+] }
+
 [target.'cfg(unix)'.dependencies]
 # The bounded process supervisor reaps children by process group and reports
 # exit status, which needs the platform wait and signal definitions.

@@ -1,7 +1,7 @@
 use anyhow::{Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::commit::{CommitKind, CommitUnit};
 use super::model::{WorkflowKind, WorkflowPlanRecord};
@@ -340,7 +340,7 @@ fn valid_transition(previous: Phase, next: Phase) -> bool {
     )
 }
 
-fn path_text(path: &PathBuf) -> Result<String> {
+fn path_text(path: &Path) -> Result<String> {
     path.to_str()
         .map(str::to_owned)
         .ok_or_else(|| anyhow!("collaboration_mcp_transaction_path_invalid"))

@@ -15,7 +15,7 @@ Updated: 2026-09-30
 It is independently buildable using published Rust dependencies and the neutral
 `licoup-foundation` crate for shared data-root resolution and process access leases.
 It has no native, Flutter, or domain-crate dependency. Runtime operations reach
-LicoUp through the public `licoup.stdio.v1` process contract of the installed
+LicoUp through the public `JSON-RPC 2.0` process contract of the installed
 native CLI. The outbound MCP client adapter remains a separate native capability.
 
 MCP transport credentials retain their independent `private_state` owner. They
@@ -77,7 +77,7 @@ They ensure the native host is available without requiring Flutter.
 For independent module development:
 
 ```sh
-node tools/scripts/cargo-client.mjs build -p licoup-public-gateway
+cargo build -p licoup-public-gateway
 licoup mcp reload --binary <built-lico-subagent-mcp>
 ```
 

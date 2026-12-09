@@ -3,7 +3,8 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use licoup_agent_runtime::work_context::{
@@ -224,7 +225,12 @@ pub struct ContinuityHost {
     owner_claimed: AtomicBool,
     runtime_bound: AtomicBool,
     using_script: AtomicBool,
+    attendance_wake: Arc<(Mutex<()>, Condvar)>,
 }
+
+/// Attendance cadence while the continuity store cannot be read: retry soon
+/// enough to recover, slowly enough that a degraded store is not hammered.
+const ATTENDANCE_ERROR_WAIT: Duration = Duration::from_secs(1);
 
 impl ContinuityHost {
     pub fn attach(store: ConversationStore) -> Result<Arc<Self>> {
@@ -264,6 +270,7 @@ impl ContinuityHost {
             owner_claimed: AtomicBool::new(false),
             runtime_bound: AtomicBool::new(false),
             using_script: AtomicBool::new(false),
+            attendance_wake: Arc::new((Mutex::new(()), Condvar::new())),
         });
         host.reload_qualification().map_err(attach_err)?;
         host.sync_adoption_stage().map_err(attach_err)?;
@@ -283,6 +290,73 @@ impl ContinuityHost {
 
     pub fn store(&self) -> &ConversationStore {
         &self.store
+    }
+
+    pub fn attendance_wake_pair(&self) -> Arc<(Mutex<()>, Condvar)> {
+        self.attendance_wake.clone()
+    }
+
+    /// Wake the attendance worker after writes it must observe. The notifier
+    /// holds the wake lock so a write that precedes it cannot lose its wakeup
+    /// between the worker's wait computation and the wait itself.
+    pub fn notify_attendance(&self) {
+        let (lock, cv) = &*self.attendance_wake;
+        let _guard = lock.lock().unwrap_or_else(|poison| poison.into_inner());
+        cv.notify_all();
+    }
+
+    /// How long the attendance worker may sleep before time-due work exists.
+    /// `None` means no pending wake and no scheduled due goal: the worker can
+    /// sleep until a write notifies it instead of polling SQLite.
+    pub fn next_attendance_wait(&self) -> Option<Duration> {
+        const MIN_WAIT: Duration = Duration::from_millis(100);
+        const MAX_WAIT: Duration = Duration::from_secs(60);
+        if !self.owner_claimed.load(Ordering::SeqCst) {
+            return None;
+        }
+        let now = continuity_now_ms();
+        let wakes = match list_all_pending_wakes(&self.store) {
+            Ok(wakes) => wakes,
+            Err(_) => return Some(ATTENDANCE_ERROR_WAIT),
+        };
+        let goals = match list_due_goals(&self.store, i64::MAX) {
+            Ok(goals) => goals,
+            Err(_) => return Some(ATTENDANCE_ERROR_WAIT),
+        };
+        let mut immediate = false;
+        let mut earliest: Option<i64> = None;
+        let mut record_future = |due: i64| {
+            earliest = Some(earliest.map_or(due, |current: i64| current.min(due)));
+        };
+        for (_, wake) in &wakes {
+            match wake.due_at {
+                Some(due) if due <= now => immediate = true,
+                Some(due) => record_future(due),
+                None => {
+                    if read_goal_bundle(&self.store, &wake.goal_id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|(_, progress)| {
+                            progress.lifecycle == ContinuityGoalLifecycle::Waiting
+                        })
+                    {
+                        immediate = true;
+                    }
+                }
+            }
+        }
+        for (_, _, due) in &goals {
+            if *due <= now {
+                immediate = true;
+            } else {
+                record_future(*due);
+            }
+        }
+        if immediate {
+            return Some(MIN_WAIT);
+        }
+        earliest
+            .map(|due| Duration::from_millis((due - now).max(0) as u64).clamp(MIN_WAIT, MAX_WAIT))
     }
 
     pub fn host_generation(&self) -> i64 {
@@ -775,7 +849,7 @@ impl ContinuityHost {
     pub fn drain_wakes(&self, conversation_id: &str) -> Result<WakeDrain, ContinuityFailure> {
         let reconciled = self.reconcile_unknown_effects()?;
         let mut wakes = read_pending_wakes(&self.store, conversation_id)?;
-        wakes.sort_by(|left, right| right.settlement.is_some().cmp(&left.settlement.is_some()));
+        wakes.sort_by_key(|wake| std::cmp::Reverse(wake.settlement.is_some()));
         let unknown = lock(&self.unknown_effects).clone();
         let generation = self.host_generation();
         let now = continuity_now_ms();
@@ -1916,6 +1990,7 @@ impl ContinuityHost {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn finish_ingress_proposal(
         &self,
         conversation_id: &str,

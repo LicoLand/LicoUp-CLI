@@ -37,7 +37,7 @@ pub fn tokens(sql: &str) -> Result<Vec<String>> {
                     break;
                 }
             }
-            ensure!(closed, "unsupported_state_shape");
+            ensure!(closed, "sqlite_contract_mismatch");
             continue;
         }
         if matches!(ch, '\'' | '"' | '`' | '[') {
@@ -56,7 +56,7 @@ pub fn tokens(sql: &str) -> Result<Vec<String>> {
                 }
                 value.push(next);
             }
-            ensure!(closed, "unsupported_state_shape");
+            ensure!(closed, "sqlite_contract_mismatch");
             out.push(if ch == '\'' {
                 format!("'{}'", value.replace('\'', "''"))
             } else {
@@ -89,7 +89,7 @@ fn declaration(sql: &str) -> Result<Vec<Vec<String>>> {
     let begin = tokens
         .iter()
         .position(|token| token == "(")
-        .ok_or_else(|| anyhow::anyhow!("unsupported_state_shape"))?;
+        .ok_or_else(|| anyhow::anyhow!("sqlite_contract_mismatch"))?;
     let mut result = Vec::new();
     let mut depth = 1;
     let mut start = begin + 1;
@@ -111,7 +111,7 @@ fn declaration(sql: &str) -> Result<Vec<Vec<String>>> {
             return Ok(result);
         }
     }
-    anyhow::bail!("unsupported_state_shape")
+    anyhow::bail!("sqlite_contract_mismatch")
 }
 
 fn table_sql(connection: &Connection, name: &str) -> Result<Option<String>> {
@@ -187,9 +187,9 @@ pub fn validate_table(
     variant: Option<ColumnVariant<'_>>,
 ) -> Result<()> {
     let actual_sql =
-        table_sql(source, name)?.ok_or_else(|| anyhow::anyhow!("unsupported_state_shape"))?;
+        table_sql(source, name)?.ok_or_else(|| anyhow::anyhow!("sqlite_contract_mismatch"))?;
     let expected_sql =
-        table_sql(reference, name)?.ok_or_else(|| anyhow::anyhow!("unsupported_state_shape"))?;
+        table_sql(reference, name)?.ok_or_else(|| anyhow::anyhow!("sqlite_contract_mismatch"))?;
     let mut expected = declaration(&expected_sql)?;
     let actual = declaration(&actual_sql)?;
     let actual_columns = columns(source, name)?;
@@ -216,7 +216,7 @@ pub fn validate_table(
         if let Some(value) = expected_columns.get_mut(column) {
             ensure!(
                 value.2.as_deref().map(tokens).transpose()? == Some(vec!["0".into()]),
-                "unsupported_state_shape"
+                "sqlite_contract_mismatch"
             );
             value.2 = None;
         }
@@ -230,35 +230,35 @@ pub fn validate_table(
     }
     // Token declarations also catch defaults, CHECK, FK actions/deferral,
     // collation, generated columns, conflict algorithms and extra columns.
-    ensure!(actual == expected, "unsupported_state_shape");
+    ensure!(actual == expected, "sqlite_contract_mismatch");
     ensure!(
         actual_columns.len() == expected_columns.len(),
-        "unsupported_state_shape"
+        "sqlite_contract_mismatch"
     );
     for (name, (kind, required, default, pk, hidden)) in expected_columns {
         let observed = actual_columns
             .get(&name)
-            .ok_or_else(|| anyhow::anyhow!("unsupported_state_shape"))?;
+            .ok_or_else(|| anyhow::anyhow!("sqlite_contract_mismatch"))?;
         ensure!(
             observed.0.eq_ignore_ascii_case(&kind)
                 && observed.1 == required
                 && observed.3 == pk
                 && observed.4 == hidden,
-            "unsupported_state_shape"
+            "sqlite_contract_mismatch"
         );
         ensure!(
             observed.2.as_deref().map(tokens).transpose()?
                 == default.as_deref().map(tokens).transpose()?,
-            "unsupported_state_shape"
+            "sqlite_contract_mismatch"
         );
     }
     ensure!(
         definitions(source, name, "index")? == definitions(reference, name, "index")?,
-        "unsupported_state_shape"
+        "sqlite_contract_mismatch"
     );
     ensure!(
         definitions(source, name, "trigger")? == definitions(reference, name, "trigger")?,
-        "unsupported_state_shape"
+        "sqlite_contract_mismatch"
     );
     // Relationships declared by another table belong to that table. SQLite
     // enforces them on the affected operation; their presence does not make

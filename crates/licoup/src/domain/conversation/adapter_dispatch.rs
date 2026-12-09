@@ -52,6 +52,14 @@ fn parser_kind(adapter: HistoryAdapter, path: &Path) -> Option<HistoryParserKind
     if !adapter.accepts_file(path, &extension) {
         return None;
     }
+    if adapter == HistoryAdapter::Devin {
+        // Devin's store is queried through dedicated indexes, never the
+        // generic per-table fallback that would walk a multi-gigabyte file.
+        return Some(HistoryParserKind::DevinSqlite);
+    }
+    if adapter == HistoryAdapter::Factory && matches!(extension.as_str(), "jsonl" | "ndjson") {
+        return Some(HistoryParserKind::FactoryJsonLines);
+    }
     match extension.as_str() {
         "jsonl" | "ndjson" => Some(match adapter {
             HistoryAdapter::LicoAgent => HistoryParserKind::LicoAgentJsonLines,

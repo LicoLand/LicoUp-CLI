@@ -72,7 +72,14 @@ pub(super) fn check_github(params: &Value) -> Result<Value> {
         );
     }
     let target_track = super::params::target_release_track(params)?;
-    let release = fetch_release_metadata(&repo, &github_api_base(params), target_track)?;
+    let Some(release) = fetch_release_metadata(&repo, &github_api_base(params), target_track)?
+    else {
+        let checked = check_without_published_release(params)?;
+        return bind_github_check(
+            params,
+            decorate_check(checked, String::new(), String::new(), None),
+        );
+    };
     let tag = release
         .get("tag_name")
         .and_then(Value::as_str)
@@ -111,7 +118,7 @@ fn check_without_manifest(
     tag: &str,
     release_url: &str,
 ) -> Result<Value> {
-    use crate::domain::client_state_migration::ReleaseTrack;
+    use crate::domain::product_identity::ReleaseTrack;
 
     let running_track = ReleaseTrack::running()?;
     let target_track = super::params::target_release_track(params)?;
@@ -130,6 +137,31 @@ fn check_without_manifest(
         "updateAvailable": false,
         "errorCode": if no_newer_release { "" } else { "client_update_metadata_unavailable" },
         "availabilityEvidence": "publishedReleaseMetadata",
+        "productionReady": false,
+        "publicMetadataOnly": true,
+        "storeCredentialsRequired": false,
+    }))
+}
+
+/// The selected track has no published release at all: the repository's
+/// release endpoint answers 404. That is an honest empty answer — no newer
+/// version exists for this client — so the check reports up to date rather
+/// than a fetch failure. Nothing here is update evidence: any real manifest
+/// still passes through full signature verification.
+fn check_without_published_release(params: &Value) -> Result<Value> {
+    let running_track = crate::domain::product_identity::ReleaseTrack::running()?;
+    let target_track = super::params::target_release_track(params)?;
+    let running_version = super::params::product_version(params)?;
+    Ok(json!({
+        "ok": true,
+        "mode": CLIENT_UPDATE_MODE,
+        "phase": "upToDate",
+        "runningReleaseTrack": running_track.as_str(),
+        "targetReleaseTrack": target_track.as_str(),
+        "runningVersion": running_version,
+        "updateAvailable": false,
+        "errorCode": "",
+        "availabilityEvidence": "noPublishedRelease",
         "productionReady": false,
         "publicMetadataOnly": true,
         "storeCredentialsRequired": false,
@@ -289,33 +321,37 @@ fn update_agent() -> Agent {
 fn fetch_release_metadata(
     repo: &str,
     api_base: &str,
-    track: crate::domain::client_state_migration::ReleaseTrack,
-) -> Result<Value> {
+    track: crate::domain::product_identity::ReleaseTrack,
+) -> Result<Option<Value>> {
     // GitHub's `latest` endpoint intentionally excludes prereleases. Nightly
     // therefore has one fixed, replaceable prerelease tag while Stable keeps
     // the ordinary latest-release source. The signed manifest remains the
     // authority for the exact candidate version and migration frontier.
     let selector = match track {
-        crate::domain::client_state_migration::ReleaseTrack::Nightly => "tags/nightly",
-        crate::domain::client_state_migration::ReleaseTrack::Stable => "latest",
+        crate::domain::product_identity::ReleaseTrack::Nightly => "tags/nightly",
+        crate::domain::product_identity::ReleaseTrack::Stable => "latest",
     };
     let url = format!("{api_base}/repos/{repo}/releases/{selector}");
-    let response = resolve_and_get(&update_agent(), &url, true)?;
+    let Some(response) = resolve_and_get_optional(&update_agent(), &url, true)? else {
+        return Ok(None);
+    };
     let bytes = bounded_body(
         response,
         MAX_RELEASE_METADATA_BYTES,
         "GitHub release metadata",
     )?;
-    serde_json::from_slice(&bytes).context("GitHub release metadata is not valid JSON")
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .context("GitHub release metadata is not valid JSON")
 }
 
 #[cfg(test)]
 pub(super) fn release_metadata_path_for_test(
-    track: crate::domain::client_state_migration::ReleaseTrack,
+    track: crate::domain::product_identity::ReleaseTrack,
 ) -> String {
     let selector = match track {
-        crate::domain::client_state_migration::ReleaseTrack::Nightly => "tags/nightly",
-        crate::domain::client_state_migration::ReleaseTrack::Stable => "latest",
+        crate::domain::product_identity::ReleaseTrack::Nightly => "tags/nightly",
+        crate::domain::product_identity::ReleaseTrack::Stable => "latest",
     };
     format!("/repos/{DEFAULT_REPO}/releases/{selector}")
 }
@@ -326,6 +362,15 @@ fn fetch_bounded_bytes(agent: &Agent, url: &str, max_bytes: u64) -> Result<Vec<u
 }
 
 fn resolve_and_get(agent: &Agent, url: &str, api: bool) -> Result<ureq::Response> {
+    resolve_and_get_optional(agent, url, api)?
+        .ok_or_else(|| anyhow!("client update github fetch returned status 404"))
+}
+
+/// Same resolution as [`resolve_and_get`], except an HTTP 404 answers `None`:
+/// the release-metadata endpoint of a repository that has not published the
+/// selected track yet is an honest empty answer, not a fetch failure. Asset
+/// fetches keep treating 404 as an error through the strict variant.
+fn resolve_and_get_optional(agent: &Agent, url: &str, api: bool) -> Result<Option<ureq::Response>> {
     let mut current = url.to_string();
     for _ in 0..=MAX_REDIRECTS {
         let mut request = agent.get(&current).set("User-Agent", UPDATE_UA);
@@ -348,11 +393,14 @@ fn resolve_and_get(agent: &Agent, url: &str, api: bool) -> Result<ureq::Response
             current = location.to_string();
             continue;
         }
+        if status == 404 {
+            return Ok(None);
+        }
         ensure!(
             status == 200,
             "client update github fetch returned status {status}"
         );
-        return Ok(response);
+        return Ok(Some(response));
     }
     bail!("client update github fetch exceeded the redirect limit")
 }

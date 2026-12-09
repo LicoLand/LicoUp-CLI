@@ -596,8 +596,8 @@ mod tests {
             fs::write(&source, format!("record {index}\n")).unwrap();
             paths.push(source);
         }
-        for index in 0..paths.len() {
-            let key = key_for(&[&paths[index]]);
+        for (index, path) in paths.iter().enumerate() {
+            let key = key_for(&[path]);
             cache.insert(key, vec![json!({"nativeSessionId": format!("s{index}")})]);
         }
         assert!(

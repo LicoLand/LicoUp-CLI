@@ -9,6 +9,129 @@ use std::io::{self, Read, Write};
 
 pub use crate::platform::conversation_host_client::HostOutput;
 
+/// Normalize user-facing commands into their canonical CLI routes.
+///
+/// `state get`/`state set` accept `--collection <name>` as an alternative to
+/// the positional collection argument, and `--stdin` instead of a positional
+/// document payload. Trailing `--json` is stripped (it only affects output
+/// formatting, not command routing).
+pub fn normalize(args: Vec<String>) -> Result<Vec<String>> {
+    let mut result = args;
+    // Strip trailing --json (output formatting flag, not a routing token)
+    if result.last().is_some_and(|a| a == "--json") {
+        result.pop();
+    }
+    // Normalize state get/set --collection into positional
+    if result.len() >= 2 && result[0] == "state" {
+        let sub = result[1].as_str();
+        if sub == "get" || sub == "set" {
+            let mut positional = Vec::new();
+            let mut i = 2;
+            // Collect existing positionals before any options
+            while i < result.len() && !result[i].starts_with('-') {
+                positional.push(result[i].clone());
+                i += 1;
+            }
+            // Scan remaining tokens for --collection and --stdin
+            let mut stdin_mode = false;
+            let mut collection_opt = None;
+            let mut document_opt = None;
+            let mut unrecognized = Vec::new();
+            while i < result.len() {
+                match result[i].as_str() {
+                    "--collection" if i + 1 < result.len() => {
+                        collection_opt = Some(result[i + 1].clone());
+                        i += 2;
+                    }
+                    "--document" if i + 1 < result.len() => {
+                        document_opt = Some(result[i + 1].clone());
+                        i += 2;
+                    }
+                    "--stdin" => {
+                        stdin_mode = true;
+                        i += 1;
+                    }
+                    _ => {
+                        unrecognized.push(result[i].clone());
+                        i += 1;
+                    }
+                }
+            }
+            // Rebuild: state <sub> [collection] [payload]
+            let mut normalized = vec!["state".to_string(), sub.to_string()];
+            let positional_count = positional.len();
+            if !positional.is_empty() {
+                normalized.extend(positional);
+            } else if let Some(coll) = collection_opt {
+                normalized.push(coll);
+            }
+            if sub == "set" && !stdin_mode && positional_count < 2 {
+                // `--document <json>` is the option spelling of the positional
+                // payload, mirroring how `--collection` spells the first one.
+                if let Some(document) = document_opt {
+                    normalized.push(document);
+                }
+            }
+            if sub == "set" && stdin_mode {
+                // `state set <collection> --stdin` reads the document payload
+                // from stdin: keep the marker in the payload position so
+                // materialize_private_stdin_json substitutes the piped JSON
+                // exactly where admission expects the positional payload.
+                normalized.push("--stdin".to_string());
+            }
+            // Unknown tokens survive normalization so command admission can
+            // still reject them with the stable unknown-option error class.
+            normalized.extend(unrecognized);
+            return Ok(normalized);
+        }
+    }
+    Ok(result)
+}
+
+/// Check whether the args name a direct host-RPC method call that bypasses
+/// CLI admission. Returns `Some(request)` for host-routed commands, `None`
+/// for commands that follow the normal admission path.
+///
+/// `catalog <operation> [--params <json>]` routes through the shared
+/// persistent host rather than opening a process-local catalog runtime, so
+/// mutations wake live `catalog.observe` subscribers in the host and every
+/// client reads one converged engine state.
+pub fn named_request(args: &[String]) -> Result<Option<Value>> {
+    if args.len() < 2 || args[0] != "catalog" {
+        return Ok(None);
+    }
+    const OPERATIONS: &[&str] = &[
+        "status",
+        "list",
+        "refresh",
+        "invalidate",
+        "reconnect",
+        "purge",
+        "observe",
+        "receipt",
+    ];
+    let operation = args[1].as_str();
+    if !OPERATIONS.contains(&operation) {
+        return Ok(None);
+    }
+    let mut params = Value::Object(serde_json::Map::new());
+    let mut index = 2;
+    while index < args.len() {
+        if args[index] == "--params" && index + 1 < args.len() {
+            params =
+                serde_json::from_str(&args[index + 1]).map_err(|_| anyhow!("invalid_params"))?;
+            index += 2;
+        } else {
+            index += 1;
+        }
+    }
+    let method = ConversationProtocolMethod::from_wire(&format!("catalog.{operation}"))
+        .ok_or_else(|| anyhow!("invalid_method"))?;
+    Ok(Some(conversation_host_client::request_for_method(
+        method, &params,
+    )?))
+}
+
 /// Validate before the executable starts a host or touches client state.
 pub fn request_for_command(command: &AdmittedCommand) -> Result<Option<(Value, HostOutput)>> {
     let (method, output) = match command.path() {
@@ -66,9 +189,7 @@ pub fn execute_host_call(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contracts::conversation_protocol::{
-        CONVERSATION_PROTOCOL_METHODS, ConversationCommand,
-    };
+    use crate::contracts::conversation_protocol::CONVERSATION_PROTOCOL_METHODS;
     use crate::ffi::commands::admit_cli_command;
 
     fn admitted(method: &str, params: &str) -> AdmittedCommand {
@@ -83,8 +204,20 @@ mod tests {
 
     #[test]
     fn every_generated_native_method_has_a_cli_call() {
-        for method in CONVERSATION_PROTOCOL_METHODS {
-            let params = if method == "execute" {
+        // Server-meta methods are answered by the stdio server itself and are
+        // never forwarded through `rpc call` into the persistent host.
+        const SERVER_META_METHODS: [&str; 5] = [
+            "cli.execute",
+            "rpc.ping",
+            "system.ping",
+            "rpc.cancel",
+            "$/cancelRequest",
+        ];
+        for method in CONVERSATION_PROTOCOL_METHODS
+            .iter()
+            .filter(|method| !SERVER_META_METHODS.contains(*method))
+        {
+            let params = if *method == "execute" {
                 r#"{"args":["commands"]}"#
             } else {
                 "{}"
@@ -92,9 +225,9 @@ mod tests {
             let (frame, mode) = request_for_command(&admitted(method, params))
                 .unwrap()
                 .unwrap();
-            assert_eq!(frame["method"], method);
+            assert_eq!(frame["method"], *method);
             assert_eq!(mode, HostOutput::Frames);
-            ConversationCommand::decode(&serde_json::to_vec(&frame).unwrap()).unwrap();
+            assert_eq!(frame["jsonrpc"], "2.0");
         }
         assert!(request_for_command(&admitted("unknown-private-method", "{}")).is_err());
         assert!(request_for_command(&admitted("execute", "{}")).is_err());

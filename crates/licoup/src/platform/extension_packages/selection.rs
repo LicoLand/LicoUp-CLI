@@ -188,7 +188,7 @@ pub fn select_generation(
     }
     // Deterministic: the highest installed version the user has switched on is
     // the generation, and the ordering does not depend on directory iteration.
-    installed.sort_by(|left, right| version_key(&right.version).cmp(&version_key(&left.version)));
+    installed.sort_by_key(|package| std::cmp::Reverse(version_key(&package.version)));
     let installed_versions = installed
         .iter()
         .map(|package| package.version.clone())
@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn a_version_ordering_is_deterministic_and_semantic() {
         let mut versions = vec!["1.0.0", "0.9.9", "1.0.0-rc.1", "10.0.0"];
-        versions.sort_by(|left, right| version_key(right).cmp(&version_key(left)));
+        versions.sort_by_key(|version| std::cmp::Reverse(version_key(version)));
         assert_eq!(versions, vec!["10.0.0", "1.0.0", "1.0.0-rc.1", "0.9.9"]);
     }
 

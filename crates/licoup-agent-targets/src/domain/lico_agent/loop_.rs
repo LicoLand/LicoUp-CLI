@@ -5,16 +5,29 @@ use crate::port::AgentTargetPort;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub fn run_turn(
-    port: &AgentTargetPort,
-    transport: &dyn LlmTransport,
-    model: &str,
-    system_prompt: &str,
-    history: &mut Vec<Value>,
-    tools: &ToolRegistry,
-    abort: &AtomicBool,
+pub(super) struct TurnContext<'a> {
+    pub port: &'a AgentTargetPort,
+    pub transport: &'a dyn LlmTransport,
+    pub model: &'a str,
+    pub system_prompt: &'a str,
+    pub history: &'a mut Vec<Value>,
+    pub tools: &'a ToolRegistry,
+    pub abort: &'a AtomicBool,
+}
+
+pub(super) fn run_turn(
+    context: TurnContext<'_>,
     mut on_event: impl FnMut(AgentEvent),
 ) -> Result<(), String> {
+    let TurnContext {
+        port,
+        transport,
+        model,
+        system_prompt,
+        history,
+        tools,
+        abort,
+    } = context;
     on_event(AgentEvent::TurnStart);
     let tool_defs = tools.definitions_for_llm();
     let mut messages = vec![json!({"role": "system", "content": system_prompt})];

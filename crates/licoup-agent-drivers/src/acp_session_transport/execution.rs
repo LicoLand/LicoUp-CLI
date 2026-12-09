@@ -18,6 +18,9 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
+// ACP session executions keep the shared adapter entry shape — one driver
+// spec, one turn request — like the sibling codex and claude-code drivers.
+#[allow(clippy::too_many_arguments)]
 pub fn execute(
     driver: AcpSessionDriverSpec,
     executable: &str,

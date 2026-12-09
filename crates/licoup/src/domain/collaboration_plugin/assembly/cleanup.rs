@@ -1,7 +1,7 @@
 use anyhow::{Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::model::LocalAssemblyRecord;
 use crate::platform::client_state::ClientStateStore;
@@ -142,7 +142,7 @@ fn write(store: &ClientStateStore, values: &[PendingAssemblyCleanup]) -> Result<
         .map(|_| ())
 }
 
-fn path_text(path: &PathBuf) -> Result<String> {
+fn path_text(path: &Path) -> Result<String> {
     path.to_str()
         .map(str::to_owned)
         .ok_or_else(|| anyhow!("collaboration_local_server_destination_encoding_invalid"))

@@ -10,7 +10,7 @@ use super::*;
 use crate::platform::runtime_adapters::RuntimeAdapter;
 use licoup_agent_adapter_sdk::adapters::ProtocolSignalKind;
 
-const ALL: [RuntimeAdapter; 13] = [
+const ALL: [RuntimeAdapter; 15] = [
     RuntimeAdapter::Antigravity,
     RuntimeAdapter::ClaudeCode,
     RuntimeAdapter::Codex,
@@ -24,6 +24,8 @@ const ALL: [RuntimeAdapter; 13] = [
     RuntimeAdapter::Pi,
     RuntimeAdapter::LicoAgent,
     RuntimeAdapter::DeepSeekHarness,
+    RuntimeAdapter::Devin,
+    RuntimeAdapter::Factory,
 ];
 
 /// The iron rule: one Agent, one declaration, one parser. The dispatch enum and

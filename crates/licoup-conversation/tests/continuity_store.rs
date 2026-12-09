@@ -226,7 +226,7 @@ fn current_schema_repairs_missing_defaults_and_designation_trigger() {
 }
 
 #[test]
-fn newer_continuity_schema_is_rejected_without_rewriting_it() {
+fn newer_continuity_schema_repairs_required_tables_without_rewriting_version() {
     let store = ConversationStore::open_in_memory().unwrap();
     store.ensure_continuity_migrated().unwrap();
     store
@@ -235,15 +235,19 @@ fn newer_continuity_schema_is_rejected_without_rewriting_it() {
                 "UPDATE continuity_schema SET value='8' WHERE key='version'",
                 [],
             )?;
+            unit.execute("DROP TABLE continuity_effects", [])?;
             unit.request_commit();
             Ok(())
         })
         .unwrap();
 
-    let error = store.ensure_continuity_migrated().unwrap_err();
-    assert_eq!(error.to_string(), "continuity_schema_unsupported_version");
+    assert!(store.ensure_continuity_migrated().unwrap());
     let version = store
         .with_continuity_unit_of_work(|unit| {
+            let count = unit.query_row("SELECT COUNT(*) FROM continuity_effects", [], |row| {
+                row.get::<_, i64>(0)
+            })?;
+            assert_eq!(count, 0);
             Ok(unit.query_row(
                 "SELECT value FROM continuity_schema WHERE key='version'",
                 [],
@@ -1614,7 +1618,7 @@ fn pending_obligation_pages_and_scan_ignore_growing_acked_history() {
             .all(|row| !first.iter().any(|seen| seen.1 == row.1))
     );
     assert!(list_unacked_child_work(&harness.store).unwrap().len() >= 4);
-    assert!(PENDING_OBLIGATION_PAGE_SIZE >= 2);
+    const { assert!(PENDING_OBLIGATION_PAGE_SIZE >= 2) };
 
     record_child_work_live(
         &harness.store,

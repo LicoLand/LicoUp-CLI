@@ -156,7 +156,7 @@ fn selection_for(path: &Path, file_name: &str) -> VerifiedUpdateSelection {
         target_release_track: "stable".to_string(),
         running_version: "0.0.1".to_string(),
         version: "999.0.0".to_string(),
-        migration_frontier: crate::domain::client_state_migration::frontier_projection().unwrap(),
+        migration_frontier: serde_json::json!({"domains":[]}),
         classification: serde_json::json!("optional"),
         release_notes_url: serde_json::json!("https://updates.invalid/999.0.0"),
         migration_notes: serde_json::json!([]),

@@ -48,17 +48,9 @@ licoup subagents execute --stdin-json true < invocation.json
 licoup rpc call METHOD --stdin-json true < params.json
 ```
 
-请求体为方法的原生 `params` 对象。通用 `execute` 方法的请求体还包含
-`args`，即已注册命令的参数数组。`rpc call` 先验证生成的方法，再连接
-宿主。它输出原始 `licoup.stdio.v1` NDJSON 帧，事件到达即刷新输出，
-收到响应或终态帧后结束。沿用协议既有的单帧大小边界，不增加总输出截断或
-任务期限。观察者断开不会向 Agent 发送中断。
-
-双向客户端使用 `licoup rpc conversation` 连接持久原生宿主，承载同一
-生成的方法帧。`licoup rpc stdio` 提供本地命令桥。持久 Agent 派发、
-attach、活跃 turn 查询、会话动作、目录观察和策略执行均保留为原生方法。
-原生可执行程序拥有宿主的启动与生命周期，无需 Flutter 启动或操作它。
-内部 `rpc conversation-host` 入口由该原生进程监督器使用。
+请求体为方法的 `params` 对象。`rpc call` 按行输出 JSON-RPC 2.0 通知和响应。
+双向客户端启动 `licoup serve --stdio`，由原生程序管理持久宿主。
+[Desktop 进程契约](../CLI-JSONRPC-CONTRACT.md) 定义方法、参数、关联标识、取消及独占数据操作。
 
 本地 `agent.conversation.execution` 流查看一轮精确 dispatch。
 记录归属、游标与观察契约由
@@ -81,7 +73,7 @@ MCP 进程。开发时 `start` 与 `reload` 可通过 `--binary` 明确指定 MC
 | 关注点 | 源码 |
 | --- | --- |
 | 准入、帮助与命令目录 | `crates/licoup/src/ffi/commands/mod.rs` |
-| 生成的 RPC 方法权威 | `schemas/conversation_protocol/conversation_protocol.schema.json` |
+| RPC 方法注册表 | `crates/licoup/src/contracts/conversation_protocol.rs` |
 | CLI 请求投影 | `crates/licoup/src/ffi/commands/native_rpc.rs` |
 | 原生宿主帧与流式输出 | `crates/licoup/src/platform/conversation_host_client.rs` |
 | 原生可执行程序与宿主启动 | `crates/licoup/src/bin/licoup.rs` 与 `bin/licoup/conversation_host.rs` |

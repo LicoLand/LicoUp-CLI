@@ -139,7 +139,7 @@ struct HttpPermit;
 impl HttpPermit {
     fn acquire() -> Result<Self> {
         let acquired = HTTP_IN_FLIGHT
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
                 (active < MAX_HTTP_IN_FLIGHT).then_some(active + 1)
             })
             .is_ok();

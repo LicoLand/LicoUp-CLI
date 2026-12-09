@@ -18,7 +18,7 @@ fn native_event(timestamp: &str, prompt: u64, completion: u64) -> String {
     .to_string()
 }
 
-fn native_params(history_root: &PathBuf, state_root: &PathBuf, now: &str) -> Value {
+fn native_params(history_root: &Path, state_root: &Path, now: &str) -> Value {
     json!({
         "agent": "claude-code",
         "root": history_root.to_string_lossy(),
@@ -29,7 +29,7 @@ fn native_params(history_root: &PathBuf, state_root: &PathBuf, now: &str) -> Val
     })
 }
 
-fn write_native_events(path: &PathBuf, count: u64) {
+fn write_native_events(path: &Path, count: u64) {
     let mut content = String::new();
     for index in 0..count {
         content.push_str(&native_event("2026-07-10T10:00:00Z", 1 + index, 1));

@@ -108,8 +108,7 @@ def make_fixtures(directory: Path, sandbox: Path) -> None:
 
 def run_scenario(fixtures: Path, sandbox: Path) -> subprocess.CompletedProcess:
     command = [
-        "node",
-        "tools/scripts/cargo-client.mjs",
+        "cargo",
         "test",
         "--manifest-path",
         "crates/licoup/Cargo.toml",

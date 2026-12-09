@@ -617,8 +617,10 @@ fn invalid_provider_views_and_objects_never_publish_partial_state() {
         .insert(entry.object_id.clone(), HistoryStoreError::StaleInventory);
     cases.push((stale, RecoveryError::StaleInventory));
 
-    let mut inaccessible = TestStore::default();
-    inaccessible.list_error = Some(HistoryStoreError::AccessRequired);
+    let inaccessible = TestStore {
+        list_error: Some(HistoryStoreError::AccessRequired),
+        ..TestStore::default()
+    };
     cases.push((inaccessible, RecoveryError::AccessRequired));
 
     for (store, expected) in cases {
@@ -817,8 +819,10 @@ fn provider_access_and_identity_authority_are_independent_prerequisites() {
         }
     }
 
-    let mut inaccessible = TestStore::default();
-    inaccessible.list_error = Some(HistoryStoreError::AccessRequired);
+    let inaccessible = TestStore {
+        list_error: Some(HistoryStoreError::AccessRequired),
+        ..TestStore::default()
+    };
     let secret = RecoverySecret::from_bytes(random_test_key());
     let package = RecoveryPackage::wrap(&secret, b"synthetic-authority", &BTreeMap::new()).unwrap();
     let mut target = TestTarget::default();

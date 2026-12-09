@@ -95,7 +95,7 @@ pub(super) fn scan_targets_with_store(
         })
         .collect::<Vec<_>>();
     let concurrency = target_scan_concurrency(params, probes.len());
-    if selected.is_some() {
+    if let Some(selected) = &selected {
         let outcomes = run_bounded_target_probes(probes, concurrency, |mut probe| {
             let target_id = probe.def.id.to_string();
             let candidate = scan_target_with_manual(
@@ -122,8 +122,6 @@ pub(super) fn scan_targets_with_store(
         upsert_discovery_cache_many(store, &successful)?;
         let mut outcomes = outcomes.into_iter().collect::<BTreeMap<_, _>>();
         let results = selected
-            .as_ref()
-            .expect("selected scan has selected slots")
             .iter()
             .map(|selected| match outcomes.remove(&selected.id).flatten() {
                 Some(candidate) => json!({

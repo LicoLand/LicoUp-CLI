@@ -32,7 +32,7 @@ const TEMPORARY_EXCEPTIONS = Object.freeze([]);
 //     generation (aead 0.6, cipher 0.5, poly1305 0.9, universal-hash 0.6,
 //     chacha20poly1305 0.11, sha2 0.11, ed25519-dalek 3, x25519-dalek 3);
 //     the workspace dependency table pins the 0.10 / dalek-2 one directly
-//     for local cryptography, consumed by licoup and licoup migrate
+//     for local cryptography, consumed by licoup
 //     (chacha20poly1305 0.10, sha2 0.10,
 //     hkdf 0.12, hmac 0.12, ed25519-dalek 2, rand_core 0.6). Converging them
 //     means moving those direct pins onto the SDK generation, which is a
@@ -61,14 +61,14 @@ const TRACKED_DUPLICATE_GENERATIONS = Object.freeze({
   "curve25519-dalek": "4.1.3 via ed25519-dalek 2.2.0 (direct pin) vs 5.0.0 via ed25519-dalek 3/x25519-dalek 3 (licoarc 0.2.0)",
   digest: "0.10.7 via sha2 0.10.9/hmac 0.12.1/curve25519-dalek 4 (direct pins) vs 0.11.3 via the licoarc 0.2.0 generation (sha2 0.11, hmac 0.13, ecdsa 0.17, sha3 0.11)",
   ed25519: "2.2.3 via ed25519-dalek 2.2.0 (direct pin) vs 3.0.0 via ed25519-dalek 3 (licoarc 0.2.0)",
-  "ed25519-dalek": "2.2.0 workspace direct pin (licoup, licoup migrate) vs 3.0.0 via licoarc 0.2.0",
+  "ed25519-dalek": "2.2.0 workspace direct pin (licoup) vs 3.0.0 via licoarc 0.2.0",
   getrandom: "0.2.17 via rand_core 0.6.4 and ring 0.17 (direct pins, ureq TLS) vs 0.3.4 via rand 0.9 (a4mp) vs 0.4.3 via licoarc-client 0.2.0 and tempfile",
   hkdf: "0.12.4 workspace direct pin (licoup) vs 0.13.0 via licoarc 0.2.0",
   hmac: "0.12.1 via hkdf 0.12 (workspace pin) and a4mp vs 0.13.0 via licoarc 0.2.0",
   inout: "0.1.4 via cipher 0.4.4 (direct pin) vs 0.2.2 via cipher 0.5.2 and aead 0.6.1 (licoarc 0.2.0)",
   nix: "0.27.1 via command-group 5.0.1 and workspace direct pins vs 0.31.3 via zip 9.0.3 (target cfg macos/bsd)",
   poly1305: "0.8.0 via chacha20poly1305 0.10.1 (direct pin) vs 0.9.1 via chacha20poly1305 0.11.0 (licoarc 0.2.0)",
-  rand_core: "0.6.4 workspace direct pin (licoup, licoup migrate, licoup-private-gateway; ed25519-dalek 2, crypto-common 0.1) vs 0.9.5 via rand 0.9 (a4mp) vs 0.10.1 via crypto-common 0.2 (licoarc 0.2.0)",
+  rand_core: "0.6.4 workspace direct pin (licoup, licoup-private-gateway; ed25519-dalek 2, crypto-common 0.1) vs 0.9.5 via rand 0.9 (a4mp) vs 0.10.1 via crypto-common 0.2 (licoarc 0.2.0)",
   sha2: "0.10.9 direct in workspace crates and via ed25519-dalek 2 vs 0.11.0 via licoarc 0.2.0 and p256/p384 0.14",
   signature: "2.2.0 via ed25519 2.2.3 (direct pin) vs 3.0.0 via licoarc 0.2.0 (ecdsa 0.17, ed25519 3, ml-dsa)",
   syn: "2.0.118 via the derive crates (serde_derive, thiserror-impl, zeroize_derive, displaydoc, yoke-derive, zerofrom-derive, zerovec-derive, synstructure) vs 3.0.4 via agent-client-protocol-derive 3.5.0 (proc-macro, a4aa)",

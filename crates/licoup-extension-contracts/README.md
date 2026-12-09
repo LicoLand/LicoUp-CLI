@@ -32,7 +32,7 @@ toolchain, lockfile and target directory lifecycle as every other crate. From th
 repository root:
 
 ```
-node tools/scripts/cargo-client.mjs test -p licoup-extension-contracts
+cargo test -p licoup-extension-contracts
 ```
 
 That wrapper holds the shared test-artifact lease, so it does not race another

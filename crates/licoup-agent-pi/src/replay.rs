@@ -83,13 +83,12 @@ impl FrameReplay for Replay {
         let message = match decode_jsonl_line(&frame.payload) {
             Ok(Some(message)) => message,
             Ok(None) => return Ok(Vec::new()),
-            // The transport's own framing rejection. `decode_jsonl_line`
-            // answers a unit error, so `invalid_json` is the whole fact: this
-            // line did not decode. The driver's protocol-failure code for the
+            // Project only the framing rejection, not the parse error's
+            // details. The driver's protocol-failure code for the
             // same event is deliberately not projected, so the fixture fails
             // when the framing helper changes rather than when a code is
             // renamed.
-            Err(()) => return Ok(vec![json!({"error": "invalid_json"})]),
+            Err(_) => return Ok(vec![json!({"error": "invalid_json"})]),
         };
         let protocol = self
             .protocol

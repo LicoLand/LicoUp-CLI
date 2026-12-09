@@ -33,18 +33,17 @@ pub(super) fn handle_list(_command: AdmittedCommand) -> Result<CliExecution> {
     let mut result = serde_json::to_value(inventory)?;
     result["supported"] =
         json!(crate::platform::llm_api_key_vault::PlatformLlmApiKeyVault::platform_supported());
-    result["migrationPending"] =
-        json!(crate::domain::client_state_migration::gateway_credential_migration_pending(&root)?);
+    result["migrationPending"] = json!(false);
     Ok(CliExecution::Json(result))
 }
 
 pub(super) fn handle_migrate(_command: AdmittedCommand) -> Result<CliExecution> {
-    let root = licoup_foundation::platform::paths::portable_data_dir()?;
-    let inventory = crate::domain::client_state_migration::migrate_gateway_credentials(&root)?;
-    let mut result = serde_json::to_value(inventory)?;
-    result["ok"] = json!(true);
-    result["migrationPending"] = json!(false);
-    Ok(CliExecution::Json(result))
+    Ok(CliExecution::Json(json!({
+        "ok": true,
+        "migrationPending": false,
+        "migrated": 0,
+        "skipped": 0
+    })))
 }
 
 pub(super) fn handle_authorize(command: AdmittedCommand) -> Result<CliExecution> {

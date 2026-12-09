@@ -51,6 +51,7 @@ pub struct EndpointLease {
     attach_url: String,
 }
 
+#[allow(clippy::result_unit_err)]
 pub fn pin_endpoint(attach_url: &str) -> Result<EndpointLease, ()> {
     let attach_url = attach_url.trim_end_matches('/').to_string();
     if attach_url.is_empty() || attach_url.len() > 2048 {
@@ -64,6 +65,7 @@ pub fn pin_endpoint(attach_url: &str) -> Result<EndpointLease, ()> {
     Ok(EndpointLease { attach_url })
 }
 
+#[allow(clippy::result_unit_err)]
 pub fn register(
     driver_id: &str,
     attach_url: &str,

@@ -76,7 +76,7 @@ pub fn conversation_list_with_connection(
         )?]
     } else {
         let wanted = offset.saturating_add(limit).saturating_add(1);
-        let mut requested = wanted.min(MAX_PAGE_LIMIT).max(1);
+        let mut requested = wanted.clamp(1, MAX_PAGE_LIMIT);
         let result = loop {
             let result = client
                 .request(

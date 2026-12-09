@@ -159,6 +159,7 @@ fn optional_u64_param(params: &Value, key: &str) -> Result<Option<u64>, ()> {
 /// An explicitly configured output budget. Absent means the client imposes
 /// no limit: LicoUp waits for the agent to finish and streams whatever it
 /// produces. Explicit values stay bounded by the public contract ceiling.
+#[allow(clippy::result_unit_err)]
 pub fn optional_output_param(params: &Value, key: &str) -> Result<Option<usize>, ()> {
     let Some(parsed) = optional_u64_param(params, key)? else {
         return Ok(None);
@@ -171,6 +172,7 @@ pub fn optional_output_param(params: &Value, key: &str) -> Result<Option<usize>,
     }
 }
 
+#[allow(clippy::result_unit_err)]
 pub fn bounded_output_param(params: &Value, key: &str, fallback: usize) -> Result<usize, ()> {
     optional_output_param(params, key).map(|value| value.unwrap_or(fallback))
 }

@@ -62,9 +62,23 @@ pub use licoup_agent_drivers::runtime_adapters::{
     has_runtime_lane, inventory_capability_matrix, live_status, model,
     native_capabilities_for_agent, normalization, operational, params, port, probe,
     production_subagent_registry, registry, reload_conversation_readiness_document,
-    reload_conversation_readiness_from_path, root_cause, runtime_driver_profile,
-    runtime_lane_for_agent, subagent_mesh, text_param_public,
+    reload_conversation_readiness_from_path, root_cause, runtime_lane_for_agent, subagent_mesh,
+    text_param_public,
 };
+
+/// One Agent's driver profile, read in the composed host.
+///
+/// The registry validates the packaged inventory against the composed driver
+/// registrations, so this read installs the composition first, exactly like
+/// `send_message` and `probe_runtime_driver`: without it a scan that is the
+/// process's first adapter contact parses the registry against an empty
+/// composition and every Agent reports its conversation driver as unsupported.
+pub fn runtime_driver_profile(
+    target: &str,
+) -> Option<licoup_agent_drivers::runtime_adapters::model::RuntimeDriverProfile> {
+    install();
+    licoup_agent_drivers::runtime_adapters::runtime_driver_profile(target)
+}
 
 /// Whether one parked ACP interaction may be raised, answered by this host's
 /// own approval authority.

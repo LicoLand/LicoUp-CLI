@@ -170,6 +170,53 @@ impl StrategyStore {
         })
     }
 
+    /// Delete one imported strategy definition and every fact that belongs to
+    /// it: bindings and authorizations cascade with the row, terminal runs and
+    /// their events and commands go with it. A definition a non-terminal run
+    /// still references is in use and refuses deletion rather than orphaning
+    /// the run's effect records.
+    pub fn delete_definition(&self, revision_digest: &str) -> Result<bool> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let exists: Option<String> = transaction
+                .query_row(
+                    "SELECT revision_digest FROM strategy_definitions WHERE revision_digest=?1",
+                    params![revision_digest],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if exists.is_none() {
+                drop(transaction);
+                return Ok(false);
+            }
+            let active_runs: i64 = transaction.query_row(
+                "SELECT COUNT(*) FROM strategy_runs WHERE revision_digest=?1 AND terminal=0",
+                params![revision_digest],
+                |row| row.get(0),
+            )?;
+            ensure!(active_runs == 0, "strategy_definition_in_use");
+            transaction.execute(
+                "DELETE FROM strategy_runs WHERE revision_digest=?1",
+                params![revision_digest],
+            )?;
+            transaction.execute(
+                "DELETE FROM strategy_bindings WHERE revision_digest=?1",
+                params![revision_digest],
+            )?;
+            transaction.execute(
+                "DELETE FROM strategy_authorizations WHERE revision_digest=?1",
+                params![revision_digest],
+            )?;
+            transaction.execute(
+                "DELETE FROM strategy_definitions WHERE revision_digest=?1",
+                params![revision_digest],
+            )?;
+            transaction.commit()?;
+            Ok(true)
+        })
+    }
+
     pub fn list_definitions(&self) -> Result<Vec<StrategyDefinitionSummary>> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
@@ -314,6 +361,131 @@ impl StrategyStore {
             )?;
             transaction.commit()?;
             Ok(values)
+        })
+    }
+
+    /// Persists a display-title rename of one actor slot. The revision digest
+    /// is the import-time identity of the definition row and never changes;
+    /// the title is display metadata carried inside the workflow document.
+    pub fn rename_slot_title(
+        &self,
+        revision_digest: &str,
+        slot_id: &str,
+        title: &str,
+    ) -> Result<StrategyDefinition> {
+        validate_opaque_id(slot_id, "strategy_slot_invalid")?;
+        ensure!(!title.trim().is_empty(), "strategy_slot_title_required");
+        self.mutate_workflow_slots(revision_digest, |workflow| {
+            let slot = workflow
+                .actor_slots
+                .iter_mut()
+                .find(|slot| slot.id == slot_id)
+                .ok_or_else(|| anyhow!("strategy_slot_unknown"))?;
+            slot.label = title.trim().to_owned();
+            Ok(())
+        })
+    }
+
+    /// Removes one actor slot together with every graph state it binds, the
+    /// transitions touching those states, the runtime requirement of the same
+    /// identity and its persisted bindings. The mutated graph must still
+    /// compile; otherwise the mutation is refused and nothing is written.
+    pub fn delete_slot_cascade(
+        &self,
+        revision_digest: &str,
+        slot_id: &str,
+    ) -> Result<StrategyDefinition> {
+        validate_opaque_id(slot_id, "strategy_slot_invalid")?;
+        self.mutate_workflow_slots(revision_digest, |workflow| {
+            ensure!(
+                workflow.actor_slots.iter().any(|slot| slot.id == slot_id),
+                "strategy_slot_unknown"
+            );
+            workflow.actor_slots.retain(|slot| slot.id != slot_id);
+            workflow.runtimes.retain(|runtime| runtime.id != slot_id);
+            let removed_states: std::collections::BTreeSet<String> = workflow
+                .states
+                .iter()
+                .filter(|state| state.binding.as_deref() == Some(slot_id))
+                .map(|state| state.id.clone())
+                .collect();
+            ensure!(
+                !removed_states.contains(&workflow.initial),
+                "strategy_slot_initial_state"
+            );
+            // Bypass surgery: a transition entering a removed state is
+            // retargeted to that state's unique success successor so a linear
+            // pipeline (`work -> review -> done`) collapses cleanly
+            // (`work -> done`); transitions leaving removed states drop with
+            // them. The compile validation below is the final arbiter: a graph
+            // that cannot route after the cascade is refused untouched.
+            let mut bypass_targets = std::collections::BTreeMap::new();
+            for state_id in &removed_states {
+                let successors: Vec<&str> = workflow
+                    .transitions
+                    .iter()
+                    .filter(|transition| {
+                        &transition.from == state_id
+                            && !removed_states.contains(&transition.to)
+                            && transition.event == TransitionEvent::Success
+                    })
+                    .map(|transition| transition.to.as_str())
+                    .collect();
+                if successors.len() == 1 {
+                    bypass_targets.insert(state_id.clone(), successors[0].to_owned());
+                }
+            }
+            for transition in workflow.transitions.iter_mut() {
+                if removed_states.contains(&transition.to)
+                    && let Some(target) = bypass_targets.get(&transition.to)
+                {
+                    transition.to = target.clone();
+                    transition.id = format!("{}-bypass", transition.id);
+                }
+            }
+            workflow
+                .states
+                .retain(|state| !removed_states.contains(&state.id));
+            workflow.transitions.retain(|transition| {
+                !removed_states.contains(&transition.from)
+                    && !removed_states.contains(&transition.to)
+            });
+            Ok(())
+        })
+        .and_then(|_| {
+            self.with_connection(|connection| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                transaction.execute(
+                    "DELETE FROM strategy_bindings WHERE revision_digest=?1 AND slot_id=?2",
+                    params![revision_digest, slot_id],
+                )?;
+                transaction.commit()?;
+                definition_by_revision(connection, revision_digest)
+            })
+        })
+    }
+
+    fn mutate_workflow_slots(
+        &self,
+        revision_digest: &str,
+        mutation: impl FnOnce(&mut WorkflowDefinition) -> Result<()>,
+    ) -> Result<StrategyDefinition> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let definition = definition_by_revision(&transaction, revision_digest)?;
+            let mut workflow = definition.workflow.clone();
+            mutation(&mut workflow)?;
+            let compiled = compile_workflow(workflow)
+                .map_err(|error| anyhow!("strategy_slot_mutation_invalid: {error}"))?;
+            let workflow_json = serde_json::to_string(compiled.definition())?;
+            transaction.execute(
+                "UPDATE strategy_definitions SET workflow_json=?2 WHERE revision_digest=?1",
+                params![revision_digest, workflow_json],
+            )?;
+            transaction.commit()?;
+            definition_by_revision(connection, revision_digest)
         })
     }
 
@@ -471,6 +643,7 @@ impl StrategyStore {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_run_with_assistant_context(
         &self,
         revision_digest: &str,
@@ -1901,6 +2074,7 @@ fn configure_connection(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::type_complexity)]
 fn definition_by_revision(connection: &Connection, revision: &str) -> Result<StrategyDefinition> {
     let base: Option<(String, String, String, String, String, String, i64, i64)> = connection
         .query_row(
@@ -2811,6 +2985,130 @@ mod tests {
             )
             .unwrap();
         assert_eq!(run, replay);
+    }
+
+    #[test]
+    fn rename_slot_title_updates_display_label_and_preserves_revision() {
+        let store = StrategyStore::open_in_memory().unwrap();
+        let revision = "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111";
+        store
+            .register_definition(revision, revision, &workflow(), 1, 1)
+            .unwrap();
+        let updated = store
+            .rename_slot_title(revision, "worker", "Lead Designer")
+            .unwrap();
+        assert_eq!(updated.workflow.actor_slots[0].label, "Lead Designer");
+        let reloaded = store.definition_by_revision(revision).unwrap();
+        assert_eq!(reloaded.workflow.actor_slots[0].label, "Lead Designer");
+        assert_eq!(reloaded.summary.revision_digest, revision);
+        assert!(
+            store
+                .rename_slot_title(revision, "missing", "Nope")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn delete_slot_cascade_removes_bound_states_transitions_and_bindings() {
+        let store = StrategyStore::open_in_memory().unwrap();
+        let revision = "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222";
+        let mut graph = workflow();
+        let mut reviewer_slot = ActorSlot::required_actor("reviewer", "Reviewer");
+        reviewer_slot.entry = false;
+        graph.actor_slots.push(reviewer_slot);
+        graph.states.push(GraphState {
+            id: "review".into(),
+            kind: GraphStateKind::Actor,
+            label: "Review".into(),
+            instruction: String::new(),
+            binding: Some("reviewer".into()),
+            runtime: None,
+            entry: None,
+            workset: None,
+            retry: RetryPolicy::default(),
+        });
+        // Rewire the happy path through the reviewer: work -> review -> done.
+        graph
+            .transitions
+            .retain(|transition| transition.id != "done");
+        graph.transitions.push(Transition {
+            id: "review-ok".into(),
+            from: "review".into(),
+            to: "done".into(),
+            event: TransitionEvent::Success,
+            mode: TransitionMode::Flow,
+            guard: None,
+        });
+        graph.transitions.push(Transition {
+            id: "work-review".into(),
+            from: "work".into(),
+            to: "review".into(),
+            event: TransitionEvent::Success,
+            mode: TransitionMode::Flow,
+            guard: None,
+        });
+        graph.transitions.push(Transition {
+            id: "review-fail".into(),
+            from: "review".into(),
+            to: "fail".into(),
+            event: TransitionEvent::Failure,
+            mode: TransitionMode::Flow,
+            guard: None,
+        });
+        store
+            .register_definition(revision, revision, &graph, 1, 1)
+            .unwrap();
+        store
+            .update_binding(revision, "reviewer", "agent:test", "", "", None)
+            .unwrap();
+
+        let updated = store.delete_slot_cascade(revision, "reviewer").unwrap();
+        assert!(
+            updated
+                .workflow
+                .actor_slots
+                .iter()
+                .all(|slot| slot.id != "reviewer")
+        );
+        assert!(
+            updated
+                .workflow
+                .states
+                .iter()
+                .all(|state| state.id != "review")
+        );
+        assert!(
+            updated
+                .workflow
+                .transitions
+                .iter()
+                .all(|transition| transition.from != "review" && transition.to != "review")
+        );
+        assert!(
+            updated
+                .bindings
+                .iter()
+                .all(|binding| binding.slot_id != "reviewer")
+        );
+
+        // The initial state's slot can never be deleted out from under the graph.
+        assert!(store.delete_slot_cascade(revision, "worker").is_err());
+    }
+
+    #[test]
+    fn delete_definition_removes_bindings_authorizations_and_terminal_runs() {
+        let store = StrategyStore::open_in_memory().unwrap();
+        let revision = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+        store
+            .register_definition(revision, revision, &workflow(), 1, 1)
+            .unwrap();
+        store
+            .update_binding(revision, "worker", "agent:test", "", "", None)
+            .unwrap();
+        assert!(store.delete_definition(revision).unwrap());
+        assert!(store.list_definitions().unwrap().is_empty());
+        // Deleting the same revision again is a clean miss, not an error.
+        assert!(!store.delete_definition(revision).unwrap());
     }
 
     #[test]

@@ -16,6 +16,8 @@ pub(crate) enum HistoryAdapter {
     Copilot,
     Cursor,
     DeepSeekHarness,
+    Devin,
+    Factory,
     Hermes,
     KiloCode,
     KimiCode,
@@ -46,6 +48,8 @@ impl HistoryAdapter {
             Self::Copilot => "copilot",
             Self::Cursor => "cursor",
             Self::DeepSeekHarness => "deepseek-harness",
+            Self::Devin => "devin",
+            Self::Factory => "factory",
             Self::Hermes => "hermes",
             Self::KiloCode => "kilo-code",
             Self::KimiCode => "kimi-code",
@@ -69,6 +73,8 @@ impl HistoryAdapter {
             Self::Copilot => "GitHub Copilot Plugin",
             Self::Cursor => "Cursor CLI",
             Self::DeepSeekHarness => "DeepSeek Harness CLI",
+            Self::Devin => "Devin CLI",
+            Self::Factory => "Factory Desktop",
             Self::Hermes => "Hermes Agent CLI",
             Self::KiloCode => "Kilo Code CLI",
             Self::KimiCode => "Kimi Code CLI",
@@ -142,6 +148,8 @@ impl HistoryAdapter {
             Self::CodeBuddy => matches!(extension, "jsonl" | "json" | "md" | "txt" | "log"),
             Self::TraeWork => matches!(extension, "json"),
             Self::TraeAgent => matches!(extension, "json"),
+            Self::Devin => path.file_name().and_then(|value| value.to_str()) == Some("sessions.db"),
+            Self::Factory => matches!(extension, "json" | "jsonl"),
             Self::KiloCode
             | Self::OpenCode
             | Self::OpenClaw
@@ -238,6 +246,8 @@ pub(crate) fn adapter_for_agent(agent_id: &str) -> Option<HistoryAdapter> {
         "copilot" | "github-copilot" => Some(HistoryAdapter::Copilot),
         "cursor" => Some(HistoryAdapter::Cursor),
         "deepseek-harness" => Some(HistoryAdapter::DeepSeekHarness),
+        "devin" | "devin-cli" => Some(HistoryAdapter::Devin),
+        "factory" | "factory-droid" | "droid" => Some(HistoryAdapter::Factory),
         "hermes" | "hermes-agent" => Some(HistoryAdapter::Hermes),
         "kilo" | "kilo-code" => Some(HistoryAdapter::KiloCode),
         "kimi-code" | "kimi_code" | "kimicode" => Some(HistoryAdapter::KimiCode),
@@ -254,6 +264,10 @@ pub(crate) fn adapter_for_agent(agent_id: &str) -> Option<HistoryAdapter> {
 }
 
 /// Usage metadata can be readable even when transcript history is unavailable.
+///
+/// Devin's adapter is listed here even though the per-file pipeline never
+/// walks its multi-gigabyte store: `agent_usage_native` dispatches Devin to a
+/// dedicated watermark rollup before file discovery is ever consulted.
 pub(crate) fn usage_adapter_for_agent(agent_id: &str) -> Option<HistoryAdapter> {
     adapter_for_agent(agent_id)
 }

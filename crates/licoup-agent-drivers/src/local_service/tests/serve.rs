@@ -252,19 +252,14 @@ impl FakeService {
             // wake-up, and host timer coalescing can stretch a short sleep far
             // beyond the probe deadline the scenarios under test rely on.
             thread::spawn(move || {
-                loop {
-                    match listener.accept() {
-                        Ok((mut stream, _)) => {
-                            if stop.load(Ordering::SeqCst) {
-                                break;
-                            }
-                            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                            if let Some(line) = read_request_head(&mut stream) {
-                                requests.lock().unwrap().push(line.clone());
-                                write_response(&mut stream, &line, &version, &providers);
-                            }
-                        }
-                        Err(_) => break,
+                while let Ok((mut stream, _)) = listener.accept() {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    if let Some(line) = read_request_head(&mut stream) {
+                        requests.lock().unwrap().push(line.clone());
+                        write_response(&mut stream, &line, &version, &providers);
                     }
                 }
             })

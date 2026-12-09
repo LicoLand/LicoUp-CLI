@@ -5,7 +5,7 @@ use regex::Regex;
 pub(super) fn message_role_is_visible(role: &str) -> bool {
     matches!(
         role,
-        "user" | "human" | "planner_response" | "agent" | "assistant" | "generic"
+        "user" | "human" | "planner_response" | "agent" | "assistant"
     )
 }
 
@@ -56,6 +56,13 @@ pub(in crate::domain::conversation::history) fn strip_artifact_noise(text: &str)
     if looks_like_artifact_dump(&lines) {
         return String::new();
     }
+    let lines = lines
+        .into_iter()
+        .filter(|line| !execution_metadata_line(line))
+        .collect::<Vec<_>>();
+    if looks_like_tool_result_dump(&lines) {
+        return String::new();
+    }
     lines
         .into_iter()
         .filter(|line| !internal_event_line(line))
@@ -64,6 +71,31 @@ pub(in crate::domain::conversation::history) fn strip_artifact_noise(text: &str)
         .join("\n")
         .trim()
         .to_string()
+}
+
+/// Raw tool execution transcripts (`Created At:` / `Completed At:` headers
+/// followed by exit-code and output boilerplate) are execution logs, not
+/// conversation: the chat surface and previews drop them entirely.
+fn looks_like_tool_result_dump(lines: &[&str]) -> bool {
+    let non_blank = lines
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .collect::<Vec<_>>();
+    if non_blank.is_empty() {
+        return true;
+    }
+    non_blank.iter().all(|line| {
+        let trimmed = line.trim();
+        trimmed.starts_with("Command exited with code")
+            || trimmed.starts_with("Command output:")
+            || trimmed == "OK"
+            || trimmed.starts_with("Exit code")
+    })
+}
+
+fn execution_metadata_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.starts_with("Created At:") || trimmed.starts_with("Completed At:")
 }
 
 pub(super) fn looks_like_artifact_dump(lines: &[&str]) -> bool {

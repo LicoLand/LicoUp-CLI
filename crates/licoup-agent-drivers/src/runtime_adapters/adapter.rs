@@ -16,6 +16,8 @@ pub enum RuntimeAdapter {
     Pi,
     LicoAgent,
     DeepSeekHarness,
+    Devin,
+    Factory,
 }
 
 /// Native delivery channels an agent itself ships, as opposed to a
@@ -212,6 +214,8 @@ pub fn adapter_for_agent(agent_id: &str) -> Option<RuntimeAdapter> {
         "pi" | "pi-agent" | "pi-coding-agent" => Some(RuntimeAdapter::Pi),
         "lico-agent" | "lico" => Some(RuntimeAdapter::LicoAgent),
         "deepseek-harness" | "dsh" => Some(RuntimeAdapter::DeepSeekHarness),
+        "devin" => Some(RuntimeAdapter::Devin),
+        "factory" | "droid" => Some(RuntimeAdapter::Factory),
         _ => None,
     }
 }
@@ -232,6 +236,8 @@ impl RuntimeAdapter {
             Self::Pi => "pi",
             Self::LicoAgent => "lico-agent",
             Self::DeepSeekHarness => "deepseek-harness",
+            Self::Devin => "devin",
+            Self::Factory => "factory",
         }
     }
 
@@ -250,6 +256,8 @@ impl RuntimeAdapter {
             Self::Pi => "Pi Agent CLI",
             Self::LicoAgent => "Lico Agent CLI",
             Self::DeepSeekHarness => "DeepSeek Harness",
+            Self::Devin => "Devin CLI",
+            Self::Factory => "Factory CLI",
         }
     }
 
@@ -289,6 +297,8 @@ impl RuntimeAdapter {
             Self::Pi => "pi",
             Self::LicoAgent => "lico-agent",
             Self::DeepSeekHarness => "dsh",
+            Self::Devin => "devin",
+            Self::Factory => "droid",
         }
     }
 

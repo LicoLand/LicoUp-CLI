@@ -69,7 +69,7 @@ fn toml_wins_and_leftover_json_is_removed() {
     let hub = ownership::hub_dir(&store);
     atomic_write_private_text(
         &hub.join("ownership.json"),
-        r#"{"items":[{"agentId":"cursor","channelId":"npm","channelKind":"npm","packageCoordinate":"cursor-agent","installedVersion":"1.0.0","ownership":"owned","lifecycle":"available"}]}"#,
+        r#"{"items":[{"agentId":"pi","channelId":"npm","channelKind":"npm","packageCoordinate":"pi-agent","installedVersion":"1.0.0","ownership":"owned","lifecycle":"available"}]}"#,
     )
     .unwrap();
     let loaded = ownership::load(&store).unwrap();

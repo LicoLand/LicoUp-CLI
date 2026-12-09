@@ -2,7 +2,7 @@ use super::execution::execute_with_test_handshake_bound;
 use super::{RUNTIME_PROTOCOL, RunResult, execute};
 use serde_json::json;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -352,13 +352,13 @@ fn omitted_output_bound_is_complete_and_sustained_stderr_cannot_deadlock() {
     let _ = fs::remove_dir_all(dir);
 }
 
-fn execute_with(executable: &str, dir: &PathBuf) -> RunResult {
+fn execute_with(executable: &str, dir: &Path) -> RunResult {
     execute_with_test_handshake_bound(
         executable,
         &json!({"model": "test-gateway-model"}),
         "private first prompt",
         "",
-        Some(dir.as_path()),
+        Some(dir),
         10_000,
         None,
         1024,
@@ -366,13 +366,13 @@ fn execute_with(executable: &str, dir: &PathBuf) -> RunResult {
     )
 }
 
-fn execute_with_production_bound(executable: &str, dir: &PathBuf) -> RunResult {
+fn execute_with_production_bound(executable: &str, dir: &Path) -> RunResult {
     execute(
         executable,
         &json!({"model": "test-gateway-model"}),
         "private first prompt",
         "",
-        Some(dir.as_path()),
+        Some(dir),
         10_000,
         Some(1024 * 1024),
         1024,

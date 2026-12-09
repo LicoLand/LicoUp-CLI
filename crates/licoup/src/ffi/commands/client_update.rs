@@ -83,10 +83,7 @@ mod tests {
             "true".into(),
         ]) {
             Ok(CliExecution::Json(value)) => value,
-            _ => {
-                assert!(false, "update status must be JSON");
-                serde_json::Value::Null
-            }
+            _ => panic!("update status must be JSON"),
         };
         assert_eq!(output["ok"], true);
         assert_eq!(output["runningReleaseTrack"], "nightly");

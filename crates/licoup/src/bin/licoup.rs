@@ -16,8 +16,6 @@ mod conversation_host;
 mod lico_agent;
 #[path = "licoup/llm_gateway_service.rs"]
 mod llm_gateway_service;
-#[path = "licoup/migrate_main.rs"]
-mod migrate_main;
 #[path = "licoup/presentation.rs"]
 mod presentation;
 #[path = "licoup/private_stdin_json.rs"]
@@ -27,16 +25,13 @@ mod stdio_rpc;
 
 use presentation::{print_json, print_usage};
 use private_stdin_json::materialize_private_stdin_json;
-use stdio_rpc::{execute_rpc_cli, serve_data_home_stdio_rpc, serve_stdio_rpc};
+use stdio_rpc::{execute_rpc_cli, serve_data_home_stdio_rpc};
 
 // Keep the public CLI boundary token explicit here: the source-boundary gate
 // verifies that malformed or substituted protocols cannot silently enter the
 // native stdio request parser.
-const STDIO_RPC_PROTOCOL: &str = "licoup.stdio.v1";
 const STDIO_RPC_MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 const STDIO_RPC_MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
-const STDIO_RPC_MAX_ID_BYTES: usize = 128;
-const STDIO_RPC_MAX_ARGS: usize = 4_097;
 /// Unit tests share this binary's one set of process-wide host ports.
 #[cfg(test)]
 fn install_test_environment_ports() {
@@ -56,12 +51,6 @@ fn main() -> Result<()> {
     // Agent runtime, the LLM gateway service process and the migration tool.
     // They dispatch before command admission and each acquires its own
     // data-home lease, like the dedicated binaries they replace did.
-    if let Some(head) = args.first() {
-        match head.as_str() {
-            "migrate" => std::process::exit(migrate_main::entry(args[1..].to_vec())),
-            _ => {}
-        }
-    }
     if args.len() >= 2 && args[..2] == ["agent", "run"] {
         std::process::exit(lico_agent::entry(args[2..].to_vec()));
     }
@@ -74,12 +63,15 @@ fn main() -> Result<()> {
     let host_stop_control = matches!(args.as_slice(), [rpc, host, action]
         if rpc == "rpc" && host == "conversation-host"
             && matches!(action.as_str(), "--stop" | "stop" | "--shutdown" | "shutdown"));
-    let exclusive_data_home_process = args.as_slice() == ["rpc", "data-home"]
+    let exclusive_data_home_process = args.as_slice() == ["serve", "--stdio", "--exclusive-data-home"]
         // A stop request only controls an already owned host. Taking a shared
         // data lease here would prevent it from draining an exclusive barrier.
         || host_stop_control
         || args.first().map(String::as_str) == Some("backup");
-    let _data_home_access = if exclusive_data_home_process {
+    let stateless_info_command = args.is_empty()
+        || matches!(args.as_slice(), [cmd] if matches!(cmd.as_str(), "help" | "--help" | "-h" | "commands"))
+        || matches!(args.as_slice(), [cmd, flag] if matches!(cmd.as_str(), "help" | "--help" | "-h" | "commands") && flag == "--json");
+    let _data_home_access = if exclusive_data_home_process || stateless_info_command {
         None
     } else {
         Some(licoup_foundation::platform::data_home_access::acquire_process_data_home_access()?)
@@ -90,7 +82,7 @@ fn main() -> Result<()> {
     if let Err(error) = licoup::install_environment_ports() {
         eprintln!("licoup environment ports remain unavailable: {error}");
     }
-    if args.as_slice() == ["rpc", "stdio"] {
+    if args.as_slice() == ["serve", "--stdio"] {
         // The RPC wire response is already fail-closed and redacted. Keep the
         // process panic hook equally bounded so a panic payload cannot leak a
         // path, command argument, or secret to the parent application's logs.
@@ -101,22 +93,14 @@ fn main() -> Result<()> {
         // so it owns starting the persistent conversation host — and with it
         // the default-enabled, supervised Subagent MCP service — without
         // waiting for a first conversation RPC.
-        conversation_host::ensure_host_for_desktop_start();
-        let stdin = io::stdin();
-        return serve_stdio_rpc(stdin.lock(), io::stdout(), execute_rpc_cli).map(|_| ());
+        return conversation_host::serve_proxy();
     }
-    if args.as_slice() == ["rpc", "data-home"] {
+    if args.as_slice() == ["serve", "--stdio", "--exclusive-data-home"] {
         panic::set_hook(Box::new(|_| {
             eprintln!("licoup data-home operation terminated unexpectedly");
         }));
         let stdin = io::stdin();
         return serve_data_home_stdio_rpc(stdin.lock(), io::stdout(), execute_rpc_cli).map(|_| ());
-    }
-    if args.as_slice() == ["rpc", "conversation"] {
-        panic::set_hook(Box::new(|_| {
-            eprintln!("licoup conversation RPC proxy terminated unexpectedly");
-        }));
-        return conversation_host::serve_proxy();
     }
     if args.as_slice() == ["rpc", "conversation-host", "--stop"]
         || args.as_slice() == ["rpc", "conversation-host", "stop"]
@@ -135,8 +119,18 @@ fn main() -> Result<()> {
         let _devices_receive_loop = licoup::domain::devices::host::start();
         return conversation_host::serve_host();
     }
-    let args = materialize_private_stdin_json(args, io::stdin().lock())?;
-    match execute_local_cli(args)? {
+    let json_output = args.last().is_some_and(|arg| arg == "--json");
+    let result = licoup::ffi::commands::native_rpc::normalize(args)
+        .and_then(|args| materialize_private_stdin_json(args, io::stdin().lock()))
+        .and_then(execute_local_cli);
+    if json_output && let Err(error) = &result {
+        print_json(&json!({"ok":false,"error":stdio_rpc::stdio_rpc_command_error(error)}));
+        std::process::exit(1);
+    }
+    match result? {
+        licoup::ffi::commands::CliExecution::Usage if json_output => {
+            print_json(&json!(licoup::ffi::commands::cli_command_help()))
+        }
         licoup::ffi::commands::CliExecution::Usage => print_usage(),
         licoup::ffi::commands::CliExecution::Json(value) => print_json(&value),
         licoup::ffi::commands::CliExecution::Streamed => {}
@@ -149,6 +143,15 @@ fn execute_local_cli(args: Vec<String>) -> Result<licoup::ffi::commands::CliExec
     use licoup::ffi::commands::{admit_cli_command, execute_cli, native_rpc};
     if matches!(args.as_slice(), [value] if matches!(value.as_str(), "help" | "--help" | "-h")) {
         return execute_cli(args);
+    }
+    if let Some(request) = native_rpc::named_request(&args)? {
+        let stream = conversation_host::connect_for_cli(false)?;
+        return native_rpc::execute_host_call(
+            stream,
+            request,
+            io::sink(),
+            native_rpc::HostOutput::Result,
+        );
     }
     let command = admit_cli_command(args)?;
     if let Some((request, output)) = native_rpc::request_for_command(&command)? {

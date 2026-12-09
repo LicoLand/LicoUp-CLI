@@ -14,7 +14,7 @@ Updated: 2026-09-30
 `crates/licoup-public-gateway` 独立拥有可选公共 MCP 服务和 stdio 连接器。它使用公开
 Rust 依赖及中立的 `licoup-foundation` crate 独立构建，后者负责共享数据根目录
 解析和进程访问租约。它不依赖 native、Flutter 或领域 crate；运行时操作
-通过已安装原生 CLI 的公开 `licoup.stdio.v1` 进程契约调用 LicoUp。
+通过已安装原生 CLI 的公开 `JSON-RPC 2.0` 进程契约调用 LicoUp。
 原生出站 MCP 客户端适配器仍是独立能力。
 
 MCP 传输凭据继续由独立的 `private_state` 模块负责，不是 Foundation 通用
@@ -58,7 +58,7 @@ Assistant Profiles、Assistant 工作流、完整 Conversation 及其他原生�
 可用，无需 Flutter。
 
 ```sh
-node tools/scripts/cargo-client.mjs build -p licoup-public-gateway
+cargo build -p licoup-public-gateway
 licoup mcp reload --binary <built-lico-subagent-mcp>
 ```
 

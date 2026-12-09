@@ -78,7 +78,7 @@ impl Replay {
         }
         // The driver finishes the stdout parser at end of stream and classifies
         // the turn over what it collected.
-        let (output, tail) = std::mem::replace(&mut self.pty, PtyOutputParser::new()).finish();
+        let (output, tail) = std::mem::take(&mut self.pty).finish();
         match classify_terminal(TerminalFacts {
             requested_session: &self.requested_session,
             receipt_session: self.receipt_session.as_deref(),

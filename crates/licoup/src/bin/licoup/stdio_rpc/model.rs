@@ -13,6 +13,10 @@ pub(crate) enum StdioRpcMethod {
         args: Vec<String>,
         portable_data_dir: Option<PathBuf>,
     },
+    RpcPing,
+    RpcCancel {
+        params: Value,
+    },
     Conversation {
         operation: String,
         params: Value,
@@ -26,8 +30,6 @@ pub(crate) enum StdioRpcMethod {
         params: Value,
         portable_data_dir: Option<PathBuf>,
     },
-    /// One validated `selection.*` request: the projection of the selection
-    /// facts and the transitions over the durable selection policy.
     Selection {
         request: SelectionRequest,
         portable_data_dir: Option<PathBuf>,
@@ -58,24 +60,46 @@ pub(crate) enum StdioRpcMethod {
     DataHomeCleanup {
         params: Value,
     },
+    TargetsScan {
+        params: Value,
+    },
+    TargetsAdd {
+        params: Value,
+    },
+    GatewayCredentialsCreate {
+        params: Value,
+    },
+    GatewayCredentialsUpdate {
+        params: Value,
+    },
 }
 
+/// A parsed JSON-RPC 2.0 request. `id` is the string form of the JSON-RPC id
+/// (numbers are stringified). Empty string means notification (no response).
+/// `workflow_id` is a legacy field kept for internal compatibility.
 #[derive(Debug)]
 pub(crate) struct StdioRpcRequest {
     pub(crate) id: String,
     pub(crate) workflow_id: String,
     pub(crate) method: StdioRpcMethod,
-    /// The lane this request's own reply is written on: `Control` for an
-    /// in-flight control request (the schema's `inFlightControl` methods),
-    /// `Ordered` for every other reply the request loop writes inline. Frames a
-    /// worker thread writes for this request are classified `Stream` at the
-    /// spawn site.
+    /// The original JSON value of the request id, preserving its type for
+    /// JSON-RPC 2.0 response encoding. `None` for notifications.
+    pub(crate) json_id: Option<Value>,
     pub(crate) lane: StdioRpcFrameLane,
 }
 
+/// JSON-RPC 2.0 error codes.
+pub(crate) const PARSE_ERROR: i64 = -32700;
+pub(crate) const INVALID_REQUEST: i64 = -32600;
+pub(crate) const METHOD_NOT_FOUND: i64 = -32601;
+pub(crate) const INVALID_PARAMS: i64 = -32602;
+pub(crate) const APPLICATION_ERROR: i64 = -32000;
+
 #[derive(Debug)]
 pub(crate) struct StdioRpcRequestError {
-    pub(crate) id: Option<String>,
-    pub(crate) workflow_id: Option<String>,
-    pub(crate) code: &'static str,
+    pub(crate) code: i64,
+    pub(crate) message: String,
+    pub(crate) data: Option<Value>,
+    /// The original JSON value of the id for response encoding.
+    pub(crate) json_id: Value,
 }

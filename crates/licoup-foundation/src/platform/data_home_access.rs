@@ -454,7 +454,8 @@ mod tests {
         }
         assert_eq!(action, "hold");
         let _lease = acquire_data_home_access_at(&locator).unwrap();
-        println!("DATA_HOME_LEASE_READY");
+        // Single-threaded libtest writes its test name without a newline.
+        println!("\nDATA_HOME_LEASE_READY");
         std::io::stdout().flush().unwrap();
         let mut release = String::new();
         BufReader::new(std::io::stdin())

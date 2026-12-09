@@ -30,23 +30,14 @@ fn find_binary_with_path_dirs(names: &[&str], path_dirs: &[PathBuf]) -> Option<P
 }
 
 pub(super) fn find_target_binary(def: &TargetDef, params: &Value) -> Option<PathBuf> {
-    // The Lico Agent runtime ships inside this binary: its availability is the
-    // running `licoup` executable itself, never a `lico-agent` on PATH.
-    if def.id == "lico-agent" {
-        return std::env::current_exe().ok();
-    }
+    let _ = params;
     if def.id == "command-code" {
         return find_command_code_binary();
     }
     if def.id == "codex" {
         return find_codex_binary_with_source().map(|(path, _)| path);
     }
-    if def.id != "cursor" {
-        return find_binary(def.binary_names);
-    }
-    let path_dirs = crate::platform::user_shell_environment::search_path_dirs();
-    find_cursor_binary_in_dirs(&path_dirs, params)
-        .or_else(|| find_cursor_binary_in_dirs(&binary_search_dirs(), params))
+    find_binary(def.binary_names)
 }
 
 fn find_command_code_binary() -> Option<PathBuf> {
@@ -75,13 +66,6 @@ fn is_system_command_shell(path: &Path) -> bool {
         || display.contains("/windows/")
         || display.contains("/sbin/")
         || matches!(display.as_str(), "/bin/cmd" | "/usr/bin/cmd" | "/sbin/cmd")
-}
-
-fn find_cursor_binary_in_dirs(dirs: &[PathBuf], _params: &Value) -> Option<PathBuf> {
-    // Presence is lexical plus an allowlisted file probe. Never execute a
-    // third-party binary to decide whether Cursor is installed, and never bind
-    // the IDE `cursor` shim as the Agent CLI lane.
-    find_binary_in_dirs(&["cursor-agent"], dirs)
 }
 
 pub(super) fn find_target_binary_with_source(
@@ -667,50 +651,6 @@ mod tests {
         let found =
             find_binary_in_dirs(&["fixture-agent-cli"], std::slice::from_ref(&manifest_dir));
         assert_eq!(found.as_deref(), Some(manifest_binary.as_path()));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn cursor_agent_binds_even_when_short_capability_probe_fails() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = unique_temp_dir("cursor-agent-fallback-bind");
-        let agent = dir.join("cursor-agent");
-        // Help intentionally omits create-chat so the short probe rejects it.
-        fs::write(
-            &agent,
-            "#!/bin/sh\ncase \"$1\" in\n--version) echo 1; exit 0 ;;\n--help) echo 'Usage: agent'; exit 0 ;;\n*) exit 1 ;;\nesac\n",
-        )
-        .unwrap();
-        fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let found = find_cursor_binary_in_dirs(std::slice::from_ref(&dir), &serde_json::json!({}));
-        assert_eq!(found.as_deref(), Some(agent.as_path()));
-        assert!(!cursor_binary_supports_acp(
-            &crate::port::fixtures::packaged(),
-            &agent,
-            &serde_json::json!({})
-        ));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn cursor_agent_discovery_does_not_execute_the_binary() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = unique_temp_dir("cursor-agent-no-exec");
-        let marker = dir.join("executed");
-        let agent = dir.join("cursor-agent");
-        fs::write(
-            &agent,
-            format!("#!/bin/sh\nprintf x > \"{}\"\nexit 0\n", marker.display()),
-        )
-        .unwrap();
-        fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let found = find_cursor_binary_in_dirs(std::slice::from_ref(&dir), &serde_json::json!({}));
-        assert_eq!(found.as_deref(), Some(agent.as_path()));
-        assert!(!marker.exists());
     }
 
     fn unique_temp_dir(name: &str) -> PathBuf {

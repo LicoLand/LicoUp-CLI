@@ -30,8 +30,8 @@ fn first_portable_launch_creates_only_fresh_canonical_state() {
         store.root(),
         portable_root.join(crate::policy::CLIENT_STATE_DIR)
     );
-    assert!(store.root().join(crate::policy::SNAPSHOT_DIR).is_dir());
-    assert!(store.root().join(crate::policy::ACTIVITY_DIR).is_dir());
+    assert!(!store.root().join(crate::policy::SNAPSHOT_DIR).exists());
+    assert!(!store.root().join(crate::policy::ACTIVITY_DIR).exists());
     for collection in crate::policy::COLLECTIONS {
         let document = store.read_collection(collection).unwrap();
         assert_eq!(document["items"], json!([]));
@@ -282,6 +282,7 @@ fn a_collection_read_refuses_a_symlink_swapped_in_place() {
     let state = root.path().join("state");
     let store = ClientStateStore::new(state.clone()).unwrap();
     let path = store.collection_path("settings").unwrap();
+    store.write_collection("settings", json!({})).unwrap();
     let hostile = root.path().join("hostile.json");
     fs::write(
         &hostile,
@@ -347,28 +348,6 @@ fn a_collection_read_refuses_a_document_whose_permissions_are_not_private() {
     );
 }
 
-/// The migration probe reads through the same hardened boundary, so a
-/// symlinked legacy document is refused before it can be adopted.
-#[cfg(unix)]
-#[test]
-fn migration_probe_refuses_a_symlinked_collection() {
-    use std::os::unix::fs::symlink;
-
-    let root = TestRoot::new("migration-symlink");
-    let data_home = root.path().join("home");
-    let store = ClientStateStore::new(data_home.join(crate::policy::CLIENT_STATE_DIR)).unwrap();
-    store
-        .write_collection("settings", json!({"items": []}))
-        .unwrap();
-    let path = store.collection_path("settings").unwrap();
-    let hostile = root.path().join("hostile.json");
-    fs::write(&hostile, br#"{"items":[{"stolen":true}]}"#).unwrap();
-    fs::remove_file(&path).unwrap();
-    symlink(&hostile, &path).unwrap();
-
-    assert!(crate::probe_collections(&data_home).is_err());
-}
-
 /// Every publishing write confirms the containing directory after the store's
 /// rename. The thread-local observation point proves the client actually takes
 /// the durability step, rather than only documenting it.
@@ -376,7 +355,6 @@ fn migration_probe_refuses_a_symlinked_collection() {
 fn every_collection_write_confirms_parent_durability() {
     let root = TestRoot::new("collections-durability");
     let store = ClientStateStore::new(root.path().join("state")).unwrap();
-    // `new` creates the fresh canonical collections and syncs each one.
     let _ = crate::collections::take_parent_sync_count();
 
     store

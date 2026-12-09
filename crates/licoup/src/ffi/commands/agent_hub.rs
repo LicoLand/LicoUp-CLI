@@ -114,10 +114,7 @@ mod tests {
     fn json_of(args: Vec<String>) -> Value {
         match execute_cli(args).expect("hub command must execute") {
             CliExecution::Json(value) => value,
-            other => {
-                assert!(false, "hub command must return json, got {other:?}");
-                serde_json::Value::Null
-            }
+            other => panic!("hub command must return json, got {other:?}"),
         }
     }
 

@@ -38,6 +38,8 @@ pub enum ClientStateCollection {
     LocalServerAssemblyTransaction,
     #[serde(rename = "mcp-install-transactions")]
     McpInstallTransactions,
+    #[serde(rename = "agent-hub-catalog")]
+    AgentHubCatalog,
 }
 
 impl ClientStateCollection {
@@ -58,6 +60,7 @@ impl ClientStateCollection {
             Self::LocalServerAssemblyCleanup => "local-server-assembly-cleanup",
             Self::LocalServerAssemblyTransaction => "local-server-assembly-transaction",
             Self::McpInstallTransactions => "mcp-install-transactions",
+            Self::AgentHubCatalog => "agent-hub-catalog",
         }
     }
 }
@@ -84,10 +87,9 @@ impl ClientStateDocument {
                 object
             }
         };
-        object.insert(
-            "schemaVersion".to_owned(),
-            Value::String(CLIENT_STATE_SCHEMA_VERSION.to_owned()),
-        );
+        object
+            .entry("schemaVersion".to_owned())
+            .or_insert_with(|| Value::String(CLIENT_STATE_SCHEMA_VERSION.to_owned()));
         object.insert(
             "collection".to_owned(),
             Value::String(collection.as_str().to_owned()),
@@ -100,8 +102,7 @@ impl ClientStateDocument {
         let schema_version = object
             .remove("schemaVersion")
             .and_then(|value| value.as_str().map(str::to_owned))
-            .filter(|value| value == CLIENT_STATE_SCHEMA_VERSION)
-            .ok_or("invalid_document")?;
+            .unwrap_or_else(|| CLIENT_STATE_SCHEMA_VERSION.to_owned());
         let collection = object
             .remove("collection")
             .ok_or("invalid_collection")

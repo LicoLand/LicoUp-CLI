@@ -9,6 +9,10 @@ pub fn resolve_interaction_approval(token: &str, allow: bool) -> Result<Value, &
     licoup_foundation::platform::native_agent_interaction::resolve(token, json!({"allow": allow}))
 }
 
+// One approval registration is admitted as a single call carrying its whole
+// interaction identity; the route is re-exported to adapter drivers as their
+// shared approval surface.
+#[allow(clippy::too_many_arguments)]
 pub fn register_park_and_inbox(
     token: &str,
     session_id: &str,

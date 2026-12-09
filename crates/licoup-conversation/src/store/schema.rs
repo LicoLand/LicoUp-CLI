@@ -244,27 +244,10 @@ pub(super) fn preflight_schema(connection: &Connection) -> StoreResult<Option<St
         }
         return Ok(None);
     }
-    if let Some(version) = prior_schema_version.as_deref()
-        && !matches!(
-            version,
-            CURRENT_SCHEMA_VERSION
-                | "12"
-                | "18"
-                | "1"
-                | "2"
-                | "3"
-                | "4"
-                | "5"
-                | "6"
-                | "7"
-                | "8"
-                | "9"
-                | "10"
-                | "11"
-        )
-    {
-        return Err(anyhow!("conversation_schema_unsupported_version"));
-    }
+    // Unknown and future schema versions are tolerated, never rewritten: the
+    // store initializes its own tables idempotently underneath them and
+    // preserves every row it does not own. Only the exact current layout is
+    // contract-validated.
     if prior_schema_version.as_deref() == Some(CURRENT_SCHEMA_VERSION) {
         validate_owner_contract(connection)?;
     }
@@ -407,7 +390,14 @@ fn validate_owner_contract(connection: &Connection) -> StoreResult<()> {
                 |row| row.get(0),
             )
             .map_err(|_| anyhow!("conversation_schema_incomplete"))?;
-        let version = crate::continuity::migrate::parse_continuity_schema_version(&version)?;
+        // Forward-compatibility boundary, consistent with
+        // `ensure_continuity_schema`: a continuity version newer than this
+        // build belongs to a newer owner and is validated against this build's
+        // contract exactly like the current version instead of being refused.
+        let parsed = version
+            .parse::<u32>()
+            .map_err(|_| anyhow!("continuity_schema_unsupported_version"))?;
+        let version = parsed.min(crate::continuity::migrate::CURRENT_CONTINUITY_SCHEMA_VERSION);
         if version == crate::continuity::migrate::CURRENT_CONTINUITY_SCHEMA_VERSION
             && !designation_epoch
         {
@@ -454,9 +444,9 @@ fn table_columns(connection: &Connection, table: &str) -> StoreResult<BTreeSet<S
 }
 
 pub(super) fn initialize_schema(connection: &mut Connection) -> StoreResult<()> {
-    // Validate the same full structural contract on direct owner opens as on
-    // native admission, before journal setup or any durable schema writes.
-    validate_migration_source(connection)?;
+    // Owner opens are idempotent by design: every table this build owns is
+    // created when missing, every version or row it does not recognize is
+    // preserved, and no migration-era source validation gates the open.
     initialize_schema_unchecked(connection)
 }
 
@@ -471,7 +461,14 @@ fn initialize_schema_unchecked(connection: &mut Connection) -> StoreResult<()> {
         }
         Some("12" | "18") => return upgrade_published_schema(connection),
         Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11") => {}
-        Some(_) => return Err(anyhow!("conversation_schema_unsupported_version")),
+        Some(_) => {
+            // Forward-compatibility boundary: a version this build does not
+            // recognize belongs to another (usually newer) owner. Create any
+            // of this build's tables that are missing, leave schema_meta and
+            // every unrecognized row exactly as they are.
+            ensure_current_layout(connection)?;
+            return Ok(());
+        }
     }
     connection.execute_batch(CONVERSATION_SCHEMA_TABLES)?;
     match prior_schema_version.as_deref() {

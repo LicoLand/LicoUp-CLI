@@ -32,18 +32,16 @@ fn rpc_output(bytes: Vec<u8>) -> Vec<Value> {
 
 fn request_frame(
     id: &str,
-    workflow_id: &str,
+    _workflow_id: &str,
     method: &str,
     params: Value,
-    portable_data_dir: &Path,
+    _portable_data_dir: &Path,
 ) -> Value {
     json!({
-        "protocol": STDIO_RPC_PROTOCOL,
+        "jsonrpc": "2.0",
         "id": id,
-        "workflowId": workflow_id,
         "method": method,
         "params": params,
-        "portableDataDir": portable_data_dir,
     })
 }
 
@@ -95,29 +93,31 @@ fn selection_frames_answer_over_stdio_rpc_and_a_refusal_keeps_the_loop_serving()
         })
         .collect();
 
-    let output = serve_stdio_rpc(
-        rpc_input(&requests),
-        Vec::new(),
-        |_, _| -> anyhow::Result<CliExecution> {
-            panic!("a selection method must not fall through to the CLI lane")
-        },
-    )
-    .unwrap();
+    let output = {
+        let _root = PortableDataDirOverrideGuard::set(Some(root.clone()));
+        serve_stdio_rpc(
+            rpc_input(&requests),
+            Vec::new(),
+            |_, _| -> anyhow::Result<CliExecution> {
+                panic!("a selection method must not fall through to the CLI lane")
+            },
+        )
+        .unwrap()
+    };
     let frames = rpc_output(output);
     assert_eq!(frames.len(), cases.len());
 
-    assert_eq!(frames[0]["error"]["code"], "invalid_params");
+    assert_eq!(frames[0]["error"]["data"]["code"], "invalid_params");
     assert_eq!(frames[0]["id"], "request-refused");
-    assert_eq!(frames[0]["workflowId"], "workflow-selection");
 
     // A fresh data home reports the owner's own name for "nothing is adopted"
     // instead of an absent field the client would have to interpret.
-    assert_eq!(frames[1]["ok"], true);
+    assert!(frames[1].get("error").is_none(), "got {}", frames[1]);
     assert_eq!(frames[1]["result"]["policy"]["revisionName"], "unadopted");
     assert_eq!(frames[1]["result"]["policy"].get("revisionId"), None);
 
     // The adoption is the owner's answer, and it is now the policy in force.
-    assert_eq!(frames[2]["ok"], true);
+    assert!(frames[2].get("error").is_none(), "got {}", frames[2]);
     assert_eq!(frames[2]["result"]["policy"]["revisionId"], "policy:rpc");
     assert_eq!(frames[2]["result"]["policy"]["revisionName"], "policy:rpc");
     assert_eq!(
@@ -127,17 +127,17 @@ fn selection_frames_answer_over_stdio_rpc_and_a_refusal_keeps_the_loop_serving()
 
     // The named refusal is the owner's own code, not a generic command failure.
     assert_eq!(
-        frames[3]["error"]["code"],
+        frames[3]["error"]["data"]["code"],
         "selection_policy_already_adopted"
     );
 
     // The next read in the same session sees the policy the transition wrote:
     // one durable record, read and written by its owner.
-    assert_eq!(frames[4]["ok"], true);
+    assert!(frames[4].get("error").is_none(), "got {}", frames[4]);
     assert_eq!(frames[4]["result"]["policy"]["revisionId"], "policy:rpc");
 
     // Revoking the revision in force restores the state before it.
-    assert_eq!(frames[5]["ok"], true);
+    assert!(frames[5].get("error").is_none(), "got {}", frames[5]);
     assert_eq!(frames[5]["result"]["policy"]["revisionName"], "unadopted");
 
     let _ = std::fs::remove_dir_all(root);

@@ -5,7 +5,7 @@ fn state_limits_and_collection_authority_are_explicit() {
     assert_eq!(crate::policy::MAX_ACTIVITY_EVENTS, 10_000);
     assert_eq!(crate::policy::MAX_REDACTION_DEPTH, 64);
     assert_eq!(crate::policy::MAX_REDACTION_PATHS, 4_096);
-    assert_eq!(crate::policy::COLLECTIONS.len(), 16);
+    assert_eq!(crate::policy::COLLECTIONS.len(), 17);
     assert!(crate::policy::COLLECTIONS.contains(&"settings"));
     assert!(crate::policy::COLLECTIONS.contains(&"provider-quota-snapshots"));
     assert!(crate::policy::COLLECTIONS.contains(&"conversation-archive-profiles"));

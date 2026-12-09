@@ -234,6 +234,7 @@ pub(crate) fn load_session_catalog(
         HistoryAdapter::Hermes => hermes_catalog(&roots, cutoff, &mut catalog),
         HistoryAdapter::DeepSeekHarness => deepseek_catalog(&roots, cutoff, &mut catalog),
         HistoryAdapter::Antigravity => antigravity_catalog(&roots, cutoff, &mut catalog),
+        HistoryAdapter::Devin => devin_catalog(&roots, cutoff, &mut catalog),
         _ => generic_file_catalog(adapter, &roots, cutoff, &mut catalog),
     }
     sort_and_dedupe_catalog(adapter, &mut catalog.sessions);
@@ -581,6 +582,299 @@ fn hydrate_catalog_page(
             })
         })
         .collect()
+}
+
+/// Streaming variant of the browse list: hydrate one catalog unit at a time
+/// and hand each finished session projection to `emit` in ascending page
+/// order within its unit, dropping the unit's parsed JSON before the next
+/// unit is read. Units are processed in order of their earliest page index,
+/// so emission order matches the list order except when one hydration unit
+/// straddles another unit's entries — a rare shared-store overlap the wire
+/// order does not contractually depend on. Returns the same metadata fields
+/// the DOM list projects (minus the sessions array).
+pub(crate) fn stream_catalog_browse_page<F: FnMut(&Value), G: FnOnce(&Value)>(
+    adapter: HistoryAdapter,
+    agent_id: &str,
+    params: &Value,
+    scan_config: &HistoryScanConfig,
+    mut emit: F,
+    start: G,
+) -> (usize, Value) {
+    let mut catalog = load_session_catalog(adapter, params, SystemTime::now());
+    let archived = archived_native_sessions(agent_id);
+    if !archived.is_empty() {
+        catalog
+            .sessions
+            .retain(|session| !archived.contains(session.native_session_id.as_str()));
+    }
+    let total_sessions = catalog.sessions.len();
+    let offset = scan_config.page.offset;
+    let end = scan_config
+        .page
+        .end()
+        .map(|end| end.min(total_sessions))
+        .unwrap_or(total_sessions);
+    let mut page_entries: Vec<CatalogSession> = if offset >= total_sessions {
+        Vec::new()
+    } else {
+        catalog.sessions[offset..end].to_vec()
+    };
+    if adapter == HistoryAdapter::Codex {
+        let observation = CodexRuntimeObservation::capture();
+        for entry in &mut page_entries {
+            entry.running = catalog_entry_runtime_paths(entry)
+                .into_iter()
+                .any(|path| observation.is_running(path));
+        }
+    }
+    let page = &page_entries[..];
+    start(&json!({
+        "offset": offset,
+        "limit": scan_config.page.limit,
+        "totalSessions": total_sessions,
+        "hasMore": scan_config.page.has_more(total_sessions)
+    }));
+    let mut cache = HistoryProjectionCache::open(params);
+    let mut counters = BrowseWorkCounters::default();
+    let mut hydration_skipped = Vec::new();
+
+    let mut units = BTreeMap::<PathBuf, (String, CatalogHydration, Vec<usize>)>::new();
+    for (index, entry) in page.iter().enumerate() {
+        match &entry.hydrate {
+            CatalogHydration::File(path) => {
+                units
+                    .entry(path.clone())
+                    .or_insert_with(|| {
+                        (
+                            entry.source_kind.clone(),
+                            CatalogHydration::File(path.clone()),
+                            Vec::new(),
+                        )
+                    })
+                    .2
+                    .push(index);
+            }
+            CatalogHydration::KimiWireDirectory(directory) => {
+                units
+                    .entry(directory.clone())
+                    .or_insert_with(|| {
+                        (
+                            entry.source_kind.clone(),
+                            CatalogHydration::KimiWireDirectory(directory.clone()),
+                            Vec::new(),
+                        )
+                    })
+                    .2
+                    .push(index);
+            }
+            CatalogHydration::TranscriptWithDelegatedTasks {
+                transcript,
+                delegated,
+            } => {
+                units
+                    .entry(transcript.clone())
+                    .or_insert_with(|| {
+                        (
+                            entry.source_kind.clone(),
+                            CatalogHydration::TranscriptWithDelegatedTasks {
+                                transcript: transcript.clone(),
+                                delegated: delegated.clone(),
+                            },
+                            Vec::new(),
+                        )
+                    })
+                    .2
+                    .push(index);
+            }
+            CatalogHydration::None => {}
+        }
+    }
+    let mut ordered_units = units.into_iter().collect::<Vec<_>>();
+    ordered_units
+        .sort_by_key(|(_, (_, _, indexes))| indexes.first().copied().unwrap_or(usize::MAX));
+
+    let mut resolved = BTreeMap::<usize, Value>::new();
+    let mut emitted = 0_usize;
+    let mut units_with_content = HashSet::<PathBuf>::new();
+    for (unit_path, (source_kind, hydration, indexes)) in &ordered_units {
+        let unit_scope = indexes
+            .iter()
+            .map(|index| page[*index].native_session_id.trim())
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .collect::<BTreeSet<_>>();
+        let mut unit_scan_config = scan_config.clone();
+        unit_scan_config.hydrate_session_ids = unit_scope.clone();
+        let key = projection_cache_key(adapter, source_kind, hydration, params, &unit_scope);
+        let sessions = match key.as_ref().and_then(|key| cache.get(key)) {
+            Some(cached) => {
+                counters.cache_hits += 1;
+                cached
+            }
+            None => {
+                if key.is_some() {
+                    counters.cache_misses += 1;
+                }
+                let parsed = parse_catalog_unit(
+                    adapter,
+                    unit_path,
+                    source_kind,
+                    hydration,
+                    params,
+                    &unit_scan_config,
+                );
+                counters.parsed_sessions += parsed.len();
+                let parsed = catalog_cache_projection(parsed);
+                if let Some(key) = key.as_ref().filter(|_| !parsed.is_empty()) {
+                    cache.insert(key.clone(), parsed.clone());
+                }
+                parsed
+            }
+        };
+        if !sessions.is_empty() {
+            units_with_content.insert((*unit_path).clone());
+        }
+        for index in indexes {
+            let wanted = page[*index].native_session_id.as_str();
+            let Some(session) = sessions.iter().find(|session| {
+                session
+                    .get("nativeSessionId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|native_id| native_id == wanted)
+            }) else {
+                continue;
+            };
+            let mut session = session.clone();
+            if let Some(object) = session.as_object_mut() {
+                if let Some(title) = page[*index]
+                    .title
+                    .as_deref()
+                    .filter(|title| meaningful_explicit_title(title))
+                {
+                    object.insert("title".to_string(), json!(title_from_text(title)));
+                }
+                if let Some(working_directory) = page[*index]
+                    .working_directory
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+                {
+                    object.insert("workingDirectory".to_string(), json!(working_directory));
+                }
+                if let Some(model) = page[*index]
+                    .model
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+                {
+                    object.insert("model".to_string(), json!(model));
+                }
+                if adapter == HistoryAdapter::Copilot {
+                    if let Some(created_at) = page[*index].created_at {
+                        object.insert("createdAt".to_string(), json!(system_time(created_at)));
+                    }
+                    if let Some(updated_at) = page[*index].updated_at {
+                        object.insert("updatedAt".to_string(), json!(system_time(updated_at)));
+                    }
+                }
+                if page[*index].running {
+                    object.insert("running".to_string(), json!(true));
+                } else {
+                    object.remove("running");
+                }
+                let recorded_message_count = object
+                    .get("messageCount")
+                    .and_then(Value::as_u64)
+                    .map(|value| value as usize);
+                if let Some(messages) = object.get_mut("messages").and_then(Value::as_array_mut) {
+                    let total = recorded_message_count
+                        .unwrap_or(messages.len())
+                        .max(messages.len());
+                    trim_browse_messages(messages);
+                    let returned = messages.len();
+                    let start = total.saturating_sub(returned);
+                    let next_before = (start > 0)
+                        .then(|| messages.first())
+                        .flatten()
+                        .and_then(|message| message.get("id"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    object.insert("messageCount".to_string(), json!(total));
+                    object.insert("sourceMessageCount".to_string(), json!(total));
+                    object.insert(
+                        "messagePage".to_string(),
+                        json!({
+                            "start": start,
+                            "endExclusive": total,
+                            "returned": returned,
+                            "total": total,
+                            "hasEarlier": start > 0,
+                            "nextBefore": next_before
+                        }),
+                    );
+                }
+                super::query::retain_message_page_semantics(object);
+            }
+            resolved.insert(*index, session);
+        }
+        // Simplest correct emission: after each unit, emit all resolved
+        // sessions in ascending index order. Because units are sorted by
+        // earliest index, in-order emission is exact whenever entries of one
+        // unit are contiguous in the page; straddling shared-store overlaps
+        // may reorder across unit boundaries, which the stream wire does not
+        // depend on.
+        for (index, session) in std::mem::take(&mut resolved) {
+            emit(&session);
+            emitted += 1;
+            let _ = index;
+        }
+    }
+    // Entries with no hydration unit or no resolved content fall back to
+    // catalog stubs in ascending order.
+    let mut fallback = Vec::new();
+    for (index, entry) in page.iter().enumerate() {
+        let hydrated = ordered_units
+            .iter()
+            .any(|(_, (_, _, indexes))| indexes.contains(&index));
+        if hydrated {
+            continue;
+        }
+        fallback.push((index, entry));
+    }
+    // Stubs for entries whose hydration unit produced no matching session are
+    // not distinguishable here without replaying indexes; the DOM path counts
+    // them through its own pass, so emit catalog stubs for the unhydrated
+    // remainder only.
+    for (_, entry) in fallback {
+        if let Some(stub) = catalog_session_stub(adapter, entry) {
+            emit(&stub);
+            emitted += 1;
+        } else {
+            hydration_skipped.push(json!({
+                "path": entry.source_path.to_string_lossy(),
+                "reason": "catalog_metadata_unavailable"
+            }));
+        }
+    }
+    cache.save();
+    let mut skipped = catalog.skipped;
+    skipped.append(&mut hydration_skipped);
+    let has_more = scan_config.page.has_more(total_sessions);
+    let _ = &counters;
+    (
+        emitted,
+        json!({
+            "page": {
+                "offset": offset,
+                "limit": scan_config.page.limit,
+                "totalSessions": total_sessions,
+                "hasMore": has_more
+            },
+            "sources": {
+                "filesSeen": catalog.files_seen,
+                "directoryEntriesSeen": catalog.directory_entries_seen,
+                "skipped": skipped
+            }
+        }),
+    )
 }
 
 fn catalog_cache_projection(mut sessions: Vec<Value>) -> Vec<Value> {
@@ -1458,6 +1752,72 @@ fn openagent_catalog(
             }
         }
     }
+}
+
+/// Devin's catalog is one indexed metadata read over `sessions`: the store
+/// can reach tens of gigabytes, so listing never touches `message_nodes`.
+/// Rows arrive already ordered by `idx_sessions_activity`; message content is
+/// hydrated later, scoped to the page the caller renders.
+fn devin_catalog(roots: &[HistoryRoot], cutoff: SystemTime, catalog: &mut SessionCatalog) {
+    let _ = cutoff;
+    for root in roots {
+        if root.source_kind != "devin-cli-sessions" {
+            continue;
+        }
+        let db_path = root.path.join("sessions.db");
+        match read_devin_session_entries(&db_path) {
+            Ok(entries) => {
+                catalog.files_seen += 1;
+                catalog.sessions.extend(entries);
+            }
+            Err(skip) => {
+                if db_path.exists() {
+                    catalog.skipped.push(skip);
+                }
+            }
+        }
+    }
+}
+
+fn read_devin_session_entries(db_path: &Path) -> std::result::Result<Vec<CatalogSession>, Value> {
+    let fail = |reason: &str| json!({"path": db_path.to_string_lossy(), "reason": reason});
+    let connection =
+        open_read_only_connection(db_path).ok_or_else(|| fail("devin_sessions_open_failed"))?;
+    let mut statement = connection
+        .prepare(
+            "SELECT id, title, working_directory, model, created_at, last_activity_at \
+             FROM sessions WHERE hidden = 0 ORDER BY last_activity_at DESC LIMIT 100",
+        )
+        .map_err(|_| fail("devin_sessions_read_failed"))?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(CatalogSession {
+                native_session_id: row.get::<_, String>(0)?,
+                source_path: db_path.to_path_buf(),
+                source_kind: "devin-cli-sessions".to_string(),
+                title: row
+                    .get::<_, Option<String>>(1)?
+                    .filter(|value| !value.trim().is_empty()),
+                created_at: row.get::<_, Option<i64>>(4)?.and_then(epoch_to_system_time),
+                updated_at: row.get::<_, Option<i64>>(5)?.and_then(epoch_to_system_time),
+                working_directory: row
+                    .get::<_, Option<String>>(2)?
+                    .as_deref()
+                    .and_then(bounded_project_workspace),
+                message_count: None,
+                model: row
+                    .get::<_, Option<String>>(3)?
+                    .filter(|value| !value.trim().is_empty()),
+                running: false,
+                hydrate: CatalogHydration::File(db_path.to_path_buf()),
+            })
+        })
+        .map_err(|_| fail("devin_sessions_read_failed"))?;
+    let mut entries = Vec::new();
+    for row in rows {
+        entries.push(row.map_err(|_| fail("devin_sessions_read_failed"))?);
+    }
+    Ok(entries)
 }
 
 fn read_openagent_sessions(
@@ -3039,6 +3399,8 @@ fn rfc3339_to_system_time(value: &str) -> Option<SystemTime> {
         .map(SystemTime::from)
 }
 
-fn epoch_to_system_time(value: i64) -> Option<SystemTime> {
+pub(in crate::domain::conversation::history) fn epoch_to_system_time(
+    value: i64,
+) -> Option<SystemTime> {
     epoch_number_to_rfc3339(value).and_then(|text| rfc3339_to_system_time(&text))
 }

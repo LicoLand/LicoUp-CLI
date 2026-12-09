@@ -1,5 +1,5 @@
 use super::events::AgentEvent;
-use super::loop_::run_turn;
+use super::loop_::{TurnContext, run_turn};
 use super::profiles::{base_system_prompt, plan_system_prompt};
 use super::tools::{ToolRegistry, read_tool, write_plan_tool};
 use super::transport::LlmTransport;
@@ -160,13 +160,15 @@ impl Agent {
             AgentProfileKind::Plan => plan_system_prompt(),
         };
         let result = run_turn(
-            port,
-            self.transport.as_ref(),
-            &self.config.model,
-            system,
-            &mut self.history,
-            &self.tools,
-            &self.abort,
+            TurnContext {
+                port,
+                transport: self.transport.as_ref(),
+                model: &self.config.model,
+                system_prompt: system,
+                history: &mut self.history,
+                tools: &self.tools,
+                abort: &self.abort,
+            },
             &mut on_event,
         );
         on_event(AgentEvent::AgentEnd);

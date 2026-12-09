@@ -9,9 +9,7 @@ Implemented long-lived decisions:
 - [0003: Group-conversation Agent Profile](0003-group-conversation-agent-profile.md)
 - [0004: Assistant-authored flexible workflows](0004-assistant-authored-flexible-workflows.md)
 - [0005: Assistant auto-adaptation, diagnostics, and DeepSeek Harness](0005-assistant-auto-adaptation-and-deepseek-harness.md)
-- [0006: Capability-aware parallel client regression](0006-capability-aware-parallel-regression.md)
 - [0008: Native Agent parser and conversation integrity](0008-native-agent-parser-and-conversation-integrity.md)
-- [0009: Single Source of Truth Documentation Architecture and Domain Indexing](0009-single-source-of-truth-documentation-architecture.md) · [中文版](0009-single-source-of-truth-documentation-architecture.zh-CN.md)
 
 Accepted product decisions that are not current implementation:
 

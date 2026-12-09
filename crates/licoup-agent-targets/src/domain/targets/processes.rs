@@ -47,7 +47,6 @@ pub(super) fn target_uses_running_process_detection(target: &str) -> bool {
         "claude-code"
             | "codex"
             | "code"
-            | "cursor"
             | "kilo-code"
             | "kimi-code"
             | "grok"

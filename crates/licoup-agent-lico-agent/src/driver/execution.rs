@@ -39,6 +39,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// must fail visibly instead of blocking the send forever.
 const HANDSHAKE_BOUND: Duration = Duration::from_secs(5);
 
+// Lico Agent executions keep the shared adapter entry shape — one executable,
+// one turn request — like the sibling codex and claude-code drivers.
+#[allow(clippy::too_many_arguments)]
 pub fn execute(
     executable: &str,
     params: &Value,
@@ -50,19 +53,24 @@ pub fn execute(
     max_stderr: usize,
 ) -> RunResult {
     execute_with_handshake_bound(
-        executable,
-        params,
-        prompt,
-        session_id,
-        cwd,
-        timeout_ms,
-        max_stdout,
-        max_stderr,
+        ExecuteRequest {
+            executable,
+            params,
+            prompt,
+            session_id,
+            cwd,
+            timeout_ms,
+            max_stdout,
+            max_stderr,
+        },
         HANDSHAKE_BOUND,
     )
 }
 
+// The test-facing mirror of `execute` keeps the same entry shape plus the
+// handshake bound the test overrides.
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_with_test_handshake_bound(
     executable: &str,
     params: &Value,
@@ -75,6 +83,34 @@ pub(crate) fn execute_with_test_handshake_bound(
     handshake_bound: Duration,
 ) -> RunResult {
     execute_with_handshake_bound(
+        ExecuteRequest {
+            executable,
+            params,
+            prompt,
+            session_id,
+            cwd,
+            timeout_ms,
+            max_stdout,
+            max_stderr,
+        },
+        handshake_bound,
+    )
+}
+
+/// Everything one RPC execution needs before the handshake bound applies.
+struct ExecuteRequest<'a> {
+    executable: &'a str,
+    params: &'a Value,
+    prompt: &'a str,
+    session_id: &'a str,
+    cwd: Option<&'a Path>,
+    timeout_ms: u64,
+    max_stdout: Option<usize>,
+    max_stderr: usize,
+}
+
+fn execute_with_handshake_bound(
+    ExecuteRequest {
         executable,
         params,
         prompt,
@@ -83,19 +119,7 @@ pub(crate) fn execute_with_test_handshake_bound(
         timeout_ms,
         max_stdout,
         max_stderr,
-        handshake_bound,
-    )
-}
-
-fn execute_with_handshake_bound(
-    executable: &str,
-    params: &Value,
-    prompt: &str,
-    session_id: &str,
-    cwd: Option<&Path>,
-    timeout_ms: u64,
-    max_stdout: Option<usize>,
-    max_stderr: usize,
+    }: ExecuteRequest<'_>,
     handshake_bound: Duration,
 ) -> RunResult {
     let started_at = timestamp();
@@ -172,17 +196,17 @@ fn execute_with_handshake_bound(
     let gateway_base_url = format!("http://127.0.0.1:{gateway_port}");
     let plan_path = resolve_plan_path(params);
 
-    let mut child = match spawn_agent(
+    let mut child = match spawn_agent(SpawnRequest {
         executable,
         profile,
-        &gateway_base_url,
-        &model,
-        &workspace,
-        plan_path.as_deref(),
+        gateway_base_url: &gateway_base_url,
+        model: &model,
+        workspace: &workspace,
+        plan_path: plan_path.as_deref(),
         gateway_port,
-        &native_session_id,
+        session_id: &native_session_id,
         resume,
-    ) {
+    }) {
         Ok(child) => child,
         Err(failure) => return failed_for_session(failure, started_at, &native_session_id),
     };
@@ -419,16 +443,30 @@ fn execute_with_handshake_bound(
     }
 }
 
-fn spawn_agent(
-    executable: &str,
+struct SpawnRequest<'a> {
+    executable: &'a str,
     profile: AgentProfileKind,
-    gateway_base_url: &str,
-    model: &str,
-    workspace: &Path,
-    plan_path: Option<&Path>,
+    gateway_base_url: &'a str,
+    model: &'a str,
+    workspace: &'a Path,
+    plan_path: Option<&'a Path>,
     gateway_port: u16,
-    session_id: &str,
+    session_id: &'a str,
     resume: bool,
+}
+
+fn spawn_agent(
+    SpawnRequest {
+        executable,
+        profile,
+        gateway_base_url,
+        model,
+        workspace,
+        plan_path,
+        gateway_port,
+        session_id,
+        resume,
+    }: SpawnRequest<'_>,
 ) -> Result<SupervisedChild, ProtocolFailure> {
     let exe = PathBuf::from(executable);
     // The same `licoup` binary provides the Agent runtime through its

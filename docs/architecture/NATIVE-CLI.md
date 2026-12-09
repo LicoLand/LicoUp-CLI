@@ -26,7 +26,7 @@ Help and the `licoup.cli-catalog/v1` JSON catalog come from the same command
 registry used for admission. The catalog includes exact command paths,
 positional argument kinds, option kinds, required and repeatable options,
 option constraints, and help text. Its `rpc.methods` list comes from the
-generated native protocol. There is no separately maintained command list.
+native method registry. There is no separately maintained command list.
 
 Use a listed command directly. Body-bearing commands accept `--stdin-json true`
 to read one JSON object from private standard input. Keep user content and
@@ -55,22 +55,11 @@ Any method in `licoup commands` → `rpc.methods` is callable through:
 licoup rpc call METHOD --stdin-json true < params.json
 ```
 
-The body is the method's native `params` object. For the generic `execute`
-method it also contains `args`, the registered command argument array.
-`rpc call` validates the generated method before opening a host connection.
-It prints original `licoup.stdio.v1` NDJSON frames, flushes events as they
-arrive, and finishes on the response or terminal frame. The existing per-frame
-protocol bound applies; no total-output cap or task deadline is added.
-Disconnecting an observer does not send an interrupt to the Agent.
-
-For bidirectional clients, `licoup rpc conversation` connects to the durable
-native host and carries the same generated method frames. `licoup rpc stdio`
-serves the local command bridge. Persistent Agent dispatch, attach, active-turn
-inspection, conversation actions, catalog observation, and strategy execution
-remain native methods. The binary owns host lifetime and startup; Flutter is
-not required to start or operate it. The internal `rpc conversation-host`
-entry is used by this native process supervisor.
-
+The body is the method's `params` object. `rpc call` writes complete JSON-RPC
+2.0 lines: progress notifications followed by one response. For bidirectional
+clients launch `licoup serve --stdio`. The binary supervises the durable host.
+The [Desktop contract](../CLI-JSONRPC-CONTRACT.md) defines the method catalog,
+IDs, progress and cancellation, and the dedicated data-home process.
 
 The local `agent.conversation.execution` stream inspects one exact dispatch.
 Its record ownership, cursor and observation contract is defined by
@@ -94,7 +83,7 @@ executable. The MCP adapter's narrower remote exposure is owned by its
 | Concern | Source |
 | --- | --- |
 | Admission, help, and command catalog | `crates/licoup/src/ffi/commands/mod.rs` |
-| Generated RPC method authority | `schemas/conversation_protocol/conversation_protocol.schema.json` |
+| RPC method registry | `crates/licoup/src/contracts/conversation_protocol.rs` |
 | CLI request projection | `crates/licoup/src/ffi/commands/native_rpc.rs` |
 | Native host frames and stream output | `crates/licoup/src/platform/conversation_host_client.rs` |
 | Native executable and host startup | `crates/licoup/src/bin/licoup.rs` and `bin/licoup/conversation_host.rs` |

@@ -4,7 +4,6 @@
 //! module retains only host-specific migration, snapshot authorities, runtime
 //! closures, and the stable FFI-facing re-export.
 
-mod migration;
 mod profile_snapshot;
 pub(crate) mod projection_delta;
 pub mod selection_policy;
@@ -13,7 +12,6 @@ mod service;
 mod store;
 
 pub use licoup_conversation::*;
-pub use migration::{MigrationReport, migrate_legacy_state};
 pub use profile_snapshot::{
     CandidateFilters, PriceFacts, ProfileSnapshotAuthority, SharedSnapshotAuthority, TargetFacts,
     production_snapshot_authority, project_profile_snapshot, project_profile_snapshots,

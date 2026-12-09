@@ -13,7 +13,6 @@ fn the_shipped_table_covers_every_probed_agent() {
     let params = json!({});
     for agent_id in [
         "codex",
-        "cursor",
         "opencode",
         "claude-code",
         "pi",
@@ -74,12 +73,6 @@ fn a_version_outside_every_declared_domain_is_refused() {
     assert_eq!(absent.status, VersionStatus::Absent);
     assert!(absent.reason_code.is_empty());
 
-    let stamp = version_support::support_for(&params, "cursor", "2025.09.17-1a2b3c4");
-    assert_eq!(stamp.status, VersionStatus::Supported);
-    assert_eq!(
-        stamp.schemes,
-        vec![SCHEME_DATE_HASH.to_string(), SCHEME_SEMVER.to_string()]
-    );
     let stamp_on_a_semver_agent =
         version_support::support_for(&params, "codex", "2025.09.17-1a2b3c4");
     assert_eq!(stamp_on_a_semver_agent.status, VersionStatus::Unsupported);

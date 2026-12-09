@@ -6,7 +6,6 @@
 mod operations;
 
 pub use licoup_client_state::{ActivityLog, ClientStateStore, SnapshotRecord, SnapshotStore};
-pub use licoup_client_state::{migrate_collections, probe_collections};
 pub use operations::{activity_list, snapshots_list, snapshots_restore, state_get, state_set};
 
 // The store's own rules stay reachable at the module paths this crate used

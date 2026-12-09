@@ -748,6 +748,7 @@ impl<'a> RefreshStatements<'a> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn save_source(
         &mut self,
         scope_key: &str,

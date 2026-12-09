@@ -51,6 +51,14 @@ pub(in crate::platform) fn replay_arm(adapter_id: &str) -> Result<Box<dyn FrameR
         // regression in that protocol fails the package's own corpus as well as
         // this composition's.
         "pi" => licoup_agent_pi::replay::replay_arm(adapter_id)?,
+        // The arm moved with the parser into the Devin adapter package, so a
+        // regression in that parser fails the package's own corpus as well as
+        // this composition's.
+        "devin" => licoup_agent_devin::replay::replay_arm(adapter_id)?,
+        // The arm moved with the parser into the Factory adapter package, so a
+        // regression in that parser fails the package's own corpus as well as
+        // this composition's.
+        "factory" => licoup_agent_factory::replay::replay_arm(adapter_id)?,
         other => {
             return Err(format!(
                 "no replayable parser is registered for adapter {other}"

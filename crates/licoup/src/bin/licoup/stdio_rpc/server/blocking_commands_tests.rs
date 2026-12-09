@@ -38,22 +38,17 @@ fn input(requests: &[Value]) -> Cursor<Vec<u8>> {
 
 fn execute_request(id: &str, args: &[&str]) -> Value {
     json!({
-        "protocol": STDIO_RPC_PROTOCOL, "id": id, "workflowId": "synthetic",
-        "method": "execute", "args": args,
+        "jsonrpc": "2.0", "id": id,
+        "method": "cli.execute", "params": {"args": args},
     })
 }
 
 #[test]
 fn blocked_scan_and_key_migration_leave_the_same_rpc_frame_loop_responsive() {
-    for mut request in [
-        json!({
-            "protocol": STDIO_RPC_PROTOCOL, "id": "blocked", "workflowId": "synthetic",
-            "method": "targets.scan", "params": {"targetIds": ["codex"], "modelCatalogTargetIds": ["codex"]},
-        }),
+    for request in [
+        execute_request("blocked", &["targets", "scan"]),
         execute_request("blocked", &["llm-gateway", "credentials", "migrate"]),
     ] {
-        let root = std::env::temp_dir().join("licoup-rpc-synthetic-root");
-        request["portableDataDir"] = json!(root);
         let gate = Arc::new((Mutex::new(false), Condvar::new()));
         let worker_gate = Arc::clone(&gate);
         let (started, observed_start) = mpsc::channel();
@@ -63,9 +58,10 @@ fn blocked_scan_and_key_migration_leave_the_same_rpc_frame_loop_responsive() {
                 command.path(),
                 ["targets", "scan"] | ["llm-gateway", "credentials", "migrate"]
             ));
-            assert_eq!(
-                licoup_foundation::platform::paths::portable_data_dir_override_path(),
-                Some(root.clone())
+            // The JSON-RPC 2.0 wire carries no data-root selection, so the
+            // worker observes no portable-root override.
+            assert!(
+                licoup_foundation::platform::paths::portable_data_dir_override_path().is_none()
             );
             started.send(()).unwrap();
             let (lock, changed) = &*worker_gate;
@@ -114,10 +110,10 @@ fn blocked_scan_and_key_migration_leave_the_same_rpc_frame_loop_responsive() {
         assert!(started.is_ok(), "the blocking command must actually start");
         let first = first.expect("a later frame must respond while the gate is held");
         assert_eq!(first["id"], "light");
-        assert_eq!(first["result"]["status"], "responsive");
+        assert_eq!(first["result"]["json"]["status"], "responsive");
         let completed = observed_frames.recv().unwrap();
         assert_eq!(completed["id"], "blocked");
-        assert_eq!(completed["result"]["status"], "completed");
+        assert_eq!(completed["result"]["json"]["status"], "completed");
     }
 }
 
@@ -171,5 +167,37 @@ fn ordinary_commands_stay_on_the_ordered_lane() {
     )
     .unwrap();
     let frame: Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(frame["result"]["status"], "ordered");
+    assert_eq!(frame["result"]["json"]["status"], "ordered");
+}
+
+#[test]
+fn trailing_json_flag_is_normalized_before_admission() {
+    for args in [
+        vec![
+            "agent-hub".to_string(),
+            "catalog".to_string(),
+            "--json".to_string(),
+        ],
+        vec![
+            "agent-usage".to_string(),
+            "report".to_string(),
+            "--limit".to_string(),
+            "10".to_string(),
+            "--json".to_string(),
+        ],
+        vec![
+            "targets".to_string(),
+            "scan".to_string(),
+            "--include-accessible-environments".to_string(),
+            "true".to_string(),
+            "--json".to_string(),
+        ],
+    ] {
+        assert!(
+            super::admit(&args)
+                .expect("admission must succeed")
+                .is_some(),
+            "args must admit: {args:?}"
+        );
+    }
 }

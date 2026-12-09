@@ -14,6 +14,7 @@ pub struct LaunchSpec {
     pub model: Option<String>,
     pub reasoning_effort: Option<String>,
     pub allow_all: Option<bool>,
+    pub mode: Option<String>,
 }
 
 impl LaunchSpec {
@@ -25,6 +26,7 @@ impl LaunchSpec {
             model: None,
             reasoning_effort: None,
             allow_all: None,
+            mode: None,
         }
     }
 
@@ -45,6 +47,14 @@ impl LaunchSpec {
         } else {
             None
         };
+        let mode = if driver.launch_mode_arg.is_some() || driver.launch_mode_env.is_some() {
+            requested
+                .mode
+                .take()
+                .filter(|mode| !driver.launch_mode_omitted_values.contains(&mode.as_str()))
+        } else {
+            None
+        };
         if reasoning_effort
             .as_deref()
             .is_some_and(|effort| !driver.launch_reasoning_values.contains(&effort))
@@ -62,6 +72,7 @@ impl LaunchSpec {
             model,
             reasoning_effort,
             allow_all,
+            mode,
         })
     }
 
@@ -75,6 +86,9 @@ impl LaunchSpec {
         if let Some(allow_all) = self.allow_all {
             effective.allow_all = Some(allow_all);
             effective.approval_policy = Some(serde_json::Value::Bool(allow_all));
+        }
+        if let Some(mode) = self.mode.as_ref() {
+            effective.mode = Some(mode.clone());
         }
     }
 
@@ -91,6 +105,11 @@ impl LaunchSpec {
             {
                 arguments.push(argument.to_string());
                 arguments.push(model.clone());
+            }
+            if let (Some(argument), Some(mode)) = (self.driver.launch_mode_arg, self.mode.as_ref())
+            {
+                arguments.push(argument.to_string());
+                arguments.push(mode.clone());
             }
         };
         if self.driver.launch_settings_after_args {
@@ -127,6 +146,9 @@ impl LaunchSpec {
             self.reasoning_effort.as_ref(),
         ) {
             command.env(environment, reasoning_effort);
+        }
+        if let (Some(environment), Some(mode)) = (self.driver.launch_mode_env, self.mode.as_ref()) {
+            command.env(environment, mode);
         }
         SupervisedChild::spawn(&mut command)
     }

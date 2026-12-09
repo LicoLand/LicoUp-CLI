@@ -116,15 +116,12 @@ impl ClientStateStore {
         // The client owns the data-home layout and ancestor hardening; the
         // published store owns the collection documents beneath this root.
         ensure_private_dir(&root)?;
-        ensure_private_dir(&paths::snapshot_root(&root))?;
-        ensure_private_dir(&paths::activity_root(&root))?;
         let collections = CollectionStore::new(root)?;
         let store = Self {
             root: collections.root().to_path_buf(),
             target_index: Arc::new(TargetCollectionIndex::default()),
         };
         store.cache_collection_store(collections);
-        store.ensure_collections()?;
         Ok(store)
     }
 
@@ -275,21 +272,6 @@ impl ClientStateStore {
     pub fn target_index_invalidation_count(&self) -> u64 {
         let guard = read_target_index(&self.target_index);
         guard.as_ref().map_or(0, |cached| cached.invalidations)
-    }
-
-    fn ensure_collections(&self) -> Result<()> {
-        let store = self.writable_collection_store()?;
-        for collection in policy::COLLECTIONS {
-            let path = self.collection_path(collection)?;
-            let _transaction = self.target_transaction(collection)?;
-            if path.try_exists()? {
-                read_collection_document(collection, &path)?;
-            } else {
-                store.write_collection(collection, json!({ "items": [] }))?;
-                sync_collection_parent(&self.root)?;
-            }
-        }
-        Ok(())
     }
 
     fn write_target_routes_locked(
@@ -479,30 +461,24 @@ fn read_collection_document(collection: &str, path: &Path) -> Result<Value> {
     if raw.trim().is_empty() {
         return Ok(empty_collection(collection));
     }
-    let document: Value =
+    let mut document: Value =
         serde_json::from_str(&raw).context("client state collection JSON is invalid")?;
-    validate_collection_document(collection, &document)?;
+    let object = document
+        .as_object_mut()
+        .context("client state collection is not an object")?;
+    if let Some(owner) = object.get("collection") {
+        ensure!(
+            owner == collection,
+            "client state collection owner mismatch"
+        );
+    }
+    object
+        .entry("collection")
+        .or_insert_with(|| json!(collection));
+    object
+        .entry("schemaVersion")
+        .or_insert_with(|| json!(policy::STATE_SCHEMA_VERSION));
     Ok(document)
-}
-
-/// The document admission the published store applies on read: an object, the
-/// current schema marker, and the collection name that owns the file. Keeping
-/// it beside the hardened reader means a migration probe validates the bytes it
-/// actually read rather than re-reading the path through a second opener.
-pub(crate) fn validate_collection_document(collection: &str, document: &Value) -> Result<()> {
-    ensure!(
-        document.is_object(),
-        "client state collection is not an object"
-    );
-    ensure!(
-        document.get("schemaVersion").and_then(Value::as_str) == Some(policy::STATE_SCHEMA_VERSION),
-        "client state collection requires startup migration"
-    );
-    ensure!(
-        document.get("collection").and_then(Value::as_str) == Some(collection),
-        "client state collection owner mismatch"
-    );
-    Ok(())
 }
 
 /// Write one normalized document and confirm the rename that publishes it.
@@ -520,7 +496,33 @@ fn write_collection_durably(
     collection: &str,
     value: Value,
 ) -> Result<Value> {
-    let document = store.write_collection(collection, value)?;
+    let document = if value
+        .get("schemaVersion")
+        .is_some_and(|v| v != policy::STATE_SCHEMA_VERSION)
+    {
+        ensure!(
+            value["schemaVersion"].is_string(),
+            "invalid document schema"
+        );
+        let mut document = value;
+        let owner = document
+            .as_object_mut()
+            .expect("schema belongs to an object")
+            .entry("collection")
+            .or_insert_with(|| json!(collection));
+        ensure!(
+            owner == collection,
+            "client state collection owner mismatch"
+        );
+        licoup_foundation::platform::file_security::atomic_write_private_text_bounded(
+            &store.collection_path(collection)?,
+            &serde_json::to_string(&document)?,
+            policy::MAX_COLLECTION_DOCUMENT_BYTES,
+        )?;
+        return Ok(document);
+    } else {
+        store.write_collection(collection, value)?
+    };
     sync_collection_parent(root)?;
     Ok(document)
 }

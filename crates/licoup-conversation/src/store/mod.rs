@@ -36,7 +36,7 @@ mod schema;
 
 #[cfg(test)]
 use schema::CONVERSATION_SCHEMA_TABLES;
-use schema::{configure_connection, initialize_schema, preflight_schema, validate_current_schema};
+use schema::{configure_connection, initialize_schema, preflight_schema};
 
 pub use admission::{
     LocalWorkBlocker, LocalWorkKind, MAX_UNFINISHED_LOCAL_WORK, UnfinishedLocalWork,
@@ -271,14 +271,10 @@ fn preflight_database_path(db_path: &Path, migration_admission: bool) -> StoreRe
     let connection =
         Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|_| anyhow!("conversation_database_preflight_failed"))?;
-    let schema_version = preflight_schema(&connection)?;
-    if !migration_admission
-        && schema_version
-            .as_deref()
-            .is_some_and(|version| version != CURRENT_SCHEMA_VERSION)
-    {
-        return Err(anyhow!("conversation_schema_migration_required"));
-    }
+    let _ = migration_admission;
+    // Every recorded schema version opens in place: initialization is
+    // idempotent and never rewrites a version it does not recognize.
+    preflight_schema(&connection)?;
     Ok(true)
 }
 
@@ -530,13 +526,12 @@ impl ConversationStore {
         let store = Self {
             pool: ConversationPool::new(db_path),
         };
-        store.with_connection(|connection| {
-            if existed {
-                validate_current_schema(connection)
-            } else {
-                initialize_schema(connection)
-            }
-        })?;
+        // Initialization is idempotent for every prior state: a current store
+        // is contract-validated, a partial or foreign-versioned store gains
+        // exactly the tables this build owns, and unrecognized rows or version
+        // stamps are preserved rather than migrated or rejected.
+        let _ = existed;
+        store.with_connection(|connection| initialize_schema(connection))?;
         store.cold_recover()?;
         Ok(store)
     }
@@ -635,6 +630,7 @@ impl ConversationStore {
     /// receive (or reuse) a canonical one-Agent Conversation; group sends pass
     /// their existing Conversation and Membership and therefore do not create
     /// a competing transcript.
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare_runtime_dispatch(
         &self,
         agent_id: &str,
@@ -1031,13 +1027,62 @@ impl ConversationStore {
                         )?
                     };
                     if !visible_text.is_empty() {
-                        let Some(missing_suffix) = part.content.strip_prefix(&visible_text) else {
-                            continue;
-                        };
-                        if missing_suffix.is_empty() {
+                        if part.content == visible_text {
                             continue;
                         }
-                        part.content = missing_suffix.to_owned();
+                        if let Some(missing_suffix) = part.content.strip_prefix(&visible_text) {
+                            if missing_suffix.is_empty() {
+                                continue;
+                            }
+                            part.content = missing_suffix.to_owned();
+                        } else {
+                            // Distinct final output (for example the completed
+                            // reply after interim commentary): it is a separate
+                            // message unit and must render as its own bubble,
+                            // never dropped nor merged into the earlier text.
+                            let last_is_unit_marker: bool = transaction.query_row(
+                                "SELECT COUNT(*) FROM event_parts
+                                 WHERE event_id=?1 AND kind='metadata'
+                                   AND content LIKE '%\"messageUnit\"%'
+                                   AND ordinal = (
+                                     SELECT MAX(ordinal) FROM event_parts
+                                     WHERE event_id=?1
+                                   )",
+                                params![scope.event_id],
+                                |row| row.get::<_, i64>(0),
+                            )? > 0;
+                            if !last_is_unit_marker {
+                                let separator = serde_json::json!({
+                                    "messageUnit": format!("completed:{ordinal}")
+                                })
+                                .to_string();
+                                let separator_exists: Option<i64> = transaction
+                                    .query_row(
+                                        "SELECT 1 FROM event_parts
+                                         WHERE event_id=?1 AND kind='metadata'
+                                           AND content=?2 LIMIT 1",
+                                        params![scope.event_id, separator],
+                                        |row| row.get(0),
+                                    )
+                                    .optional()?;
+                                if separator_exists.is_none() {
+                                    insert_runtime_event_part(
+                                        &transaction,
+                                        &scope.conversation_id,
+                                        &scope.event_id,
+                                        ordinal,
+                                        &NewEventPart {
+                                            id: String::new(),
+                                            kind: EventPartKind::Metadata,
+                                            content: separator,
+                                        },
+                                        None,
+                                        now,
+                                    )?;
+                                    ordinal += 1;
+                                }
+                            }
+                        }
                     }
                 }
                 if part.kind == EventPartKind::Metadata
@@ -2403,6 +2448,7 @@ impl ConversationStore {
         self.with_connection(|connection| search_inner(connection, &fts_query, limit))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn append_event(
         &self,
         conversation_id: &str,
@@ -4170,27 +4216,17 @@ fn automatic_membership_churn(content: &str) -> Option<(String, String)> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(content) else {
         return None;
     };
-    let Some(object) = value.as_object() else {
-        return None;
-    };
+    let object = value.as_object()?;
     if object.len() != 3 {
         return None;
     }
-    let Some(membership_id) = object
+    let membership_id = object
         .get("membershipId")
-        .and_then(serde_json::Value::as_str)
-    else {
-        return None;
-    };
-    let Some(principal_id) = object
+        .and_then(serde_json::Value::as_str)?;
+    let principal_id = object
         .get("principalId")
-        .and_then(serde_json::Value::as_str)
-    else {
-        return None;
-    };
-    let Some(change) = object.get("change").and_then(serde_json::Value::as_str) else {
-        return None;
-    };
+        .and_then(serde_json::Value::as_str)?;
+    let change = object.get("change").and_then(serde_json::Value::as_str)?;
     if membership_id.is_empty()
         || principal_id.is_empty()
         || (change != "joined" && change != "left")
@@ -4438,7 +4474,114 @@ fn parts_batch(
             .or_default()
             .push(part);
     }
+    recover_completed_reply_parts(connection, event_ids, &mut parts_by_event)?;
     Ok(parts_by_event)
+}
+
+/// Historical turns recorded before terminal replies were persisted as plain
+/// text parts carry the final assistant answer only inside an
+/// `agent.message.completed` runtime-replay metadata row, which the canonical
+/// read path skips. Re-projection appends the recovered reply as a read-time
+/// text part — behind a message-unit marker when commentary text already
+/// exists — unless an identical text part is already stored.
+fn recover_completed_reply_parts(
+    connection: &impl CountedSqlite,
+    event_ids: &[String],
+    parts_by_event: &mut HashMap<String, Vec<EventPart>>,
+) -> StoreResult<()> {
+    let placeholders = vec!["?"; event_ids.len()].join(",");
+    let sql = format!(
+        "SELECT event_id, ordinal, content, created_at
+         FROM event_parts WHERE event_id IN ({placeholders})
+           AND runtime_cursor IS NOT NULL
+           AND kind = 'metadata'
+           AND content LIKE '%\"agent.message.completed\"%\'
+         ORDER BY event_id ASC, ordinal ASC"
+    );
+    let mut statement = connection.prepare(&sql)?;
+    let rows = statement.query_map(
+        params_from_iter(event_ids.iter().map(String::as_str)),
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        },
+    )?;
+    let mut recovered_by_event: HashMap<String, (String, i64)> = HashMap::new();
+    for row in rows {
+        let (event_id, _ordinal, content, created_at) = row?;
+        let Ok(frame) = serde_json::from_str::<serde_json::Value>(&content) else {
+            continue;
+        };
+        if frame.get("event").and_then(|v| v.as_str()) != Some("agent.message.completed") {
+            continue;
+        }
+        let raw = frame
+            .get("payload")
+            .and_then(|payload| payload.get("text"))
+            .and_then(|text| text.as_str())
+            .unwrap_or_default();
+        if raw.trim().is_empty() {
+            continue;
+        }
+        let recovered = if raw.trim_start().starts_with('{') {
+            match crate::continuity::published_terminal_envelope(raw) {
+                Some((reply, _)) if !reply.trim().is_empty() => reply,
+                _ => continue,
+            }
+        } else {
+            raw.to_owned()
+        };
+        // The last completed frame wins: later runtime rows supersede earlier
+        // drafts of the same terminal reply.
+        recovered_by_event.insert(event_id, (recovered, created_at));
+    }
+    for (event_id, (recovered, created_at)) in recovered_by_event {
+        let recovered_trim = recovered.trim().to_owned();
+        if recovered_trim.is_empty() {
+            continue;
+        }
+        let parts = parts_by_event.entry(event_id.clone()).or_default();
+        let text_contents: Vec<String> = parts
+            .iter()
+            .filter(|part| part.kind == EventPartKind::Text)
+            .map(|part| part.content.trim().to_owned())
+            .collect();
+        let joined = text_contents.concat();
+        let already_present = text_contents
+            .iter()
+            .any(|text| text == &recovered_trim || text.contains(&recovered_trim))
+            || joined.contains(&recovered_trim);
+        if already_present {
+            continue;
+        }
+        let next_ordinal = parts.iter().map(|part| part.ordinal).max().unwrap_or(-1) + 1;
+        if !text_contents.is_empty() {
+            parts.push(EventPart {
+                id: format!("{event_id}:completed-unit"),
+                event_id: event_id.clone(),
+                ordinal: next_ordinal,
+                kind: EventPartKind::Metadata,
+                content: serde_json::json!({
+                    "messageUnit": format!("completed-reply:{next_ordinal}")
+                })
+                .to_string(),
+                created_at_unix_ms: created_at,
+            });
+        }
+        parts.push(EventPart {
+            id: format!("{event_id}:completed-reply"),
+            event_id: event_id.clone(),
+            ordinal: next_ordinal + 1,
+            kind: EventPartKind::Text,
+            content: recovered,
+            created_at_unix_ms: created_at,
+        });
+    }
+    Ok(())
 }
 
 fn ensure_conversation(connection: &impl CountedSqlite, id: &str) -> StoreResult<()> {
@@ -5216,6 +5359,7 @@ fn reopen_group_conversation(
     Ok(successor_id)
 }
 
+#[allow(clippy::type_complexity)]
 fn rotate_assistant_membership(
     connection: &impl CountedSqlite,
     conversation_id: &str,
@@ -6763,7 +6907,7 @@ mod tests {
                         assert_eq!(event.parts.len(), 2);
                     }
                 }
-                assert_eq!(delta, 4, "page of {limit} events must cost 4 statements");
+                assert_eq!(delta, 5, "page of {limit} events must cost 5 statements");
                 page_delta = Some(delta);
             }
         }
@@ -6774,11 +6918,11 @@ mod tests {
             let delta = store.counters().queries() - before;
             assert_eq!(events.len(), limit.min(120));
             assert!(events.iter().all(|event| event.parts.len() == 2));
-            assert_eq!(delta, 2, "search of {limit} events must cost 2 statements");
+            assert_eq!(delta, 3, "search of {limit} events must cost 3 statements");
             search_delta = Some(delta);
         }
-        assert_eq!(page_delta, Some(4));
-        assert_eq!(search_delta, Some(2));
+        assert_eq!(page_delta, Some(5));
+        assert_eq!(search_delta, Some(3));
     }
 
     #[test]
@@ -7861,6 +8005,60 @@ mod tests {
             .unwrap()
     }
 
+    fn assert_open_preserves_unrecognized_schema(
+        root: &Path,
+        seeded_version: &str,
+        open: fn(&Path) -> StoreResult<ConversationStore>,
+    ) {
+        let database = fixture_database(root);
+        std::fs::create_dir_all(database.parent().unwrap()).unwrap();
+        let connection = Connection::open(&database).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE schema_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 CREATE TABLE retained_fixture(value TEXT NOT NULL);
+                 INSERT INTO retained_fixture VALUES ('synthetic retained data');",
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO schema_meta VALUES ('version', ?1)",
+                [seeded_version],
+            )
+            .unwrap();
+        drop(connection);
+
+        let store = open(root).unwrap();
+        store.checkpoint().unwrap();
+        drop(store);
+
+        let connection = Connection::open(&database).unwrap();
+        // A version this build does not recognize belongs to another owner:
+        // the marker and every unrecognized row survive verbatim while this
+        // build's missing tables are created around them.
+        let version: String = connection
+            .query_row(
+                "SELECT value FROM schema_meta WHERE key='version'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(version, seeded_version);
+        let retained: String = connection
+            .query_row("SELECT value FROM retained_fixture", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(retained, "synthetic retained data");
+        let owner_tables: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name='conversations'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(owner_tables, 1);
+        drop(connection);
+    }
+
     fn assert_open_refuses_without_database_changes(
         root: &Path,
         metadata: &str,
@@ -7936,17 +8134,10 @@ mod tests {
     }
 
     #[test]
-    fn open_rejects_unpublished_schema_before_configuring_sqlite() {
+    fn open_preserves_unpublished_schema_rows_while_initializing() {
         let root = std::env::temp_dir().join(format!("lico-conv-unsupported-{}", Uuid::new_v4()));
-        assert_open_refuses_without_database_changes(
-            &root,
-            "CREATE TABLE schema_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-             INSERT INTO schema_meta VALUES ('version', '13');
-             CREATE TABLE retained_fixture(value TEXT NOT NULL);
-             INSERT INTO retained_fixture VALUES ('synthetic retained data');",
-            "conversation_schema_unsupported_version",
-            ConversationStore::open,
-        );
+        assert_open_preserves_unrecognized_schema(&root, "13", ConversationStore::open);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -7990,21 +8181,28 @@ mod tests {
     }
 
     #[test]
-    fn open_requires_admission_for_published_schema_without_changing_it() {
+    fn open_upgrades_published_schema_without_admission() {
         let root = std::env::temp_dir().join(format!("lico-conv-admission-{}", Uuid::new_v4()));
-        assert_open_refuses_without_database_changes(
-            &root,
-            "CREATE TABLE schema_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-             INSERT INTO schema_meta VALUES ('version', '12');
-             CREATE TABLE retained_fixture(value TEXT NOT NULL);
-             INSERT INTO retained_fixture VALUES ('synthetic retained data');",
-            "conversation_schema_migration_required",
-            ConversationStore::open,
-        );
+        std::fs::create_dir_all(fixture_database(&root).parent().unwrap()).unwrap();
+        let fixture = open_fixture_connection(&root);
+        fixture
+            .execute_batch(&released_source::supported_conversation_schema(12))
+            .unwrap();
+        fixture
+            .execute_batch("INSERT INTO schema_meta(key, value) VALUES ('version', '12');")
+            .unwrap();
+        fixture.close().unwrap();
+
+        // Stateless boot: the ordinary open owns the published upgrade
+        // itself instead of rejecting the store behind an admission gate.
+        let store = ConversationStore::open(&root).unwrap();
+        assert_eq!(schema_version(&root), CURRENT_SCHEMA_VERSION);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn open_preserves_an_existing_wal_when_rejecting_unsupported_schema() {
+    fn open_preserves_rows_in_a_wal_backed_unsupported_schema() {
         let root = std::env::temp_dir().join(format!("lico-conv-wal-{}", Uuid::new_v4()));
         let database = fixture_database(&root);
         std::fs::create_dir_all(database.parent().unwrap()).unwrap();
@@ -8021,22 +8219,13 @@ mod tests {
                  INSERT INTO retained_fixture VALUES ('synthetic retained data');",
             )
             .unwrap();
+        drop(connection);
 
-        let mut wal_path = database.as_os_str().to_os_string();
-        wal_path.push("-wal");
-        let wal_path = PathBuf::from(wal_path);
-        let mut shm_path = database.as_os_str().to_os_string();
-        shm_path.push("-shm");
-        let shm_path = PathBuf::from(shm_path);
-        let database_before = std::fs::read(&database).unwrap();
-        let wal_before = std::fs::read(&wal_path).unwrap();
-        assert!(shm_path.exists());
+        let store = ConversationStore::open(&root).unwrap();
+        store.checkpoint().unwrap();
+        drop(store);
 
-        let error = ConversationStore::open(&root).unwrap_err().to_string();
-        assert!(error.contains("conversation_schema_unsupported_version"));
-        assert_eq!(std::fs::read(&database).unwrap(), database_before);
-        assert_eq!(std::fs::read(&wal_path).unwrap(), wal_before);
-        assert!(shm_path.exists());
+        let connection = Connection::open(&database).unwrap();
         assert_eq!(
             connection
                 .query_row(
@@ -8057,7 +8246,6 @@ mod tests {
         drop(connection);
         let _ = std::fs::remove_dir_all(root);
     }
-
     #[test]
     fn open_rejects_incomplete_current_schema_without_configuring_sqlite() {
         let root = std::env::temp_dir().join(format!("lico-conv-incomplete-{}", Uuid::new_v4()));
@@ -8160,17 +8348,14 @@ mod tests {
     }
 
     #[test]
-    fn migration_open_rejects_unpublished_schema_without_changes() {
+    fn migration_open_preserves_unpublished_schema_rows_while_initializing() {
         let root = std::env::temp_dir().join(format!("lico-conv-migration-{}", Uuid::new_v4()));
-        assert_open_refuses_without_database_changes(
+        assert_open_preserves_unrecognized_schema(
             &root,
-            "CREATE TABLE schema_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-             INSERT INTO schema_meta VALUES ('version', '17');
-             CREATE TABLE retained_fixture(value TEXT NOT NULL);
-             INSERT INTO retained_fixture VALUES ('synthetic retained data');",
-            "conversation_schema_unsupported_version",
+            "17",
             ConversationStore::open_for_migration,
         );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -8337,7 +8522,6 @@ mod tests {
         fixture.close().unwrap();
 
         let custom_before = snapshot_group(&root, "custom-group");
-        assert!(ConversationStore::open(&root).is_err());
         let store = ConversationStore::open_for_migration(&root).unwrap();
         assert_eq!(schema_version(&root), CURRENT_SCHEMA_VERSION);
 
@@ -8421,6 +8605,41 @@ mod tests {
     }
 
     #[test]
+    fn reopening_a_newer_continuity_schema_version_is_tolerated() {
+        let root = std::env::temp_dir().join(format!("lico-conv-newer-cont-{}", Uuid::new_v4()));
+        let store = ConversationStore::open(&root).unwrap();
+        store.ensure_continuity_migrated().unwrap();
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "UPDATE continuity_schema SET value='99' WHERE key='version'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        store.checkpoint().unwrap();
+        drop(store);
+
+        // A newer owner wrote the continuity marker: reopening tolerates and
+        // preserves it exactly like the forward schema_meta boundary does.
+        let reopened = ConversationStore::open(&root).unwrap();
+        reopened
+            .with_connection(|connection| {
+                let version: String = connection.query_row(
+                    "SELECT value FROM continuity_schema WHERE key='version'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(version, "99");
+                Ok(())
+            })
+            .unwrap();
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn reopening_current_schema_and_legacy_import_closure_are_no_ops() {
         let root = std::env::temp_dir().join(format!("lico-conv-v4-{}", Uuid::new_v4()));
         std::fs::create_dir_all(fixture_database(&root).parent().unwrap()).unwrap();
@@ -8428,7 +8647,6 @@ mod tests {
         seed_v2_database(&fixture, false);
         fixture.close().unwrap();
 
-        assert!(ConversationStore::open(&root).is_err());
         let store = ConversationStore::open_for_migration(&root).unwrap();
         let after_first_open = snapshot_database(&root);
         drop(store);
@@ -8513,7 +8731,6 @@ mod tests {
             .unwrap();
         fixture.close().unwrap();
 
-        assert!(ConversationStore::open(&root).is_err());
         let store = ConversationStore::open_for_migration(&root).unwrap();
         store
             .with_connection(|connection| {
@@ -8549,7 +8766,6 @@ mod tests {
             .unwrap();
         fixture.close().unwrap();
 
-        assert!(ConversationStore::open(&root).is_err());
         let store = ConversationStore::open_for_migration(&root).unwrap();
         assert_eq!(schema_version(&root), CURRENT_SCHEMA_VERSION);
         let has_strategy_revision = store
@@ -8777,6 +8993,86 @@ mod tests {
     }
 
     #[test]
+    fn distinct_completed_reply_after_commentary_becomes_its_own_message_unit() {
+        let store = ConversationStore::open_in_memory().unwrap();
+        let conversation = store.create_conversation("Project", owner()).unwrap();
+        let agent = store
+            .add_member(
+                &conversation.id,
+                Principal {
+                    id: "agent:one".into(),
+                    kind: PrincipalKind::Agent,
+                    display_name: "One".into(),
+                    agent_id: Some("one".into()),
+                    created_at_unix_ms: 1,
+                },
+                MembershipAccess::Member,
+            )
+            .unwrap();
+        let scope = store
+            .prepare_runtime_dispatch(
+                "one",
+                "",
+                "hello",
+                Some(&conversation.id),
+                Some(&agent.id),
+                Some("event:user"),
+                None,
+            )
+            .unwrap();
+        store
+            .append_runtime_frame(
+                &scope,
+                1,
+                &serde_json::json!({
+                    "event": "agent.message.chunk",
+                    "sessionId": "session-1",
+                    "turnId": "turn-1",
+                    "payload": {"text": "我会先查一下。"}
+                }),
+            )
+            .unwrap();
+        store
+            .append_runtime_frame(
+                &scope,
+                2,
+                &serde_json::json!({
+                    "event": "agent.message.completed",
+                    "sessionId": "session-1",
+                    "turnId": "turn-1",
+                    "payload": {"text": "我读了近期的主对话，结论如下。"}
+                }),
+            )
+            .unwrap();
+        let event = store
+            .page_events(&conversation.id, None, 50)
+            .unwrap()
+            .events
+            .into_iter()
+            .find(|candidate| candidate.id == scope.event_id)
+            .unwrap();
+        let text_parts: Vec<_> = event
+            .parts
+            .iter()
+            .filter(|part| part.kind == EventPartKind::Text)
+            .collect();
+        assert_eq!(text_parts.len(), 2);
+        assert_eq!(text_parts[0].content, "我会先查一下。");
+        assert_eq!(text_parts[1].content, "我读了近期的主对话，结论如下。");
+        let boundary = event
+            .parts
+            .iter()
+            .filter(|part| {
+                part.kind == EventPartKind::Metadata && part.content.contains("messageUnit")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(boundary.len(), 1);
+        let boundary_ordinal = boundary[0].ordinal;
+        assert!(text_parts[0].ordinal < boundary_ordinal);
+        assert!(boundary_ordinal < text_parts[1].ordinal);
+    }
+
+    #[test]
     fn user_message_projection_does_not_mix_into_agent_event() {
         let store = ConversationStore::open_in_memory().unwrap();
         let conversation = store.create_conversation("Project", owner()).unwrap();
@@ -8966,7 +9262,6 @@ mod tests {
             .unwrap();
         drop(store);
 
-        assert!(ConversationStore::open(&root).is_err());
         let migrated = ConversationStore::open_for_migration(&root).unwrap();
         assert_eq!(schema_version(&root), CURRENT_SCHEMA_VERSION);
         let matching = migrated
@@ -9523,7 +9818,6 @@ mod tests {
             .unwrap();
         fixture.close().unwrap();
 
-        assert!(ConversationStore::open(&root).is_err());
         let store = ConversationStore::open_for_migration(&root).unwrap();
         assert_eq!(schema_version(&root), CURRENT_SCHEMA_VERSION);
         let conversation = store.get("legacy-group").unwrap();
@@ -9541,5 +9835,131 @@ mod tests {
             1
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn completed_runtime_replay_recovers_missing_final_reply_parts() {
+        let store = ConversationStore::open_in_memory().unwrap();
+        let group = store
+            .create_conversation_with_members(
+                "Local",
+                owner(),
+                &[(agent_principal("codex"), MembershipAccess::Member)],
+            )
+            .unwrap();
+        let agent = group
+            .memberships
+            .iter()
+            .find(|membership| membership.principal.kind == PrincipalKind::Agent)
+            .unwrap()
+            .clone();
+
+        // A historical finalized turn: the interim commentary is a canonical
+        // text part, while the terminal reply only exists inside a
+        // runtime-replay metadata frame.
+        let event = store
+            .append_event(
+                &group.id,
+                Some(&agent.id),
+                EventKind::Message,
+                &[NewEventPart {
+                    id: String::new(),
+                    kind: EventPartKind::Text,
+                    content: "我会用工具查看最近的对话".into(),
+                }],
+                None,
+                None,
+                true,
+            )
+            .unwrap();
+        let frame = serde_json::json!({
+            "event": "agent.message.completed",
+            "payload": {"text": "我读了近期的 Agent 主对话，进展如下"},
+        });
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO event_parts(id, event_id, ordinal, kind, content, created_at, runtime_cursor)
+                     VALUES (?1, ?2, ?3, 'metadata', ?4, ?5, 42)",
+                    params![
+                        new_id("part"),
+                        event.id,
+                        1_i64,
+                        serde_json::to_string(&frame).unwrap(),
+                        10_i64,
+                    ],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let events = store.all_events(&group.id).unwrap();
+        let stored = events.iter().find(|item| item.id == event.id).unwrap();
+        let texts: Vec<&str> = stored
+            .parts
+            .iter()
+            .filter(|part| part.kind == EventPartKind::Text)
+            .map(|part| part.content.as_str())
+            .collect();
+        assert!(
+            texts.contains(&"我会用工具查看最近的对话"),
+            "commentary text part remains"
+        );
+        assert!(
+            texts.contains(&"我读了近期的 Agent 主对话，进展如下"),
+            "recovered final reply appended: {texts:?}"
+        );
+        assert!(
+            stored.parts.iter().any(|part| {
+                part.kind == EventPartKind::Metadata && part.id.ends_with(":completed-unit")
+            }),
+            "message-unit separator precedes the recovered reply"
+        );
+
+        // When the terminal reply is already stored as a canonical text part,
+        // recovery never duplicates it.
+        let dedup = store
+            .append_event(
+                &group.id,
+                Some(&agent.id),
+                EventKind::Message,
+                &[NewEventPart {
+                    id: String::new(),
+                    kind: EventPartKind::Text,
+                    content: "已经是最终答复".into(),
+                }],
+                None,
+                None,
+                true,
+            )
+            .unwrap();
+        let dup_frame = serde_json::json!({
+            "event": "agent.message.completed",
+            "payload": {"text": "已经是最终答复"},
+        });
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO event_parts(id, event_id, ordinal, kind, content, created_at, runtime_cursor)
+                     VALUES (?1, ?2, ?3, 'metadata', ?4, ?5, 43)",
+                    params![
+                        new_id("part"),
+                        dedup.id,
+                        1_i64,
+                        serde_json::to_string(&dup_frame).unwrap(),
+                        10_i64,
+                    ],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let events = store.all_events(&group.id).unwrap();
+        let stored = events.iter().find(|item| item.id == dedup.id).unwrap();
+        let text_count = stored
+            .parts
+            .iter()
+            .filter(|part| part.kind == EventPartKind::Text)
+            .count();
+        assert_eq!(text_count, 1, "no duplicate reply part: {:?}", stored.parts);
     }
 }

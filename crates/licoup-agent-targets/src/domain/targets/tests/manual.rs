@@ -267,8 +267,8 @@ fn read_only_target_inspection_never_executes_the_agent_binary() {
 
     let dir = temp_test_dir("read-only-target-execution");
     let state_root = dir.join("client-state");
-    let binary = dir.join("cursor-agent");
-    let execution_marker = dir.join("cursor-agent.ran");
+    let binary = dir.join("codex");
+    let execution_marker = dir.join("codex.ran");
     fs::write(
         &binary,
         "#!/bin/sh\n: > \"$0.ran\"\nprintf 'auto - Auto (default)\\n'\n",
@@ -278,7 +278,7 @@ fn read_only_target_inspection_never_executes_the_agent_binary() {
     add_target(
         &port(),
         &json!({
-            "target": "cursor",
+            "target": "codex",
             "stateRoot": display_path(state_root.clone()),
             "binaryPath": display_path(binary),
         }),
@@ -288,7 +288,7 @@ fn read_only_target_inspection_never_executes_the_agent_binary() {
     let inspected = inspect_target_read_only_with_params(
         &port(),
         &json!({
-            "target": "cursor",
+            "target": "codex",
             "stateRoot": display_path(state_root),
             "workingDirectory": display_path(dir.clone()),
             "enableAgentCliModelLookup": true,

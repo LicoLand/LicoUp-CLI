@@ -332,3 +332,60 @@ fn adapters_emit_semantic_layers_with_raw_evidence_refs() {
         );
     }
 }
+
+#[test]
+fn antigravity_generic_tool_logs_are_excluded_from_visible_messages() {
+    let dir = temp_dir("antigravity-generic-noise");
+    fs::write(
+        dir.join("session.json"),
+        serde_json::to_string_pretty(&json!({
+            "sessions": [{
+                "sessionId": "antigravity-noise",
+                "messages": [
+                    {"role":"user","content":"<USER_REQUEST>Build the feature</USER_REQUEST>"},
+                    {"role":"GENERIC","content":"Created At: 2026-12-08T10:00:00Z\nCompleted At: 2026-12-08T10:00:03Z\nCommand exited with code 0.\nCommand output: ok"},
+                    {"role":"generic","content":"Command exited with code 0.\nCommand output: done\nOK"},
+                    {"role":"planner_response","content":"Feature built."}
+                ]
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let listed = conversation_list(&json!({
+        "agent": "antigravity",
+        "root": display_path(&dir)
+    }))
+    .unwrap();
+    let sessions = listed["sessions"].as_array().unwrap();
+    assert!(!sessions.is_empty());
+    let session = &sessions[0];
+    let messages = session["messages"].as_array().unwrap();
+    let rendered = messages
+        .iter()
+        .filter_map(|message| {
+            message["content"]
+                .as_str()
+                .or_else(|| message["text"].as_str())
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !rendered.contains("Created At:"),
+        "metadata headers must not surface: {rendered}"
+    );
+    assert!(
+        !rendered.contains("Command exited with code"),
+        "tool exit boilerplate must not surface: {rendered}"
+    );
+    assert!(rendered.contains("Build the feature"));
+    assert!(rendered.contains("Feature built."));
+    let preview = session["preview"]
+        .as_str()
+        .or_else(|| session["snippet"].as_str())
+        .unwrap_or_default()
+        .to_string();
+    assert!(!preview.contains("Created At:"));
+    assert!(!preview.contains("Command exited with code"));
+}

@@ -173,8 +173,7 @@ mod tests {
         let CliExecution::Json(catalog) =
             crate::ffi::commands::execute_cli(vec!["adapter".into(), "catalog".into()]).unwrap()
         else {
-            assert!(false, "adapter catalog must be JSON");
-            return;
+            panic!("adapter catalog must be JSON");
         };
         assert_eq!(catalog["ok"], true);
         assert_eq!(catalog["schemaVersion"], "lico.adapter-plugin-catalog.v1");

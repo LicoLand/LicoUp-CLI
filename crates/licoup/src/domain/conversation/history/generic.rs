@@ -165,6 +165,7 @@ pub(super) fn epoch_millis_to_rfc3339(millis: i128) -> Option<String> {
         .and_then(|time| time.format(&Rfc3339).ok())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_jsonl_record(
     adapter: HistoryAdapter,
     path: &Path,

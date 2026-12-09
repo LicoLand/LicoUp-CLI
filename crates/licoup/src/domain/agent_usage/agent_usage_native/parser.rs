@@ -179,6 +179,9 @@ pub(super) fn parse_snapshot_source(
     metadata: &fs::Metadata,
     calendar: &UsageWindow,
 ) -> Result<ParseResult> {
+    if adapter == HistoryAdapter::Factory {
+        return parse_factory_settings_snapshot(path, metadata, calendar);
+    }
     if matches!(adapter, HistoryAdapter::OpenCode | HistoryAdapter::KiloCode)
         && matches!(extension(path).as_str(), "sqlite" | "sqlite3" | "db")
         && let Some(mut parsed) = parse_openagent_usage_database(path, calendar)
@@ -574,6 +577,74 @@ fn extension(path: &Path) -> String {
 
 fn positive(value: i64) -> u64 {
     value.max(0) as u64
+}
+
+/// Factory persists one cumulative `tokenUsage` meter per session inside the
+/// session's `.settings.json` snapshot. The meter is the session's whole
+/// consumption, attributed to the day the snapshot was last written; cache
+/// creation and cache read buckets are disjoint prompt additions, and thinking
+/// tokens are a subset of output, exactly as the provider reports them.
+fn parse_factory_settings_snapshot(
+    path: &Path,
+    metadata: &fs::Metadata,
+    calendar: &UsageWindow,
+) -> Result<ParseResult> {
+    let raw = fs::read_to_string(path)
+        .with_context(|| format!("factory usage source unreadable: {}", path.display()))?;
+    let value: Value = serde_json::from_str(&raw)
+        .with_context(|| format!("factory usage source invalid: {}", path.display()))?;
+    let mut summary = HistoryUsageSummary::default();
+    let mut session_increment = 0_u64;
+    let modified_seconds = metadata
+        .modified()
+        .ok()
+        .and_then(|instant| instant.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or_default();
+    let day = calendar.date_key(&modified_seconds.to_string());
+    if let Some(usage) = value.get("tokenUsage") {
+        session_increment = 1;
+        if let Some(day) = day.filter(|day| calendar.contains(day)) {
+            let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+            let input = count("inputTokens");
+            let cache_read = count("cacheReadTokens");
+            let cache_creation = count("cacheCreationTokens");
+            let output = count("outputTokens");
+            let prompt = input
+                .saturating_add(cache_read)
+                .saturating_add(cache_creation);
+            let total = prompt.saturating_add(output);
+            if total > 0 {
+                let model = model_label(&json!({
+                    "model": value.get("model"),
+                    "providerId": value.get("providerLock"),
+                }));
+                let variant = UsageVariant::from_metadata(&json!({
+                    "reasoningEffort": value.get("reasoningEffort"),
+                }));
+                summary.add(
+                    MessageUsage {
+                        prompt_tokens: prompt,
+                        cached_input_tokens: cache_read,
+                        completion_tokens: output,
+                        total_tokens: total,
+                        model,
+                        variant,
+                        ..Default::default()
+                    },
+                    Some(day),
+                );
+            }
+        }
+    }
+    summary.session_count = session_increment;
+    summary.message_count = summary.explicit_records;
+    Ok(ParseResult {
+        summary,
+        parsed_bytes: metadata.len(),
+        session_increment,
+        ..ParseResult::default()
+    })
 }
 
 #[cfg(test)]
@@ -1162,6 +1233,39 @@ mod tests {
                 .total_tokens,
             12
         );
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn factory_settings_snapshot_reads_the_cumulative_token_meter() {
+        let path = temp_file("factory.settings.json");
+        fs::write(
+            &path,
+            json!({
+                "model": "claude-opus-4-6",
+                "reasoningEffort": "high",
+                "tokenUsage": {
+                    "inputTokens": 100,
+                    "outputTokens": 20,
+                    "cacheCreationTokens": 30,
+                    "cacheReadTokens": 50,
+                    "thinkingTokens": 5,
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let metadata = fs::metadata(&path).unwrap();
+        // The snapshot attributes its cumulative meter to the file's modified
+        // day, so the window must be anchored at real now rather than the
+        // fixed historical fixture window.
+        let now_window = UsageWindow::from_params(&json!({}));
+        let result = parse_factory_settings_snapshot(&path, &metadata, &now_window).unwrap();
+        assert_eq!(result.session_increment, 1);
+        // Input + cache creation + cache read are disjoint prompt additions.
+        assert_eq!(result.summary.prompt_tokens(), 180);
+        assert_eq!(result.summary.completion_tokens(), 20);
+        assert_eq!(result.summary.total_tokens(), 200);
         fs::remove_file(path).unwrap();
     }
 }

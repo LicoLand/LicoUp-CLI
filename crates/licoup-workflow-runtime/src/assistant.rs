@@ -84,6 +84,10 @@ pub struct AssistantPreflight {
     pub profile_revisions: BTreeMap<String, i64>,
 }
 
+// The preflight admission surface stays one call: scope, graph input, and
+// the store-owned profile-evaluation facts are admitted atomically, matching
+// the runtime's other wide admission entries.
+#[allow(clippy::too_many_arguments)]
 pub fn preflight_assistant_graph(
     conversation_id: &str,
     assistant_membership_id: &str,

@@ -53,6 +53,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "a4aa-command-code"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf30ba738c9ddd62fab6d79b9685262125fe36e4b840f188a0eea19eaf47218a"
+dependencies = [
+ "a4aa",
+]
+
+[[package]]
 name = "a4aa-copilot"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -71,6 +80,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "a4aa-devin"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "476d8ab1680f2a2e6d5bd75cf2d540048202fea8eab29b89894f7317f26a52b2"
+dependencies = [
+ "a4aa",
+]
+
+[[package]]
 name = "a4aa-dsh"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -78,6 +96,24 @@ checksum = "3e97c63bfb9cc26dcbdba4cb0e4a9ed68e3744b3c2a29003c76a61ecd3657e7a"
 dependencies = [
  "a4aa",
  "serde_json",
+]
+
+[[package]]
+name = "a4aa-factory"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de22a017226714ff815f2f11be26490823b156bd7a4cb62a111b9bc63b164d01"
+dependencies = [
+ "a4aa",
+]
+
+[[package]]
+name = "a4aa-grok"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "375cdc6066fc60d48ab14f44e89483a608b5da5abc8ded90e5d00ef5561aa320"
+dependencies = [
+ "a4aa",
 ]
 
 [[package]]
@@ -205,8 +241,6 @@ dependencies = [
 [[package]]
 name = "acop"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3849fd57c7091a8698a3b88792b68c977f125ad90a4b14fbded03044424127b2"
 dependencies = [
  "acop-usage-core",
  "regex",
@@ -221,8 +255,6 @@ dependencies = [
 [[package]]
 name = "acop-antigravity"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "deb3e838761ab734f55042f82bfbfbf857ed529c2fa00f4c4226afc5077ac86b"
 dependencies = [
  "a4aa-antigravity",
  "acop",
@@ -233,8 +265,6 @@ dependencies = [
 [[package]]
 name = "acop-claude"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5d84ff54b8252f46507a3adaabbaf39c39be743d4be618545e189a4747413bf"
 dependencies = [
  "a4aa-claude",
  "acop",
@@ -246,8 +276,6 @@ dependencies = [
 [[package]]
 name = "acop-codex"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce32f29e0109eade54972f3acb3dc2ba004ea7ebd6dfa80552ea6efedb532539"
 dependencies = [
  "a4aa-codex",
  "acop",
@@ -259,8 +287,6 @@ dependencies = [
 [[package]]
 name = "acop-copilot"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a27251c1dc35dd529c436818b141fc83d8636c05889fcf48fc039a1d517f0c5b"
 dependencies = [
  "a4aa-copilot",
  "acop",
@@ -271,8 +297,6 @@ dependencies = [
 [[package]]
 name = "acop-cursor"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbfd2a3c2b23f66a84bd68d153b8fd0f0f22442894e98ac95b3124299c19913a"
 dependencies = [
  "a4aa-cursor",
  "acop",
@@ -284,8 +308,6 @@ dependencies = [
 [[package]]
 name = "acop-dsh"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4cc25af3b87071ff506a2f312e7578afcd800dd238b643378523e6b54c5cbce0"
 dependencies = [
  "a4aa-dsh",
  "acop",
@@ -297,8 +319,6 @@ dependencies = [
 [[package]]
 name = "acop-hermes"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f791bd5ecc1954dd405f3e382656a00592f1413ef95e6cde6040ae2c2898ab1"
 dependencies = [
  "a4aa-hermes",
  "acop",
@@ -309,8 +329,6 @@ dependencies = [
 [[package]]
 name = "acop-kilo-code"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "865f89cba6c7a27793f084916b89a6859138af242606f00e576e3d2fd334d6fc"
 dependencies = [
  "a4aa-kilo-code",
  "acop",
@@ -322,8 +340,6 @@ dependencies = [
 [[package]]
 name = "acop-kimi-code"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "18db64d3c5a127a83678a535ec0d8ce7f3fad05adba68f35f0a763b655991c0e"
 dependencies = [
  "a4aa-kimi-code",
  "acop",
@@ -334,8 +350,6 @@ dependencies = [
 [[package]]
 name = "acop-openclaw"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b6def04d81e2caf45158d8155b15cc98f6107fcc0f8e80e2adbc127da5d30e8"
 dependencies = [
  "a4aa-open-claw",
  "acop",
@@ -346,8 +360,6 @@ dependencies = [
 [[package]]
 name = "acop-opencode"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d99bb7f51b36de12781443f6ab7a9fdce4d27dd983bcbef9fe11824d5d9a82f7"
 dependencies = [
  "a4aa-opencode",
  "acop",
@@ -359,8 +371,6 @@ dependencies = [
 [[package]]
 name = "acop-pi"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c0740ce908ddf5059e80ca2cb984f9c937b7f050aad548c45aff54c5f0dc164"
 dependencies = [
  "a4aa-pi",
  "acop",
@@ -371,8 +381,6 @@ dependencies = [
 [[package]]
 name = "acop-usage-core"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae999cac1f9bde9678fb5d66c15a6281333af9ce090048258c66462d53a861fa"
 dependencies = [
  "serde",
  "serde_json",
@@ -2359,6 +2367,7 @@ name = "lico-catalog-convergence"
 version = "0.3.1"
 dependencies = [
  "anyhow",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2457,7 +2466,9 @@ dependencies = [
  "licoup-agent-copilot",
  "licoup-agent-cursor",
  "licoup-agent-deepseek",
+ "licoup-agent-devin",
  "licoup-agent-drivers",
+ "licoup-agent-factory",
  "licoup-agent-hermes",
  "licoup-agent-kilo",
  "licoup-agent-kimi",
@@ -2505,7 +2516,6 @@ dependencies = [
  "tokio",
  "toml",
  "trash",
- "trybuild",
  "ureq",
  "url",
  "uuid",
@@ -2513,6 +2523,31 @@ dependencies = [
  "zeroize",
  "zip",
  "zstd",
+]
+
+[[package]]
+name = "licoup-a4aa-bridge"
+version = "0.3.1"
+dependencies = [
+ "a4aa",
+ "a4aa-antigravity",
+ "a4aa-claude",
+ "a4aa-codex",
+ "a4aa-command-code",
+ "a4aa-copilot",
+ "a4aa-cursor",
+ "a4aa-devin",
+ "a4aa-dsh",
+ "a4aa-factory",
+ "a4aa-grok",
+ "a4aa-hermes",
+ "a4aa-kilo-code",
+ "a4aa-kimi-code",
+ "a4aa-open-claw",
+ "a4aa-opencode",
+ "a4aa-pi",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -2622,6 +2657,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "licoup-agent-devin"
+version = "0.3.1"
+dependencies = [
+ "licoup-agent-adapter-sdk",
+ "licoup-agent-devin",
+ "licoup-agent-drivers",
+ "licoup-extension-contracts",
+ "licoup-foundation",
+ "serde_json",
+]
+
+[[package]]
 name = "licoup-agent-drivers"
 version = "0.3.1"
 dependencies = [
@@ -2643,6 +2690,18 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "licoup-agent-factory"
+version = "0.3.1"
+dependencies = [
+ "licoup-agent-adapter-sdk",
+ "licoup-agent-drivers",
+ "licoup-agent-factory",
+ "licoup-extension-contracts",
+ "licoup-foundation",
+ "serde_json",
 ]
 
 [[package]]
@@ -2841,6 +2900,7 @@ dependencies = [
  "tar",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
  "zeroize",
  "zip",
 ]
@@ -4643,14 +4703,6 @@ name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
-
-[[package]]
-name = "trybuild"
-version = "0.3.1"
-dependencies = [
- "serde_json",
- "toml",
-]
 
 [[package]]
 name = "tungstenite"

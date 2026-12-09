@@ -278,16 +278,21 @@ pub struct GenericCliPort {
     pub resolve_executable:
         fn(&AgentTargetPort, &CliRegistration, &Value) -> Result<String, RuntimeAdapterError>,
     /// Run one turn on the lane.
-    pub execute: fn(
-        &CliRegistration,
-        &str,
-        &Value,
-        &str,
-        Option<&Path>,
-        u64,
-        Option<usize>,
-    ) -> Result<GenericCliRun, RuntimeAdapterError>,
+    pub execute: LaneExecuteFn,
 }
+
+/// The lane execution entry one CLI adapter package exposes: registration,
+/// executable, turn parameters, session, working directory, timeout and
+/// output bounds in, one generic run result out.
+pub type LaneExecuteFn = fn(
+    &CliRegistration,
+    &str,
+    &Value,
+    &str,
+    Option<&Path>,
+    u64,
+    Option<usize>,
+) -> Result<GenericCliRun, RuntimeAdapterError>;
 
 /// The composition above this crate, in the shape the host reads it.
 ///
@@ -347,6 +352,10 @@ pub fn parser_set() -> AdapterParserSet {
 ///
 /// A host that composed no policy answers fail-closed: an unreadable policy is
 /// an invalid request, never an unbounded turn.
+// A refusal carries no detail of its own — the composed port answers a unit
+// error and each caller maps it to its field code, matching the adapter SDK
+// registry convention.
+#[allow(clippy::result_unit_err)]
 pub fn dispatch_timeout(params: &Value) -> Result<u64, ()> {
     match composition() {
         Some(composition) => (composition.dispatch_timeout)(params),

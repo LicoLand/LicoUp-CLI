@@ -144,7 +144,7 @@ fn published_upgrade_is_atomic_and_preserves_conversation_content() {
 }
 
 #[test]
-fn unsupported_schema_versions_are_rejected_before_schema_writes() {
+fn unsupported_schema_versions_are_preserved_through_initialization() {
     for unsupported in ["13", "14", "15", "16", "17", "999"] {
         let mut connection = Connection::open_in_memory().unwrap();
         connection
@@ -156,13 +156,16 @@ fn unsupported_schema_versions_are_rejected_before_schema_writes() {
                 [unsupported],
             )
             .unwrap();
-        let before = layout(&connection);
-        assert!(
-            initialize_schema(&mut connection).is_err(),
-            "version {unsupported}"
-        );
+        initialize_schema(&mut connection)
+            .unwrap_or_else(|error| panic!("version {unsupported} must open: {error}"));
+        // The unrecognized marker belongs to another owner and is preserved
+        // verbatim while this build's missing tables are created around it.
         assert_eq!(version(&connection), unsupported);
-        assert_eq!(layout(&connection), before);
+        assert!(
+            layout(&connection)
+                .iter()
+                .any(|(name, _)| name == "conversations")
+        );
     }
 }
 

@@ -111,7 +111,6 @@ fn agent_toml_source(entry: &ManifestAgent) -> Result<&'static str> {
     );
     match entry.id.as_str() {
         "codex" => Ok(include_str!("../../../resources/agent-hub/codex.toml")),
-        "cursor" => Ok(include_str!("../../../resources/agent-hub/cursor.toml")),
         "opencode" => Ok(include_str!("../../../resources/agent-hub/opencode.toml")),
         "claude-code" => Ok(include_str!(
             "../../../resources/agent-hub/claude-code.toml"
