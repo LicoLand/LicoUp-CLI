@@ -1,72 +1,76 @@
 # LicoUp CLI
 
-LicoUp CLI is the standalone command-line client of the LicoUp product — the
-complete local engine behind the `licoup` program and its process entries. It owns the entire Rust world of the LicoUp project: the client
-kernel, the agent adapter packages, the gateways, the workflow and
-collaboration cores, and the publishable crate family.
+[![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
+[![Version: 0.3.3](https://img.shields.io/badge/version-0.3.3-e9bc4c?style=flat-square)](https://github.com/LicoLand/LicoUp-CLI/releases/latest)
+[![Rust: 1.95.0](https://img.shields.io/badge/rust-1.95.0-3a2d84?style=flat-square)](rust-toolchain.toml)
 
-The Flutter desktop application lives in the sibling repository
-[LicoUp](https://github.com/LicoLand/LicoUp) ("LicoUp Desktop"), which consumes
-this repository's binaries and crate releases. This repository owns the
-canonical wire and bridge schemas under `schemas/` (`client_bridge`,
-`conversation_protocol`, `extensions`, `subagent_mcp`) and generates the Rust
-FFI and CLI contracts from them (`crates/licoup` FFI surface); the Desktop
-repository syncs those schema definitions for Dart-side code generation.
+LicoUp CLI is the standalone command-line client and native Rust engine behind the `licoup` program and its process entry points. It owns the Rust workspace for LicoUp: the client kernel, local state and conversation stores, agent adapters, model catalog and quota inspection, gateways, workflow and collaboration runtimes, and publishable crates.
 
-## Status
+The Flutter desktop client lives in [LicoUp](https://github.com/LicoLand/LicoUp) ("LicoUp Desktop"), which runs the `licoup` binary out of process over standard JSON-RPC 2.0 NDJSON (`licoup serve --stdio`) and symmetric JSON subcommands (`licoup <subcommand> --json`). See [the Desktop process contract](docs/CLI-JSONRPC-CONTRACT.md) for framing, methods, streaming notifications, cancellation, and `--exclusive-data-home` operations.
 
-The Rust world of LicoUp lives here; the Desktop repository consumes the
-released `licoup` binary through the release archive and its `contract.json`
-(command catalog and conversation protocol digest). Cross-device pairing runs
-on LicoArc through the `licoarc-client` crate (`licoup devices …`).
+## Installation
+
+Download the latest release archive and its `.sha256` digest from [GitHub Releases](https://github.com/LicoLand/LicoUp-CLI/releases/latest), verify the checksum, and place `licoup` on your `PATH`:
+
+```sh
+shasum -a 256 -c licoup-0.3.3-aarch64-apple-darwin.tar.gz.sha256
+tar -xzf licoup-0.3.3-aarch64-apple-darwin.tar.gz licoup
+```
+
+If you already installed LicoUp Desktop on macOS, you can also expose the bundled `licoup` CLI directly from **Settings** inside the desktop app.
+
+## Quick Usage
+
+```sh
+licoup --version
+licoup commands --json
+licoup targets scan --json
+licoup resource scan --json
+licoup serve --stdio
+```
+
+For local development or isolated testing, set `LICOUP_HOME` to a dedicated private directory (`0700` on Unix) so commands do not read or modify `~/.lico-up`.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `crates/` | All workspace member crates, including the `licoup` host library that provides the `licoup` binary and the `cdylib`/`staticlib` FFI surface. |
-| `sdk/` | Standalone SDK sources kept outside the root workspace: `agent-adapter` (Python SDK + samples). Usage detection moved to the `Agent-Statistics` repository (`token-usage-detector`). |
-| `components/` | Optional feature packages (`analytics`, `appearance`, `endpoint-collaboration`), each a standalone workspace with its own lockfile. |
-| `tests/` | Integration, contract, smoke and product-e2e suites for the CLI and its binaries. |
-| `tools/` | Rust-facing tooling: cargo runners, dependency audit, codegen, agent-adapter standards checks. |
-| `schemas/` | Canonical wire and bridge contract schemas owned by this repository (`client_bridge`, `conversation_protocol`, `extensions`, `subagent_mcp`). |
-| `docs/` | CLI documentation. |
+| `crates/` | Workspace member crates, including `licoup` (the `licoup` binary and `rlib`/`cdylib`/`staticlib` host library), `lico-catalog-convergence`, conversation/workflow stores, gateways, and agent adapter crates. |
+| `schemas/` | Canonical bridge and extension contract schemas owned by this repository (`client_bridge`, `extensions`, `subagent_mcp`). |
+| `components/` | Optional standalone feature workspaces (`analytics`, `endpoint-collaboration`), each with its own lockfile. |
+| `sdk/` | Standalone SDK sources outside the root Cargo workspace (`agent-adapter` Python SDK and samples). |
+| `docs/` | [Architecture, protocol, and module documentation](docs/README.md) plus [the JSON-RPC 2.0 stdio contract](docs/CLI-JSONRPC-CONTRACT.md). |
+| `tests/` | Integration, contract, smoke, and end-to-end suites for the CLI and helper binaries. |
+| `tools/` | Rust workspace checks, codegen, adapter standards checks, and release archive packaging (`tools/scripts/package-cli-release.mjs`). |
 
 ## Binaries
 
 | Binary | Declared by | Role |
 | --- | --- | --- |
-| `licoup` | `crates/licoup` | The complete client program: the CLI, the Lico Agent runtime (`licoup agent run`), the gateway service process (`licoup gateway run`) and the migration tool (`licoup migrate`). |
-| `lico-subagent-mcp` | `crates/licoup-public-gateway` | Subagent MCP service program. |
-| `lico-telegram-channel` | `crates/licoup-public-gateway/entry` | Telegram channel program (optional package). |
-| `lico-agent-<name>` | `crates/licoup-agent-*` | Per-adapter helper programs (codex, claude-code, copilot, pi, antigravity, cursor, deepseek, kimi, hermes, kilo, lico-agent, openclaw, opencode). |
+| `licoup` | `crates/licoup` | Complete native client program: CLI commands (`licoup <subcommand> --json`), JSON-RPC 2.0 stdio host (`licoup serve --stdio`), Lico Agent runtime (`licoup agent run`), Private Gateway service (`licoup gateway run`), Subagent MCP stdio server (`licoup mcp stdio`), resource and usage scanners (`licoup resource scan`), Cross-device LicoArc pairing (`licoup devices …`), and client update runner (`licoup update …`). |
+| `lico-subagent-mcp` | `crates/licoup-public-gateway` | Standalone Subagent MCP service program. |
+| `lico-telegram-channel` | `crates/licoup-public-gateway/entry` | Telegram communication channel entry point. |
+| `lico-agent-<name>` | `crates/licoup-agent-*` | Per-adapter helper binaries (`antigravity`, `claude-code`, `codex`, `copilot`, `cursor`, `deepseek`, `devin`, `factory`, `hermes`, `kilo`, `kimi`, `lico-agent`, `openclaw`, `opencode`, `pi`). |
 
-## Build
+## Build and Verify
+
+Toolchain: Rust `1.95.0` (see [`rust-toolchain.toml`](rust-toolchain.toml), edition 2024). Release builds use `panic = "abort"`, LTO, and `codegen-units = 1`.
 
 ```sh
-cargo build --bin licoup
+cargo build --locked --release -p licoup --bin licoup
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
-Toolchain: Rust 1.95.0 (see `rust-toolchain.toml`, edition 2024). Release builds
-use `panic = "abort"`, LTO and a single codegen unit; `cargo build --release`
-reproduces the published profile.
+## Release Archives
 
-## Release archives
+`node tools/scripts/package-cli-release.mjs` builds a deterministic USTAR `.tar.gz` archive (`licoup-<version>-<target>.tar.gz`) with host filesystem paths remapped out of the binary and emits a companion `<archive>.sha256` file. Each archive contains two entries:
 
-A `v<productVersion>` tag builds on each target's native GitHub-hosted runner and
-publishes one archive per platform:
+- `licoup` (`licoup.exe` on Windows)
+- `contract.json` (`cliVersion` and `target`)
 
-| Target | Runner | Archive |
-| --- | --- | --- |
-| `aarch64-apple-darwin` | `macos-15` | `licoup-<version>-aarch64-apple-darwin.tar.gz` |
-| `x86_64-unknown-linux-gnu` | `ubuntu-24.04` | `licoup-<version>-x86_64-unknown-linux-gnu.tar.gz` |
-| `x86_64-pc-windows-msvc` | `windows-2025` | `licoup-<version>-x86_64-pc-windows-msvc.zip` |
-
-Every archive contains `licoup`, `lico-subagent-mcp` and `contract.json`; Windows
-archives use the `.exe` binary names. Each build emits a per-archive `.sha256`,
-and the Release publishes all three archives with one combined `SHA256SUMS`.
-Pull requests and manual dispatches run the same Linux x64 and Windows x64 build
-path without publishing.
+Published macOS releases target `aarch64-apple-darwin` and are pinned by version and SHA-256 digest in [LicoUp Desktop](https://github.com/LicoLand/LicoUp).
 
 ## License
 
