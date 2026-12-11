@@ -44,7 +44,6 @@ pub mod client_autostart;
 pub mod client_state;
 pub mod conversation_host_client;
 pub mod conversation_host_transport;
-pub mod cursor_subagent_mcp_manager;
 pub mod data_home_relocation;
 pub mod gateway_composition;
 pub mod gateway_runtime;
@@ -73,7 +72,7 @@ pub use turn_event_emit::{
 ///
 /// The package owns *what* one Antigravity turn emits; this host owns *where* it
 /// goes, because the host owns the consumer. The answer is this host's own
-/// emitters rather than a second sink, so an Antigravity event and a Cursor
+/// emitters rather than a second sink, so an Antigravity event and a Claude Code
 /// event reach the same reader through the same path. The package emits no tool
 /// failure of its own, so it declares no such sink.
 pub(crate) fn antigravity_turn_event_port()
@@ -90,7 +89,7 @@ pub(crate) fn antigravity_turn_event_port()
 ///
 /// The package owns *what* one Codex turn emits; this host owns *where* it goes,
 /// because the host owns the consumer. The answer is this host's own emitter
-/// rather than a second sink, so a Codex event and a Cursor event reach the same
+/// rather than a second sink, so a Codex event and a Claude Code event reach the same
 /// reader through the same path.
 pub(crate) fn codex_turn_event_port() -> licoup_agent_codex::port::turn_event::TurnEventPort {
     licoup_agent_codex::port::turn_event::TurnEventPort {
@@ -102,7 +101,7 @@ pub(crate) fn codex_turn_event_port() -> licoup_agent_codex::port::turn_event::T
 ///
 /// The package owns *what* one Pi turn emits; this host owns *where* it goes,
 /// because the host owns the consumer. The answer is this host's own emitters
-/// rather than a second sink, so a Pi event and a Cursor event reach the same
+/// rather than a second sink, so a Pi event and a Claude Code event reach the same
 /// reader through the same path.
 pub(crate) fn pi_turn_event_port() -> licoup_agent_pi::port::turn_event::TurnEventPort {
     licoup_agent_pi::port::turn_event::TurnEventPort {
@@ -110,28 +109,6 @@ pub(crate) fn pi_turn_event_port() -> licoup_agent_pi::port::turn_event::TurnEve
         emit_agent_message_chunk,
         emit_agent_message_completed,
         emit_agent_processing,
-    }
-}
-
-/// This host's answer for the Cursor adapter package's turn-event port.
-///
-/// The package owns *what* one Cursor turn emits — the accepted turn, the
-/// streamed chunks, the tool observations and the auto-update phases; this host
-/// owns *where* they go, because the host owns the consumer. The answer is this
-/// host's own emitters rather than a second sink, so a Cursor event and a Pi
-/// event reach one reader through one path. The pty the Cursor turn is launched
-/// on is not answered here: it is the shared primitive both halves link.
-pub(crate) fn cursor_turn_event_port() -> licoup_agent_cursor::port::turn_event::TurnEventPort {
-    // Cursor is the one package that also reports a tool failure, and this
-    // host's re-export list above carries the four emitters it shares with the
-    // other arms; the fifth is named at its own module so the shared list stays
-    // the shape the other arms read.
-    licoup_agent_cursor::port::turn_event::TurnEventPort {
-        emit_turn_event,
-        emit_agent_message_chunk,
-        emit_agent_message_completed,
-        emit_agent_processing,
-        emit_agent_tool_error: turn_event_emit::emit_agent_tool_error,
     }
 }
 
@@ -158,8 +135,6 @@ pub(crate) use licoup_foundation::platform::process_supervisor::{
 };
 // The pseudo-terminal transport moved to `licoup-foundation` with it, for the
 // same reason: attaching a child to a pty is a primitive every Agent's CLI lane
-// reuses, not any one Agent's protocol. This path stays reachable, at the
-// visibility the host exposed before it moved, for the Cursor lane and the
-// generic CLI lane that still open one from here.
+// reuses, not any one Agent's protocol. The generic CLI lane still uses this path.
 #[cfg(unix)]
 pub(crate) use licoup_foundation::platform::pty_transport;

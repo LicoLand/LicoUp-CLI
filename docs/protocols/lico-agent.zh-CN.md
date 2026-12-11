@@ -6,9 +6,8 @@
 `licoup-agent-lico-agent` 的 `driver/`、共享的 `platform/process_sandbox/`，
 以及单一 `licoup` 二进制的 `licoup agent run` 进程入口。实现或验证变更时同步更新本文。
 
-Lico Agent 是 LicoUp **自研**运行时，在智能体列表中作为普通一项
-（`lico-agent`），与 Pi、Codex 等第三方适配器同级。它不是特殊 Conversation、
-角色或编排权威。
+Lico Agent 是 LicoUp **自研**运行时。向 `lico-agent` 显式发送消息时使用内置运行时，
+不依赖外部智能体发现目录。它不是特殊 Conversation、角色或编排权威。
 
 ## 能力
 
@@ -21,6 +20,14 @@ Lico Agent 是 LicoUp **自研**运行时，在智能体列表中作为普通一
   文件；出站网络仅限 Gateway 端口。非 macOS 上 Plan 失败关闭。
 - 会话状态由父进程保存在 `{portable}/client-state/lico-agent/`；子进程不落盘
   会话库。
+
+## 通过 CLI 发送消息
+
+向 `licoup serve --stdio` 发送一条 `agent.conversation.send` 请求。提供
+`agent: "lico-agent"`、`text`、网关的 `model` 和指向现有项目目录的 `cwd`；
+不要使用主目录等无边界目录。`gatewayPort` 指定回环网关端口（默认 `15722`），
+`profile` 默认为 `base`。宿主使用自身的 `agent run` 子命令，不需要指定可执行文件、
+另行安装配置档或预先发起发现请求。
 
 ## 与统一 Conversation 的关系
 

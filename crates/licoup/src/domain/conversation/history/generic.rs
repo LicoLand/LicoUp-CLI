@@ -20,7 +20,7 @@ pub(crate) fn parse_jsonl_sessions(
     let mut grouped = Vec::<JsonlSessionAccumulator>::new();
     let mut indexes = HashMap::<String, usize>::new();
     let requested_session_id = scan_config.single_session_id();
-    let delegated_lineage = matches!(adapter, HistoryAdapter::Cursor | HistoryAdapter::ClaudeCode)
+    let delegated_lineage = matches!(adapter, HistoryAdapter::ClaudeCode)
         .then(|| super::delegated_transcripts::delegated_transcript_lineage(path))
         .flatten();
     let file = match fs::File::open(path) {
@@ -65,24 +65,11 @@ pub(crate) fn parse_jsonl_sessions(
                     Value::String(working_directory),
                 );
             }
-            // Cursor CLI transcripts carry neither a session field nor a working
-            // directory: identity, delegated lineage, and the project directory
-            // all come from the transcript's place in the project tree.
-            if adapter == HistoryAdapter::Cursor
-                && let (Some(workspace), Some(object)) = (
-                    super::delegated_transcripts::cursor_transcript_project_workspace(path),
-                    projection.as_object_mut(),
-                )
-            {
-                object
-                    .entry("workingDirectory".to_string())
-                    .or_insert_with(|| Value::String(workspace));
-            }
-            // Cursor and Claude Code both store a delegated task beside its
+            // Claude Code stores a delegated task beside its
             // conversation under the conversation's own identity. Marking it here
             // makes every read path fold it into the conversation instead of
             // listing it as its own conversation.
-            if matches!(adapter, HistoryAdapter::Cursor | HistoryAdapter::ClaudeCode) {
+            if matches!(adapter, HistoryAdapter::ClaudeCode) {
                 super::delegated_transcripts::apply_transcript_identity(&mut projection, path);
                 super::delegated_transcripts::mark_delegated_transcript_session(
                     &mut projection,
@@ -94,7 +81,7 @@ pub(crate) fn parse_jsonl_sessions(
         .collect()
 }
 
-/// Transcript records often carry no timestamp (Cursor and Claude Code write
+/// Transcript records often carry no timestamp (Claude Code writes
 /// plain role/message lines). Without a stable per-message key, delegated-task
 /// cards cannot rejoin their conversation at the real position and collapse at
 /// the end instead. The transcript directory records when the conversation
@@ -597,7 +584,7 @@ fn native_session_id_or_layout(
             crate::domain::conversation::snapshot_identity::extract_native_session_id(value)
         })
         .or_else(|| {
-            matches!(adapter, HistoryAdapter::Cursor | HistoryAdapter::ClaudeCode)
+            matches!(adapter, HistoryAdapter::ClaudeCode)
                 .then(|| super::delegated_transcripts::transcript_conversation_id(path))
                 .flatten()
         })
@@ -605,7 +592,7 @@ fn native_session_id_or_layout(
 }
 
 fn text_layout_session_id(adapter: HistoryAdapter, path: &Path) -> Option<String> {
-    if matches!(adapter, HistoryAdapter::Cursor | HistoryAdapter::ClaudeCode) {
+    if matches!(adapter, HistoryAdapter::ClaudeCode) {
         return super::delegated_transcripts::transcript_conversation_id(path);
     }
     directory_component_session_id(path).or_else(|| {

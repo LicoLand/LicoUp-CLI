@@ -11,8 +11,6 @@ pub(crate) fn dedupe_history_sessions(sessions: Vec<Value>) -> Vec<Value> {
 /// Collapse sessions that share one native identity into the richest of them,
 /// carrying over metadata the richest one lacks.
 ///
-/// Cursor records the same conversation in the IDE store, the CLI chat store,
-/// and the CLI project tree, and only some of them know the project directory.
 /// This runs before the delegated-task merge: leaving the copies in place makes
 /// every delegated task attach to an arbitrary copy, so the conversation the
 /// user opens is missing most of its tasks.

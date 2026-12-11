@@ -32,7 +32,7 @@ Native source histories remain read-only. This contract does **not** introduce a
 
 ## Provider mapping
 
-Adapters (Codex, Claude Code, Cursor/VS Code SQLite, Antigravity, and peers) classify native records into the shared layers. Provider-specific edge cases belong in adapter mappers that emit this model — not in per-provider UI forks.
+Adapters (Codex, Claude Code, VS Code SQLite, Antigravity, and peers) classify native records into the shared layers. Provider-specific edge cases belong in adapter mappers that emit this model — not in per-provider UI forks.
 
 ## Wire shape
 

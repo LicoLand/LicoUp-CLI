@@ -95,10 +95,6 @@ pub(super) fn caller_config() -> CallerConfigPort {
                     Ok(true)
                 )
             }
-            CallerManagerKind::CursorUserConfig => {
-                crate::platform::cursor_subagent_mcp_manager::status(connector)
-                    == IntegrationState::Ready
-            }
             CallerManagerKind::AntigravityUserConfig => {
                 crate::platform::antigravity_subagent_mcp_manager::status(connector)
                     == IntegrationState::Ready
@@ -117,11 +113,6 @@ pub(super) fn caller_config() -> CallerConfigPort {
                 )
                 .map(|plan| plan.digest().to_owned())
                 .map_err(|_| ())
-            }
-            CallerManagerKind::CursorUserConfig => {
-                crate::platform::cursor_subagent_mcp_manager::plan(connector)
-                    .map(|plan| plan.digest().to_owned())
-                    .map_err(|_| ())
             }
             CallerManagerKind::AntigravityUserConfig => {
                 crate::platform::antigravity_subagent_mcp_manager::AntigravitySubagentMcpPlan::prepare(
@@ -151,18 +142,6 @@ pub(super) fn caller_config() -> CallerConfigPort {
                 } else {
                     crate::platform::provider_mcp_registration::install(&plan, &mut permit)
                 }
-                .map_err(|_| ())
-            }
-            CallerManagerKind::CursorUserConfig => {
-                let plan = crate::platform::cursor_subagent_mcp_manager::plan(connector)
-                    .map_err(|_| ())?;
-                let mut permit = plan.approve(true, digest).map_err(|_| ())?;
-                if remove {
-                    crate::platform::cursor_subagent_mcp_manager::remove(&plan, &mut permit)
-                } else {
-                    crate::platform::cursor_subagent_mcp_manager::install(&plan, &mut permit)
-                }
-                .map(|_| ())
                 .map_err(|_| ())
             }
             CallerManagerKind::AntigravityUserConfig => {

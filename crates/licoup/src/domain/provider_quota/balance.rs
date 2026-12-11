@@ -77,7 +77,6 @@ fn balance_window(provider: QuotaProvider, label: &str) -> BalanceWindow {
     match label {
         "weekly" => BalanceWindow::Weekly,
         "session" => BalanceWindow::Session,
-        // Cursor's plan window is the monthly billing cycle.
         "plan" | "monthly" => BalanceWindow::Monthly,
         other => BalanceWindow::Custom(format!("{}.{}", provider.agent_id(), slug(other))),
     }

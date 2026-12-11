@@ -7,10 +7,9 @@
 //! A replay boundary has no launch, so the parser is built hermetically with
 //! this package's own launch vocabulary: the config carries a synthetic prompt
 //! and turn id, and the effective settings start empty (an init frame supplies
-//! the model and permission mode it reports, exactly as it does live). The known
-//! native session is taken from the transcript's own handshake — the identity
-//! the CLI reports — so every later frame must carry that same conversation or
-//! the parser rejects it.
+//! the model and permission mode it reports, exactly as it does live). A fresh
+//! launch learns the native identity from the handshake; a resume must match
+//! the identity already requested by the client.
 //!
 //! The cancel ledger is not part of any frame: the process half marks it when
 //! the client writes an interrupt, which is process-local state an
@@ -47,11 +46,12 @@ struct Replay {
 }
 
 impl Replay {
-    fn new() -> Result<Self, String> {
+    fn new(scenario: &str) -> Result<Self, String> {
+        let resume = (scenario == "native-resume").then(|| "synthetic-session".to_owned());
         Ok(Self {
             config: Box::leak(Box::new(DriverConfig {
                 prompt: REPLAY_PROMPT.to_owned(),
-                requested_session_id: String::new(),
+                requested_session_id: resume.clone().unwrap_or_default(),
                 model: None,
                 reasoning_effort: None,
                 permission_mode: None,
@@ -67,7 +67,7 @@ impl Replay {
                 permission_mode: None,
                 allowed_tools: None,
                 private_instructions: None,
-                resume_session_id: None,
+                resume_session_id: resume,
             },
             parser: None,
         })
@@ -77,12 +77,19 @@ impl Replay {
 /// The replay arm this package publishes: one real parser per recorded
 /// transcript, and a refusal for any adapter this package does not carry.
 pub fn replay_arm(adapter_id: &str) -> Result<Box<dyn FrameReplay>, String> {
+    replay_arm_for_scenario(adapter_id, "normal-turn")
+}
+
+pub fn replay_arm_for_scenario(
+    adapter_id: &str,
+    scenario: &str,
+) -> Result<Box<dyn FrameReplay>, String> {
     if adapter_id != crate::registration::ADAPTER_ID {
         return Err(format!(
             "the Claude Code package carries no replayable parser for adapter {adapter_id}"
         ));
     }
-    Ok(Box::new(Replay::new()?))
+    Ok(Box::new(Replay::new(scenario)?))
 }
 
 impl FrameReplay for Replay {
@@ -100,9 +107,11 @@ impl FrameReplay for Replay {
         let parser = match self.parser.as_mut() {
             Some(parser) => parser,
             None => {
-                // Launch context only: bind the parser to the conversation the
-                // handshake reports. This never contributes to a projection.
-                let known_session = known_session(&frame.payload);
+                let known_session = self
+                    .identity
+                    .resume_session_id
+                    .clone()
+                    .or_else(|| known_session(&frame.payload));
                 self.parser = Some(ClaudeCodeParser::new(
                     self.config,
                     &self.identity,

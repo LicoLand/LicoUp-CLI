@@ -19,8 +19,43 @@
 //! A single source reporting several observations for one scope is not a
 //! conflict: those are separate calls, and each settles on its own identity.
 
+use crate::{canonical_metric_id, canonicalize_bound_observation};
+use licoup_extension_contracts::usage::{MetricValue, Temporality};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use token_usage_detector::binding::BoundObservation;
+use token_usage_detector::metrics as general;
+
+pub(crate) fn cost_metric() -> &'static str {
+    canonical_metric_id(general::COST)
+}
+
+pub(crate) fn series_ids(bound: &BoundObservation) -> impl Iterator<Item = &str> {
+    bound
+        .observation
+        .metrics
+        .keys()
+        .map(String::as_str)
+        .chain(bound.observation.cost.as_ref().map(|_| cost_metric()))
+}
+
+pub(crate) fn reading<'a>(
+    bound: &'a BoundObservation,
+    metric: &str,
+) -> Option<Cow<'a, MetricValue>> {
+    if metric == cost_metric()
+        && let Some(cost) = &bound.observation.cost
+    {
+        return Some(Cow::Owned(MetricValue {
+            value: cost.amount.clone(),
+            unit: cost.currency.clone(),
+            quality: cost.quality,
+            temporality: Temporality::Delta,
+            includes: Vec::new(),
+        }));
+    }
+    bound.observation.metrics.get(metric).map(Cow::Borrowed)
+}
 
 /// The explicit order in which sources are believed.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -98,16 +133,29 @@ impl Reconciliation {
     }
 }
 
-/// Reconcile every observation into settled measurements or ambiguities.
+/// Reconcile valid observations into settled measurements or ambiguities.
+/// Invalid reports contribute no claims; admission returns their detailed refusal.
 pub fn reconcile(
     observations: &[BoundObservation],
     policy: &CorrelationPolicy,
 ) -> Vec<Reconciliation> {
+    let canonical: Vec<_> = observations
+        .iter()
+        .cloned()
+        .filter_map(|bound| canonicalize_bound_observation(bound).ok())
+        .collect();
+    reconcile_canonical(&canonical, policy)
+}
+
+pub(crate) fn reconcile_canonical<'a>(
+    observations: impl IntoIterator<Item = &'a BoundObservation>,
+    policy: &CorrelationPolicy,
+) -> Vec<Reconciliation> {
     let mut groups: BTreeMap<(String, String), Vec<&BoundObservation>> = BTreeMap::new();
     for observation in observations {
-        for metric in observation.observation.metrics.keys() {
+        for metric in series_ids(observation) {
             groups
-                .entry((observation.scope_ref().to_owned(), metric.clone()))
+                .entry((observation.scope_ref().to_owned(), metric.to_owned()))
                 .or_default()
                 .push(observation);
         }
@@ -119,12 +167,15 @@ pub fn reconcile(
     reconciled
 }
 
-fn settle_group(
+pub(crate) fn settle_group(
     scope_ref: &str,
     metric: &str,
     group: &[&BoundObservation],
     policy: &CorrelationPolicy,
 ) -> Vec<Reconciliation> {
+    if group.is_empty() {
+        return Vec::new();
+    }
     let sources: BTreeSet<&str> = group.iter().map(|bound| bound.source_ref()).collect();
     if sources.len() == 1 {
         // One source reporting several observations is several calls, not a
@@ -206,12 +257,11 @@ fn settle_one_source_measurement(
     measurement: &[&BoundObservation],
 ) -> Reconciliation {
     let mut ordered: Vec<&BoundObservation> = measurement.to_vec();
-    ordered.sort_by_key(|bound| std::cmp::Reverse(bound.revision()));
+    ordered.sort_by_key(|bound| (std::cmp::Reverse(bound.revision()), bound.key()));
     let authoritative = ordered[0];
     let tied = ordered.iter().skip(1).any(|bound| {
         bound.revision() == authoritative.revision()
-            && bound.observation.metrics.get(metric)
-                != authoritative.observation.metrics.get(metric)
+            && reading(bound, metric) != reading(authoritative, metric)
     });
     if tied {
         return ambiguous(scope_ref, metric, measurement);
@@ -230,37 +280,39 @@ fn settle_measurement(
     measurement: &[&BoundObservation],
     policy: &CorrelationPolicy,
 ) -> Reconciliation {
-    if measurement.len() == 1 {
-        return Reconciliation::Settled {
-            scope_ref: scope_ref.to_owned(),
-            metric: metric.to_owned(),
-            authoritative: Box::new(measurement[0].clone()),
-            corroborating: Vec::new(),
-        };
-    }
     let sources: BTreeSet<&str> = measurement.iter().map(|bound| bound.source_ref()).collect();
+    if sources.len() == 1 {
+        return settle_one_source_measurement(scope_ref, metric, measurement);
+    }
     if !policy.covers(sources.iter().copied()) {
         return ambiguous(scope_ref, metric, measurement);
     }
-    let (authoritative, corroborating) = select_by_priority(measurement, policy);
-    Reconciliation::Settled {
-        scope_ref: scope_ref.to_owned(),
-        metric: metric.to_owned(),
-        authoritative: Box::new(authoritative),
-        corroborating,
+    let mut ordered = measurement.to_vec();
+    ordered.sort_by_key(|bound| {
+        (
+            policy.rank(bound.source_ref()),
+            std::cmp::Reverse(bound.revision()),
+            bound.key(),
+        )
+    });
+    let split = ordered.partition_point(|bound| bound.source_ref() == ordered[0].source_ref());
+    match settle_one_source_measurement(scope_ref, metric, &ordered[..split]) {
+        Reconciliation::Settled {
+            scope_ref,
+            metric,
+            authoritative,
+            mut corroborating,
+        } => {
+            corroborating.extend(ordered[split..].iter().map(|bound| (*bound).clone()));
+            Reconciliation::Settled {
+                scope_ref,
+                metric,
+                authoritative,
+                corroborating,
+            }
+        }
+        _ => ambiguous(scope_ref, metric, &ordered),
     }
-}
-
-fn select_by_priority(
-    measurement: &[&BoundObservation],
-    policy: &CorrelationPolicy,
-) -> (BoundObservation, Vec<BoundObservation>) {
-    let mut ordered: Vec<&BoundObservation> = measurement.to_vec();
-    ordered.sort_by_key(|bound| policy.rank(bound.source_ref()).unwrap_or(usize::MAX));
-    let mut iter = ordered.into_iter();
-    let authoritative = iter.next().expect("a measurement has a report").clone();
-    let corroborating = iter.cloned().collect();
-    (authoritative, corroborating)
 }
 
 fn ambiguous(scope_ref: &str, metric: &str, group: &[&BoundObservation]) -> Reconciliation {
@@ -282,7 +334,7 @@ mod tests {
 
     fn bound(source: &str, id: &str, value: &str, measurement: Option<&str>) -> BoundObservation {
         let observation = UsageObservation {
-            schema: licoup_extension_contracts::wire::USAGE.to_owned(),
+            schema: licoup_extension_contracts::usage::wire::USAGE.to_owned(),
             observation_id: id.to_owned(),
             revision: 1,
             operation: UsageOperation::Upsert,
@@ -313,6 +365,30 @@ mod tests {
         .expect("binding")
         .bind_observation(observation, measurement)
         .expect("bound")
+    }
+
+    #[test]
+    fn direct_reconciliation_uses_released_keys_and_stamp() {
+        let mut owner = bound("source:agent#1", "obs-a", "7", Some("call-1"));
+        let mut r = owner
+            .observation
+            .metrics
+            .remove("licoup.tokens.input")
+            .unwrap();
+        r.includes = vec!["metera.tokens.cached-input".into()];
+        owner
+            .observation
+            .metrics
+            .insert("metera.tokens.input".into(), r);
+        let mut released = bound("source:gateway#1", "obs-g", "7", Some("call-1"));
+        released.observation.schema = licoup_extension_contracts::wire::USAGE.into();
+        let policy = CorrelationPolicy::explicit([owner.source_ref(), released.source_ref()]);
+        let groups = reconcile(&[owner, released], &policy);
+        assert!(
+            matches!(&groups[..], [Reconciliation::Settled {metric, authoritative, corroborating, ..}]
+            if metric == "licoup.tokens.input" && authoritative.observation.schema == licoup_extension_contracts::wire::USAGE
+                && authoritative.observation.metrics[metric].includes == ["licoup.tokens.cached-input"] && corroborating.len() == 1)
+        );
     }
 
     #[test]

@@ -31,8 +31,8 @@ test("one current catalog owns all rich provider and Agent pricing facts", () =>
   const checked = validateCatalog(catalog);
   assert.deepEqual(Object.keys(catalog).sort(), ["agents", "last_updated", "providers"]);
   assert.equal(catalog.last_updated, "2026-08-22");
-  assert.equal(checked.tableCount, 10);
-  assert.equal(checked.routeCount, 92);
+  assert.equal(checked.tableCount, 9);
+  assert.equal(checked.routeCount, 88);
   assert.deepEqual(
     [...catalog.providers, ...catalog.agents].map((table) => table.id),
     [
@@ -42,7 +42,6 @@ test("one current catalog owns all rich provider and Agent pricing facts", () =>
       "openai",
       "anthropic",
       "xai",
-      "cursor",
       "openai-chatgpt",
       "kilo",
       "opencode-zen",
@@ -129,7 +128,7 @@ test("catalog validation rejects malformed or incomplete facts", () => {
 test("read-only validator self-test is deterministic", () => {
   const result = runSelfTest();
   assert.equal(result.ok, true);
-  assert.equal(result.tableCount, 10);
-  assert.equal(result.routeCount, 92);
+  assert.equal(result.tableCount, 9);
+  assert.equal(result.routeCount, 88);
   assert.equal(result.deterministic, true);
 });

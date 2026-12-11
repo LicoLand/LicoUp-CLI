@@ -45,7 +45,6 @@ dirs = [
   "/opt/homebrew/bin",
   "\u002fusr\u002flocal\u002fbin",
   "/usr/bin",
-  "/Applications/Cursor.app/Contents/Resources/app/bin",
   "/Applications/Visual Studio Code.app/Contents/Resources/app/bin",
   "/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin",
   "{home}/.local/bin",
@@ -61,7 +60,6 @@ dirs = [
   "{home}/.nvm/current/bin",
   "{home}/.yarn/bin",
   "{home}/Library/pnpm",
-  "{home}/Applications/Cursor.app/Contents/Resources/app/bin",
   "{home}/Applications/Visual Studio Code.app/Contents/Resources/app/bin",
 ]
 
@@ -95,7 +93,6 @@ dirs = [
   "{local_appdata}/Microsoft/WindowsApps",
   "{local_appdata}/Microsoft/WinGet/Links",
   "{local_appdata}/pnpm",
-  "{local_appdata}/Programs/Cursor/resources/app/bin",
   "{local_appdata}/Programs/Microsoft VS Code/bin",
   "{local_appdata}/Programs/Microsoft VS Code Insiders/bin",
   "{program_data}/chocolatey/bin",
@@ -104,10 +101,8 @@ dirs = [
   "{home}/.npm-global/bin",
   "{home}/.cargo/bin",
   "{home}/.bun/bin",
-  "{program_files}/Cursor/resources/app/bin",
   "{program_files}/Microsoft VS Code/bin",
   "{program_files}/Microsoft VS Code Insiders/bin",
-  "{program_files_x86}/Cursor/resources/app/bin",
   "{program_files_x86}/Microsoft VS Code/bin",
   "{program_files_x86}/Microsoft VS Code Insiders/bin",
 ]
@@ -225,21 +220,17 @@ config = [
 extension_roots = [
   { path = "{home}/.vscode/extensions" },
   { path = "{home}/.vscode-insiders/extensions" },
-  { path = "{home}/.cursor/extensions" },
   { path = "{home}/.vscodium/extensions" },
 ]
 detection = [
   { oses = ["windows"], path = "{appdata}/Code/User/globalStorage/kilocode.kilo-code" },
   { oses = ["windows"], path = "{appdata}/Code - Insiders/User/globalStorage/kilocode.kilo-code" },
-  { oses = ["windows"], path = "{appdata}/Cursor/User/globalStorage/kilocode.kilo-code" },
   { oses = ["windows"], path = "{appdata}/VSCodium/User/globalStorage/kilocode.kilo-code" },
   { oses = ["macos"], path = "{home}/Library/Application Support/Code/User/globalStorage/kilocode.kilo-code" },
   { oses = ["macos"], path = "{home}/Library/Application Support/Code - Insiders/User/globalStorage/kilocode.kilo-code" },
-  { oses = ["macos"], path = "{home}/Library/Application Support/Cursor/User/globalStorage/kilocode.kilo-code" },
   { oses = ["macos"], path = "{home}/Library/Application Support/VSCodium/User/globalStorage/kilocode.kilo-code" },
   { oses = ["linux"], path = "{xdg_config}/Code/User/globalStorage/kilocode.kilo-code" },
   { oses = ["linux"], path = "{xdg_config}/Code - Insiders/User/globalStorage/kilocode.kilo-code" },
-  { oses = ["linux"], path = "{xdg_config}/Cursor/User/globalStorage/kilocode.kilo-code" },
   { oses = ["linux"], path = "{xdg_config}/VSCodium/User/globalStorage/kilocode.kilo-code" },
 ]
 history = [

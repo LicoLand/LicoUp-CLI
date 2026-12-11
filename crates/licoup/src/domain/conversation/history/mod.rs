@@ -51,7 +51,6 @@ pub(crate) struct HistoryPageConfig {
 mod acop_bridge;
 mod catalog;
 mod codex;
-mod cursor_openagent;
 mod delegated_transcripts;
 mod execution_provenance;
 mod generic;
@@ -66,6 +65,7 @@ mod query_filter;
 mod runtime_observation;
 mod session_merge;
 mod session_metadata;
+mod sqlite_sessions;
 
 /// The composition installs the environment port conversation history asks.
 pub(crate) use runtime_observation::install_open_codex_rollouts;
@@ -104,7 +104,6 @@ pub(crate) use acop_bridge::{
     codec_for as acop_codec_for, sessions_from_store as acop_sessions_from_store,
 };
 pub(crate) use catalog::stream_catalog_browse_page;
-pub(crate) use cursor_openagent::parse_sqlite_sessions;
 pub(crate) use generic::{parse_json_sessions, parse_jsonl_sessions, parse_text_session};
 pub(crate) use lico_agent::parse_lico_agent_session;
 pub(crate) use query::browse_catalog_applies as browse_catalog_scan_applies;
@@ -116,6 +115,7 @@ pub(crate) use session_merge::{
     dedupe_history_sessions, finalize_history_sessions, paged_history_sessions,
     sort_sessions_by_updated_at,
 };
+pub(crate) use sqlite_sessions::parse_sqlite_sessions;
 
 #[cfg(test)]
 mod tests;

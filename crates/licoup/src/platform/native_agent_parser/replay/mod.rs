@@ -25,7 +25,7 @@ use licoup_agent_adapter_sdk::replay::{
 pub(in crate::platform) fn replay_parser_set() -> licoup_agent_adapter_sdk::port::AdapterParserSet {
     licoup_agent_adapter_sdk::port::AdapterParserSet {
         registrations: super::adapters::registrations,
-        replay: adapters::replay_arm,
+        replay: adapters::replay_arm_for_scenario,
     }
 }
 
@@ -47,6 +47,135 @@ fn adapter_replay_record_projections() {
 #[test]
 fn adapter_replay_corpus_is_complete_and_frame_deterministic() {
     let _ = replay_corpus(&replay_parser_set(), &fixture_root());
+}
+
+#[test]
+fn corpus_digests_cover_redacted_content_including_parser_projections() {
+    use licoup_agent_adapter_sdk::replay::{SCENARIOS, registered_adapters};
+    use sha2::{Digest, Sha256};
+    let root = fixture_root();
+    let adapters = registered_adapters(&replay_parser_set());
+    assert!(!adapters.is_empty());
+    for adapter in adapters {
+        for scenario in SCENARIOS {
+            let mut content = fixture_document(&root, &adapter, scenario);
+            let fields = content.as_object_mut().unwrap();
+            let redaction = fields.remove("redaction").expect("fixture redaction");
+            assert_eq!(
+                redaction["algorithm"], "lico-transcript-redaction-v1",
+                "{adapter}/{scenario}"
+            );
+            // Review attestations are added after the redacted content is hashed.
+            fields.remove("review");
+            fields["provenance"]
+                .as_object_mut()
+                .unwrap()
+                .remove("humanReviewed");
+            content.sort_all_objects();
+            let digest = Sha256::digest(serde_json::to_vec(&content).unwrap());
+            assert_eq!(
+                redaction["contentSha256"],
+                format!("sha256:{digest:x}"),
+                "{adapter}/{scenario}"
+            );
+        }
+    }
+}
+
+#[test]
+fn native_resume_uses_launch_context_not_a_fresh_handshake() {
+    use licoup_agent_adapter_sdk::replay::{recorded_frames, registered_adapters};
+
+    let set = replay_parser_set();
+    let adapters = registered_adapters(&set);
+    assert_eq!(adapters.len(), 14);
+    for adapter in adapters {
+        let (fresh_id, rejection) = match adapter.as_str() {
+            "codex" => (
+                "fresh-synthetic-thread",
+                "codex_thread_resume_identity_mismatch",
+            ),
+            "claude-code" => ("fresh-synthetic-session", "claude_code_session_mismatch"),
+            "antigravity" => (
+                "11111111-2222-3333-4444-555555555555",
+                "antigravity_cli_session_drift",
+            ),
+            "lico-agent" => (
+                "11111111-2222-3333-4444-555555555555",
+                "lico_agent_session_identity_mismatch",
+            ),
+            "deepseek-harness" => ("session-1", "session_mismatch"),
+            "pi" => ("pi-synthetic-1", ""),
+            "opencode" => ("open-1", "acp_session_id_mismatch"),
+            "kilo-code" => ("kilo-1", "acp_session_id_mismatch"),
+            "hermes" => ("fresh-session", "hermes_acp_session_mismatch"),
+            "openclaw" => (
+                "agent:main:acp:fresh-session",
+                "openclaw_acp_session_mismatch",
+            ),
+            "copilot" | "kimi-code" | "devin" | "factory" => {
+                ("fresh-session", "acp_session_id_mismatch")
+            }
+            other => panic!("missing launch expectation for {other}"),
+        };
+        let fresh = fixture_document(&fixture_root(), &adapter, "normal-turn");
+        for mutate in [false, true] {
+            let mut frames = recorded_frames(&fresh, &adapter, "normal-turn");
+            if mutate {
+                let target = if fresh_id.starts_with("11111111-") {
+                    "99999999-9999-4999-8999-999999999999"
+                } else {
+                    "unrelated-fresh-session-99"
+                };
+                assert!(frames.iter().any(|frame| frame.payload.contains(fresh_id)));
+                for frame in &mut frames {
+                    frame.payload = frame.payload.replace(fresh_id, target);
+                }
+            }
+            let mut arm = set.replay_for_scenario(&adapter, "native-resume").unwrap();
+            let mut effects = Vec::new();
+            for frame in &frames {
+                effects.extend(arm.feed(frame).unwrap());
+                if effects
+                    .iter()
+                    .any(|e| e.get("error").is_some() || e.get("fail").is_some())
+                {
+                    break;
+                }
+            }
+            if adapter == "pi" {
+                assert!(
+                    effects.is_empty(),
+                    "without switch_session no prompt is sent: {effects:?}"
+                );
+            } else {
+                assert!(
+                    effects
+                        .iter()
+                        .any(|e| e["error"] == rejection || e["fail"]["error"] == rejection),
+                    "{adapter}: {effects:?}"
+                );
+            }
+            if matches!(
+                adapter.as_str(),
+                "copilot" | "hermes" | "kimi-code" | "openclaw" | "devin" | "factory"
+            ) {
+                let request = &effects[0]["message"];
+                assert_eq!(request["method"], "session/load", "{adapter}");
+                let requested = if adapter == "openclaw" {
+                    "agent:main:acp:native-session"
+                } else {
+                    "native-session"
+                };
+                assert_eq!(request["params"]["sessionId"], requested);
+                assert!(
+                    !effects
+                        .iter()
+                        .any(|e| e["message"]["method"] == "session/prompt")
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -74,7 +203,7 @@ fn adapter_replay_rejects_a_projection_the_parser_did_not_produce() {
 #[test]
 fn adapter_replay_attributes_a_drifted_frame_to_its_exact_index() {
     let root = fixture_root();
-    let mut document = fixture_document(&root, "cursor", "normal-turn");
+    let mut document = fixture_document(&root, "claude-code", "normal-turn");
     // The terminal frame is the one whose drift can only show on itself: an
     // earlier frame carries the identity and prompt acknowledgement the later
     // frames are checked against, so a parser that rejects it reports the
@@ -87,11 +216,16 @@ fn adapter_replay_attributes_a_drifted_frame_to_its_exact_index() {
         .expect("fixture has a frame");
     document["frames"][drifted]["payload"] =
         serde_json::json!(r#"{"type":"unknown-vendor-frame"}"#);
-    let error = replay(&replay_parser_set(), &document, "cursor", "normal-turn")
-        .expect_err("a drifted frame must fail replay");
+    let error = replay(
+        &replay_parser_set(),
+        &document,
+        "claude-code",
+        "normal-turn",
+    )
+    .expect_err("a drifted frame must fail replay");
     assert!(
         error.contains(&format!(
-            "adapter=cursor scenario=normal-turn frame={drifted}"
+            "adapter=claude-code scenario=normal-turn frame={drifted}"
         )),
         "unexpected drift attribution: {error}"
     );

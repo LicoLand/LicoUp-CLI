@@ -16,11 +16,10 @@
           "message": {
             "jsonrpc": "2.0",
             "id": 2,
-            "method": "session/load",
+            "method": "session/new",
             "params": {
               "cwd": "/workspace/synthetic-project",
-              "mcpServers": [],
-              "sessionId": "native-session"
+              "mcpServers": []
             }
           }
         }
@@ -30,7 +29,7 @@
       "channel": "lf-ndjson-acp",
       "direction": "agent-to-client",
       "index": 1,
-      "payload": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"native-session\",\"configOptions\":[]}}",
+      "payload": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"fresh-session\",\"configOptions\":[]}}",
       "projection": [
         {
           "effect": "send",
@@ -39,7 +38,7 @@
             "id": 3,
             "method": "session/prompt",
             "params": {
-              "sessionId": "native-session",
+              "sessionId": "fresh-session",
               "prompt": [
                 {
                   "type": "text",
@@ -55,14 +54,14 @@
       "channel": "lf-ndjson-acp",
       "direction": "agent-to-client",
       "index": 2,
-      "payload": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"native-session\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"synthetic factory \"}}}}",
+      "payload": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"fresh-session\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"synthetic factory \"}}}}",
       "projection": []
     },
     {
       "channel": "lf-ndjson-acp",
       "direction": "agent-to-client",
       "index": 3,
-      "payload": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"native-session\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"reply\"}}}}",
+      "payload": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"fresh-session\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"reply\"}}}}",
       "projection": []
     },
     {
@@ -74,8 +73,8 @@
         {
           "effect": "complete",
           "output": "synthetic factory reply",
-          "sessionId": "native-session",
-          "threadId": "native-session",
+          "sessionId": "fresh-session",
+          "threadId": "fresh-session",
           "turnStatus": "end_turn",
           "effective": {
             "cwd": "/workspace/synthetic-project",
@@ -135,26 +134,18 @@
     "readOnly": true
   },
   "provenance": {
-    "humanReviewed": true,
+    "humanReviewed": false,
     "redacted": true,
     "source": "synthetic-fallback",
     "taskContent": "synthetic-engineering-only"
   },
   "review": {
-    "checklist": {
-      "framesMatchProtocolCapture": true,
-      "noUserConversation": true,
-      "pathsAndIdentityChecked": true,
-      "projectionsMatchParserOutput": true,
-      "syntheticTaskConfirmed": true
-    },
-    "reviewerClass": "human",
-    "status": "approved"
+    "status": "pending"
   },
   "scenario": "normal-turn",
   "schemaVersion": "lico.adapter-transcript.v1",
   "redaction": {
     "algorithm": "lico-transcript-redaction-v1",
-    "contentSha256": "sha256:3297d8e9ab82843101df2e72f924ce6cf4757c45afeea4da5a32861b143343ca"
+    "contentSha256": "sha256:dd707e13a48f12e0c39a61d31ed57f203a84179241dbf792c2a3f5b20df13495"
   }
 }

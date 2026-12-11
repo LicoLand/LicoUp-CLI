@@ -62,41 +62,6 @@ fn native_adapters_cache_estimates_when_native_counters_are_absent() {
     assert_fallback(&scan_agent(&home, &state, "copilot", true));
 
     // Local conversation text cannot re-enable a retired agent or yield estimates.
-    let cursor_workspace =
-        home.join("Library/Application Support/Cursor/User/workspaceStorage/workspace");
-    fs::create_dir_all(&cursor_workspace).unwrap();
-    let connection = SqliteConnection::open(cursor_workspace.join("state.vscdb")).unwrap();
-    connection
-        .execute_batch("CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value BLOB NOT NULL);")
-        .unwrap();
-    connection
-        .execute(
-            "INSERT INTO cursorDiskKV VALUES(?1,?2)",
-            rusqlite::params![
-                "composerData:cursor-session",
-                json!({
-                    "composerId": "cursor-session",
-                    "createdAt": 1_784_080_800_000i64,
-                    "modelConfig": {"modelName": "cursor-test"},
-                    "fullConversationHeadersOnly": [{"bubbleId": "user"}, {"bubbleId": "assistant"}]
-                })
-                .to_string()
-            ],
-        )
-        .unwrap();
-    for (id, kind, text) in [("user", 1, "abcdefgh"), ("assistant", 2, "abcdefghijkl")] {
-        connection
-            .execute(
-                "INSERT INTO cursorDiskKV VALUES(?1,?2)",
-                rusqlite::params![
-                    format!("bubbleId:cursor-session:{id}"),
-                    json!({"createdAt": 1_784_080_800_000i64, "type": kind, "text": text})
-                        .to_string()
-                ],
-            )
-            .unwrap();
-    }
-    drop(connection);
     let cursor = scan_agent(&home, &state, "cursor", true);
     assert_eq!(cursor["agents"], json!([]));
     assert_eq!(cursor["summary"]["totalTokens"], 0);

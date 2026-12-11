@@ -446,11 +446,10 @@ fn open_session(
             &format!("/session/{}", config.requested_session_id),
         );
         return match serve::get_json(&url, true) {
-            Ok(payload) => match parser::session_id(&payload) {
-                Some(id) if id == config.requested_session_id => Ok(id.to_string()),
-                Some(_) => Err(load_identity_mismatch(&config.requested_session_id)),
-                None => Err(load_session_not_found(&config.requested_session_id)),
-            },
+            Ok(payload) => {
+                loaded_session_id(parser::session_id(&payload), &config.requested_session_id)
+                    .map(str::to_owned)
+            }
             Err(_) => Err(load_session_not_found(&config.requested_session_id)),
         };
     }
@@ -474,6 +473,17 @@ fn open_session(
                 "session/new",
             )
         })
+}
+
+pub(crate) fn loaded_session_id<'a>(
+    identity: Option<&'a str>,
+    requested: &str,
+) -> Result<&'a str, ProtocolFailure> {
+    match identity {
+        Some(id) if id == requested => Ok(id),
+        Some(_) => Err(load_identity_mismatch(requested)),
+        None => Err(load_session_not_found(requested)),
+    }
 }
 
 fn load_session_not_found(requested_session_id: &str) -> ProtocolFailure {

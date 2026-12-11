@@ -59,7 +59,7 @@ pub fn registrations() -> &'static [ParserRegistration] {
 pub const fn parser_set() -> AdapterParserSet {
     AdapterParserSet {
         registrations,
-        replay: crate::replay::replay_arm,
+        replay: crate::replay::replay_arm_for_scenario,
     }
 }
 

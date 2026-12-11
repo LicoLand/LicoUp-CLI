@@ -20,7 +20,7 @@
 //! `subagent_mcp_ensure` is deliberately absent from [`RegistrationOwner`]. It is
 //! a reconciler that *plans and installs* registrations through the provider
 //! managers; the durable entry it writes belongs to
-//! [`RegistrationOwner::ClaudeCodeMcp`], [`RegistrationOwner::CursorMcp`] or
+//! [`RegistrationOwner::ClaudeCodeMcp`] or
 //! [`RegistrationOwner::AntigravityMcp`], and those are the owners that remove
 //! it. Adding a second owner for one entry would let one removal path miss what
 //! another wrote.
@@ -36,7 +36,7 @@ pub const STAGE: &str = "extension/package-registration";
 ///
 /// Each variant names the module whose `remove` path is authoritative for that
 /// surface. There is no variant without an owner.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RegistrationOwner {
     /// A login/autostart item, owned by the Agent target declarations
@@ -46,45 +46,43 @@ pub enum RegistrationOwner {
     /// (`platform::claude_code_subagent_mcp_manager`, which delegates to
     /// `platform::provider_mcp_registration`).
     ClaudeCodeMcp,
-    /// One entry in Cursor's user MCP configuration
-    /// (`platform::cursor_subagent_mcp_manager`).
-    CursorMcp,
     /// One entry in Antigravity's user MCP configuration
     /// (`platform::antigravity_subagent_mcp_manager`).
     AntigravityMcp,
     /// One entry in Codex's user MCP configuration
     /// (`platform::provider_mcp_registration`).
     CodexMcp,
+    #[serde(untagged)]
+    Unknown(String),
 }
 
 impl RegistrationOwner {
     /// The stable wire name, which is also the owner module's public name.
-    pub const fn wire_name(self) -> &'static str {
+    pub fn wire_name(&self) -> &str {
         match self {
             Self::LoginItem => "login-item",
             Self::ClaudeCodeMcp => "claude-code-mcp",
-            Self::CursorMcp => "cursor-mcp",
             Self::AntigravityMcp => "antigravity-mcp",
             Self::CodexMcp => "codex-mcp",
+            Self::Unknown(name) => name,
         }
     }
 
     /// The command or module whose `remove` is authoritative for this surface.
-    pub const fn owner_module(self) -> &'static str {
+    pub const fn owner_module(&self) -> &'static str {
         match self {
             Self::LoginItem => "platform::client_autostart",
             Self::ClaudeCodeMcp => "platform::claude_code_subagent_mcp_manager",
-            Self::CursorMcp => "platform::cursor_subagent_mcp_manager",
             Self::AntigravityMcp => "platform::antigravity_subagent_mcp_manager",
             Self::CodexMcp => "platform::provider_mcp_registration",
+            Self::Unknown(_) => "unavailable",
         }
     }
 
     /// Every owner, so a test can prove the adapter covers all of them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 4] = [
         Self::LoginItem,
         Self::ClaudeCodeMcp,
-        Self::CursorMcp,
         Self::AntigravityMcp,
         Self::CodexMcp,
     ];
@@ -110,6 +108,11 @@ impl RecordedRegistration {
 
     /// A registration the owner can act on must name a key and stay bounded.
     pub fn validate(&self) -> Result<(), ApplicationFailure> {
+        if matches!(self.owner, RegistrationOwner::Unknown(_)) {
+            return Err(
+                refusal("package_registration_owner_unavailable", STAGE).with_field("owner")
+            );
+        }
         if self.key.is_empty() || self.key.len() > 256 || self.key.contains('\0') {
             return Err(refusal("package_registration_invalid", STAGE)
                 .with_field("registrations")
@@ -134,7 +137,7 @@ pub struct ReleasedRegistration {
 impl ReleasedRegistration {
     pub fn removed(registration: &RecordedRegistration) -> Self {
         Self {
-            owner: registration.owner,
+            owner: registration.owner.clone(),
             key: registration.key.clone(),
             removed: true,
             already_absent: false,
@@ -143,7 +146,7 @@ impl ReleasedRegistration {
 
     pub fn already_absent(registration: &RecordedRegistration) -> Self {
         Self {
-            owner: registration.owner,
+            owner: registration.owner.clone(),
             key: registration.key.clone(),
             removed: false,
             already_absent: true,
@@ -215,7 +218,10 @@ mod tests {
     #[test]
     fn a_release_reports_what_the_owner_said_and_not_what_was_intended() {
         let registrations = [
-            RecordedRegistration::new(RegistrationOwner::CursorMcp, "land.lico.licoup.subagents"),
+            RecordedRegistration::new(
+                RegistrationOwner::ClaudeCodeMcp,
+                "land.lico.licoup.subagents",
+            ),
             RecordedRegistration::new(RegistrationOwner::CodexMcp, "absent"),
         ];
         let released = Recorder.release_all(&registrations).expect("released");
@@ -226,8 +232,20 @@ mod tests {
     }
 
     #[test]
+    fn legacy_registration_round_trips_without_an_active_owner() {
+        let value = serde_json::json!({"owner":"cursor-mcp","key":"legacy.entry"});
+        let record: RecordedRegistration = serde_json::from_value(value.clone()).unwrap();
+        assert!(!RegistrationOwner::ALL.contains(&record.owner));
+        assert_eq!(
+            record.validate().unwrap_err().code,
+            "package_registration_owner_unavailable"
+        );
+        assert_eq!(serde_json::to_value(record).unwrap(), value);
+    }
+
+    #[test]
     fn every_owner_names_the_module_that_can_remove_its_surface() {
-        assert_eq!(RegistrationOwner::ALL.len(), 5);
+        assert_eq!(RegistrationOwner::ALL.len(), 4);
         for owner in RegistrationOwner::ALL {
             assert!(!owner.wire_name().is_empty());
         }
@@ -236,10 +254,6 @@ mod tests {
             (
                 RegistrationOwner::ClaudeCodeMcp,
                 "platform::claude_code_subagent_mcp_manager",
-            ),
-            (
-                RegistrationOwner::CursorMcp,
-                "platform::cursor_subagent_mcp_manager",
             ),
             (
                 RegistrationOwner::AntigravityMcp,

@@ -93,6 +93,6 @@
   "schemaVersion": "lico.adapter-transcript.v1",
   "redaction": {
     "algorithm": "lico-transcript-redaction-v1",
-    "contentSha256": "sha256:6774e368127514c62a51980a8b5ecc46fb551dba485e64e878cea5372432c337"
+    "contentSha256": "sha256:6a5d7e0f5ebcb71ce6632040cc8dff2d6e370804be8fe64c2595b2b8e46f1842"
   }
 }

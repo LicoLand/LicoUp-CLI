@@ -229,7 +229,7 @@ mod tests {
     #[test]
     fn non_antigravity_selection_fails_before_config_access() {
         assert_eq!(
-            AntigravitySubagentMcpPlan::prepare("cursor", Path::new("connector")).unwrap_err(),
+            AntigravitySubagentMcpPlan::prepare("codex", Path::new("connector")).unwrap_err(),
             AntigravitySubagentMcpError::NotAntigravity
         );
     }

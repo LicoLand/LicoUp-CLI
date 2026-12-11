@@ -11,7 +11,7 @@
     "complex": 55,
     "critical": 64
   },
-  "variant_count": 53,
+  "variant_count": 47,
   "variants": [
     {"variant_id":"codex-gpt-5-6-sol-max","harness":"codex","model":"gpt-5-6-sol","reasoning_effort":"max","index_score":67,"cost_per_task_usd":7.08},
     {"variant_id":"codex-gpt-5-6-sol-xhigh","harness":"codex","model":"gpt-5-6-sol","reasoning_effort":"xhigh","index_score":65,"cost_per_task_usd":5.24},
@@ -57,12 +57,6 @@
     {"variant_id":"opencode-muse-spark-1-1-xhigh","harness":"opencode","model":"muse-spark-1-1","reasoning_effort":"xhigh","index_score":54,"cost_per_task_usd":1.43},
     {"variant_id":"opencode-opus-4-7-medium","harness":"opencode","model":"opus-4-7","reasoning_effort":"medium","index_score":50,"cost_per_task_usd":2.93},
     {"variant_id":"opencode-gemini-3-6-flash-high","harness":"opencode","model":"gemini-3-6-flash","reasoning_effort":"high","index_score":46,"cost_per_task_usd":2.08},
-    {"variant_id":"cursor-cli-gpt-5-5-medium","harness":"cursor-cli","model":"gpt-5-5","reasoning_effort":"medium","index_score":46,"cost_per_task_usd":2.01},
-    {"variant_id":"cursor-cli-opus-4-7-medium","harness":"cursor-cli","model":"opus-4-7","reasoning_effort":"medium","index_score":45,"cost_per_task_usd":2.68},
-    {"variant_id":"cursor-cli-composer-2-5","harness":"cursor-cli","model":"composer-2-5","reasoning_effort":"none","index_score":38,"cost_per_task_usd":0.08},
-    {"variant_id":"cursor-cli-composer-2-5-fast","harness":"cursor-cli","model":"composer-2-5-fast","reasoning_effort":"none","index_score":38,"cost_per_task_usd":0.55},
-    {"variant_id":"cursor-cli-gpt-5-4-medium","harness":"cursor-cli","model":"gpt-5-4","reasoning_effort":"medium","index_score":37,"cost_per_task_usd":1.55},
-    {"variant_id":"cursor-cli-composer-2","harness":"cursor-cli","model":"composer-2","reasoning_effort":"none","index_score":27,"cost_per_task_usd":0.04},
     {"variant_id":"kimi-code-cli-kimi-k3","harness":"kimi-code-cli","model":"kimi-k3","reasoning_effort":"none","index_score":61,"cost_per_task_usd":3.18},
     {"variant_id":"grok-build-grok-4-5-high","harness":"grok-build","model":"grok-4-5","reasoning_effort":"high","index_score":64,"cost_per_task_usd":2.59},
     {"variant_id":"gemini-cli-gemini-3-1-pro-high","harness":"gemini-cli","model":"gemini-3-1-pro","reasoning_effort":"high","index_score":30,"cost_per_task_usd":2.00}

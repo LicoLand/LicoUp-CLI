@@ -24,7 +24,7 @@ fn generated_context_blocks_are_removed_without_dropping_trailing_user_text() {
 }
 
 #[test]
-fn cursor_userquery_wrappers_project_inner_text_only() {
+fn userquery_wrappers_project_inner_text_only() {
     assert_eq!(
         extract_user_authored_text("<userquery>Keep the real question</userquery>"),
         "Keep the real question"
@@ -41,7 +41,7 @@ fn cursor_userquery_wrappers_project_inner_text_only() {
 }
 
 #[test]
-fn cursor_userquery_missing_close_fails_closed_without_raw_tags() {
+fn userquery_missing_close_fails_closed_without_raw_tags() {
     let visible = extract_user_authored_text("<userquery>Keep the visible question");
     assert_eq!(visible.trim(), "Keep the visible question");
     assert!(!visible.contains("<userquery>"));

@@ -192,7 +192,6 @@ pub(super) fn kilo_vscode_state_db_paths(home: &Path, selected: bool) -> Vec<Pat
             vec![
                 app_data.join("Code"),
                 app_data.join("Code - Insiders"),
-                app_data.join("Cursor"),
                 app_data.join("VSCodium"),
             ]
         }
@@ -201,14 +200,12 @@ pub(super) fn kilo_vscode_state_db_paths(home: &Path, selected: bool) -> Vec<Pat
             vec![
                 app_support.join("Code"),
                 app_support.join("Code - Insiders"),
-                app_support.join("Cursor"),
                 app_support.join("VSCodium"),
             ]
         }
         _ => vec![
             home.join(".config").join("Code"),
             home.join(".config").join("Code - Insiders"),
-            home.join(".config").join("Cursor"),
             home.join(".config").join("VSCodium"),
         ],
     };

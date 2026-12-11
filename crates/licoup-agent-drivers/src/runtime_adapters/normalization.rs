@@ -319,42 +319,6 @@ pub fn normalize_claude(execution: DrivenRun) -> NormalizedExecution {
     }
 }
 
-pub fn normalize_cursor(execution: DrivenRun) -> NormalizedExecution {
-    NormalizedExecution {
-        ok: execution.ok,
-        output: execution.output,
-        transitions: execution.transitions,
-        capabilities: json!({
-            "newSession": true,
-            "resumeSession": true,
-            "structuredEvents": true,
-            "interactiveApprovalBridge": false,
-            "promptInArguments": true,
-            "continuityIdInArguments": true
-        }),
-        error: execution.error.as_ref().map(normalized_failure),
-        session_id: execution.session_id,
-        thread_id: execution.thread_id,
-        turn_id: execution.turn_id,
-        turn_status: execution.turn_status,
-        effective: NormalizedEffectiveSettings {
-            cwd: execution.effective.cwd,
-            model: execution.effective.model,
-            reasoning_effort: execution.effective.reasoning_effort,
-            permission_mode: execution.effective.permission_mode,
-            sandbox: execution.effective.sandbox,
-            approval_policy: execution.effective.approval_policy,
-            ..NormalizedEffectiveSettings::default()
-        },
-        status_code: execution.status_code,
-        stdout_truncated: execution.stdout_truncated,
-        stderr_truncated: execution.stderr_truncated,
-        started_at: execution.started_at,
-        runtime_protocol: execution.runtime_protocol,
-        driver_id: execution.driver_id,
-    }
-}
-
 pub fn normalize_acp(adapter: RuntimeAdapter, execution: DrivenRun) -> NormalizedExecution {
     debug_assert_eq!(execution.driver_id, adapter.driver_id());
     let AcpCapabilityFacts {

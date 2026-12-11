@@ -14,13 +14,12 @@
         {
           "effect": "send",
           "message": {
-            "id": 2,
             "jsonrpc": "2.0",
-            "method": "session/load",
+            "id": 2,
+            "method": "session/new",
             "params": {
               "cwd": "/workspace/synthetic-project",
-              "mcpServers": [],
-              "sessionId": "native-session"
+              "mcpServers": []
             }
           }
         }
@@ -30,22 +29,22 @@
       "channel": "stdio-jsonrpc-acp",
       "direction": "agent-to-client",
       "index": 1,
-      "payload": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"native-session\"}}",
+      "payload": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"fresh-session\"}}",
       "projection": [
         {
           "effect": "send",
           "message": {
-            "id": 4,
             "jsonrpc": "2.0",
+            "id": 4,
             "method": "session/prompt",
             "params": {
+              "sessionId": "fresh-session",
               "prompt": [
                 {
-                  "text": "<REDACTED_CONTENT>",
-                  "type": "text"
+                  "type": "text",
+                  "text": "<REDACTED_CONTENT>"
                 }
-              ],
-              "sessionId": "native-session"
+              ]
             }
           }
         }
@@ -55,14 +54,14 @@
       "channel": "stdio-jsonrpc-acp",
       "direction": "agent-to-client",
       "index": 2,
-      "payload": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"native-session\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"synthetic hermes \"}}}}",
+      "payload": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"fresh-session\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"synthetic hermes \"}}}}",
       "projection": []
     },
     {
       "channel": "stdio-jsonrpc-acp",
       "direction": "agent-to-client",
       "index": 3,
-      "payload": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"native-session\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"reply\"}}}}",
+      "payload": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"fresh-session\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"reply\"}}}}",
       "projection": []
     },
     {
@@ -73,32 +72,32 @@
       "projection": [
         {
           "effect": "complete",
+          "output": "synthetic hermes reply",
+          "sessionId": "fresh-session",
+          "turnStatus": "end_turn",
           "effective": {
-            "approvalPolicy": null,
             "cwd": "/workspace/synthetic-project",
             "model": null,
             "reasoningEffort": null,
-            "sandbox": null
+            "sandbox": null,
+            "approvalPolicy": null
           },
           "events": [
             {
+              "sessionUpdate": "agent_message_chunk",
               "content": {
-                "text": "synthetic hermes ",
-                "type": "text"
-              },
-              "sessionUpdate": "agent_message_chunk"
+                "type": "text",
+                "text": "synthetic hermes "
+              }
             },
             {
+              "sessionUpdate": "agent_message_chunk",
               "content": {
-                "text": "reply",
-                "type": "text"
-              },
-              "sessionUpdate": "agent_message_chunk"
+                "type": "text",
+                "text": "reply"
+              }
             }
-          ],
-          "output": "synthetic hermes reply",
-          "sessionId": "native-session",
-          "turnStatus": "end_turn"
+          ]
         }
       ]
     }
@@ -108,26 +107,18 @@
     "readOnly": true
   },
   "provenance": {
-    "humanReviewed": true,
+    "humanReviewed": false,
     "redacted": true,
     "source": "synthetic-fallback",
     "taskContent": "synthetic-engineering-only"
   },
   "review": {
-    "checklist": {
-      "framesMatchProtocolCapture": true,
-      "noUserConversation": true,
-      "pathsAndIdentityChecked": true,
-      "projectionsMatchParserOutput": true,
-      "syntheticTaskConfirmed": true
-    },
-    "reviewerClass": "human",
-    "status": "approved"
+    "status": "pending"
   },
   "scenario": "normal-turn",
   "schemaVersion": "lico.adapter-transcript.v1",
   "redaction": {
     "algorithm": "lico-transcript-redaction-v1",
-    "contentSha256": "sha256:87fb1b65e40b0186e7c09b22e86116cf63b6842579ffdd77a02c16808eb2d380"
+    "contentSha256": "sha256:11d108a951dc71926a81777309e3593efceb1588d7e569cd61af7b171bf0d4ab"
   }
 }

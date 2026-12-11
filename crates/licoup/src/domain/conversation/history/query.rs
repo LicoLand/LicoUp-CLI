@@ -225,7 +225,7 @@ pub fn conversation_list(params: &Value) -> Result<Value> {
         discovery_options.exact_session_ids.extend(delegated);
     }
     if let Some(requested) = scan_config.single_session_id() {
-        if matches!(adapter, HistoryAdapter::Cursor | HistoryAdapter::ClaudeCode) {
+        if matches!(adapter, HistoryAdapter::ClaudeCode) {
             discovery_options.exact_session_ids.extend(
                 super::catalog::delegated_transcript_owner_ids(adapter, params, requested),
             );

@@ -67,9 +67,7 @@
         "required": ["value", "unit", "temporality", "quality"],
         "properties": {
           "value": {
-            "type": ["string", "null"],
-            "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$",
-            "maxLength": 40,
+            "$ref": "#/$defs/exactDecimal",
             "description": "Exact decimal text, never a JSON number, so no consumer can round it. Null when the quality is unknown."
           },
           "unit": {
@@ -128,14 +126,11 @@
       "description": "An estimate or a report, never an assertion about the user's budget.",
       "properties": {
         "amount": {
-          "type": ["string", "null"],
-          "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$",
-          "maxLength": 40,
+          "$ref": "#/$defs/exactDecimal",
           "description": "Exact decimal text. Binary floating point never enters a ledger."
         },
         "currency": {
-          "type": "string",
-          "pattern": "^[A-Z]{3}$",
+          "$ref": "#/$defs/iso4217Currency",
           "description": "ISO 4217."
         },
         "quality": {
@@ -197,6 +192,34 @@
     }
   ],
   "$defs": {
+    "exactDecimal": {
+      "type": ["string", "null"],
+      "pattern": "^-?[0-9]{1,27}(?:\\.[0-9]{1,9})?$",
+      "maxLength": 38
+    },
+    "iso4217Currency": {
+      "type": "string",
+      "enum": [
+        "AED", "AFN", "ALL", "AMD", "AOA", "ARS", "AUD", "AWG", "AZN", "BAM",
+        "BBD", "BDT", "BHD", "BIF", "BMD", "BND", "BOB", "BOV", "BRL", "BSD",
+        "BTN", "BWP", "BYN", "BZD", "CAD", "CDF", "CHE", "CHF", "CHW", "CLF",
+        "CLP", "CNY", "COP", "COU", "CRC", "CUP", "CVE", "CZK", "DJF", "DKK",
+        "DOP", "DZD", "EGP", "ERN", "ETB", "EUR", "FJD", "FKP", "GBP", "GEL",
+        "GHS", "GIP", "GMD", "GNF", "GTQ", "GYD", "HKD", "HNL", "HTG", "HUF",
+        "IDR", "ILS", "INR", "IQD", "IRR", "ISK", "JMD", "JOD", "JPY", "KES",
+        "KGS", "KHR", "KMF", "KPW", "KRW", "KWD", "KYD", "KZT", "LAK", "LBP",
+        "LKR", "LRD", "LSL", "LYD", "MAD", "MDL", "MGA", "MKD", "MMK", "MNT",
+        "MOP", "MRU", "MUR", "MVR", "MWK", "MXN", "MXV", "MYR", "MZN", "NAD",
+        "NGN", "NIO", "NOK", "NPR", "NZD", "OMR", "PAB", "PEN", "PGK", "PHP",
+        "PKR", "PLN", "PYG", "QAR", "RON", "RSD", "RUB", "RWF", "SAR", "SBD",
+        "SCR", "SDG", "SEK", "SGD", "SHP", "SLE", "SOS", "SRD", "SSP", "STN",
+        "SVC", "SYP", "SZL", "THB", "TJS", "TMT", "TND", "TOP", "TRY", "TTD",
+        "TWD", "TZS", "UAH", "UGX", "USD", "USN", "UYI", "UYU", "UYW", "UZS",
+        "VED", "VES", "VND", "VUV", "WST", "XAD", "XAF", "XAG", "XAU", "XBA",
+        "XBB", "XBC", "XBD", "XCD", "XCG", "XDR", "XOF", "XPD", "XPF", "XPT",
+        "XSU", "XUA", "YER", "ZAR", "ZMW", "ZWG"
+      ]
+    },
     "namespacedName": {
       "type": "string",
       "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)+(?:[./-][A-Za-z0-9_-]+)*$",

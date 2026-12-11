@@ -12,7 +12,7 @@
 //! `success_transitions` / `failure_transitions` builders — so the SDK's
 //! normalized-transition query stays declared and unanswered for this Agent,
 //! exactly as [`ParserRegistration::unanswered`] states. The Subagent mesh
-//! dispatches four Agents (`codex`, `cursor`, `antigravity`, `claude-code`) and
+//! dispatches three Agents (`codex`, `antigravity`, `claude-code`) and
 //! never Lico Agent, so the durable-identity query stays unanswered too rather
 //! than inheriting a neighbouring Agent's rule.
 
@@ -54,7 +54,7 @@ pub fn registrations() -> &'static [ParserRegistration] {
 pub const fn parser_set() -> AdapterParserSet {
     AdapterParserSet {
         registrations,
-        replay: crate::replay::replay_arm,
+        replay: crate::replay::replay_arm_for_scenario,
     }
 }
 

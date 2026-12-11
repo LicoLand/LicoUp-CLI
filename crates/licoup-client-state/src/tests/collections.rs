@@ -135,9 +135,9 @@ fn target_routes_reparse_exactly_once_when_the_file_generation_changes() {
         .join("fixture-bin/codex")
         .to_string_lossy()
         .into_owned();
-    let cursor_binary = root
+    let hermes_binary = root
         .path()
-        .join("fixture-bin/cursor-longer")
+        .join("fixture-bin/hermes-longer")
         .to_string_lossy()
         .into_owned();
     let owner = ClientStateStore::new(state.clone()).unwrap();
@@ -156,12 +156,12 @@ fn target_routes_reparse_exactly_once_when_the_file_generation_changes() {
     assert_eq!(reader.target_index_parse_count(), 1);
 
     owner
-        .write_target_routes(&[route("cursor", Some(cursor_binary.as_str()))])
+        .write_target_routes(&[route("hermes", Some(hermes_binary.as_str()))])
         .unwrap();
     assert!(reader.target_route("codex").unwrap().is_none());
     assert_eq!(
-        reader.target_route("cursor").unwrap().unwrap().target,
-        "cursor"
+        reader.target_route("hermes").unwrap().unwrap().target,
+        "hermes"
     );
     assert_eq!(reader.target_index_parse_count(), 2);
     assert_eq!(reader.target_index_invalidation_count(), 1);

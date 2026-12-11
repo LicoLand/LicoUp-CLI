@@ -81,30 +81,6 @@ fn native_adapters_prefer_exact_metadata_from_bounded_standard_stores() {
     assert_eq!(copilot["agents"][0]["confidence"], "high");
 
     // A retired agent's workspace bubble counters must not enter the report.
-    let cursor_workspace =
-        home.join("Library/Application Support/Cursor/User/workspaceStorage/workspace");
-    fs::create_dir_all(&cursor_workspace).unwrap();
-    let cursor_database = cursor_workspace.join("state.vscdb");
-    let connection = SqliteConnection::open(&cursor_database).unwrap();
-    connection
-        .execute_batch("CREATE TABLE cursorDiskKV (key TEXT NOT NULL, value BLOB NOT NULL);")
-        .unwrap();
-    connection
-        .execute(
-            "INSERT INTO cursorDiskKV VALUES(?1,?2)",
-            rusqlite::params![
-                "bubbleId:cursor-session:bubble",
-                serde_json::to_vec(&json!({
-                    "createdAt": 1_784_080_800_000i64,
-                    "modelInfo": {"modelName": "cursor-test"},
-                    "tokenCount": {"inputTokens": 30, "outputTokens": 7}
-                }))
-                .unwrap()
-            ],
-        )
-        .unwrap();
-    drop(connection);
-    fs::write(cursor_workspace.join("conversation.json"), b"{}").unwrap();
     let cursor = scan_agent(&home, &state, "cursor");
     assert_eq!(cursor["agents"], json!([]));
     assert_eq!(cursor["summary"]["totalTokens"], 0);

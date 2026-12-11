@@ -19,7 +19,7 @@
 //! move to that Agent's crate (`licoup-agent-<agent>`); this root and the
 //! composition are what remain, because they are what names thirteen parsers
 //! and, later, thirteen crates. Thirteen subtrees have moved — Antigravity's,
-//! Claude Code's, Codex's, Copilot's, Cursor's, DeepSeek Harness', Hermes',
+//! Claude Code's, Codex's, Copilot's, DeepSeek Harness', Hermes',
 //! Kilo Code's, Kimi Code's, Lico Agent's, OpenClaw's, OpenCode's and Pi's:
 //! their parsers are reached through the packages that own them and no copy
 //! stays here.
@@ -29,7 +29,7 @@
 //! actually reaches: Hermes answers `execution_transitions` from its own
 //! package, because it reports no transition list of its own and the host's
 //! Hermes normalization reads that query; the Agents the Subagent mesh
-//! dispatches — Antigravity, Claude Code, Codex and Cursor from their own
+//! dispatches — Antigravity, Claude Code, and Codex from their own
 //! packages — answer `valid_identity` from their own recorded evidence; and
 //! a package entry answers both queries from the package's wire vocabulary.
 //! Every other entry leaves `execution_transitions` unanswered because its
@@ -46,12 +46,11 @@ mod tests;
 /// Complete packaged inventory. The registry test proves this is bijective
 /// with `RuntimeAdapter`; adding an adapter requires adding its parser here.
 #[cfg(test)]
-const PACKAGED_ADAPTER_IDS: [&str; 15] = [
+const PACKAGED_ADAPTER_IDS: [&str; 14] = [
     "antigravity",
     "claude-code",
     "codex",
     "copilot",
-    "cursor",
     "hermes",
     "kilo-code",
     "kimi-code",

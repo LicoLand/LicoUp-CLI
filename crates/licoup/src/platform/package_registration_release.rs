@@ -91,15 +91,14 @@ impl PackageRegistrationOwners {
     /// A caller reports which surfaces it is ready to release before draining, so
     /// a partially configured uninstall is visible before anything is closed.
     /// The answer is per owner, not "some provider is configured": inputs for
-    /// Cursor are not inputs for Claude Code, and reporting otherwise would let a
+    /// Antigravity are not inputs for Claude Code, and reporting otherwise would let a
     /// caller believe a surface was releasable that release then refuses.
     pub fn can_release(&self, owner: RegistrationOwner) -> bool {
         match owner {
-            RegistrationOwner::LoginItem => false,
+            RegistrationOwner::LoginItem | RegistrationOwner::Unknown(_) => false,
             RegistrationOwner::ClaudeCodeMcp => {
                 self.provider_inputs(ProviderConfigKind::ClaudeCode)
             }
-            RegistrationOwner::CursorMcp => self.provider_inputs(ProviderConfigKind::Cursor),
             RegistrationOwner::AntigravityMcp => {
                 self.provider_inputs(ProviderConfigKind::Antigravity)
             }
@@ -124,8 +123,8 @@ impl PackageRegistrationOwners {
             return Err(missing_inputs(registration));
         };
         // The record names the surface; the caller's inputs name the path. A
-        // mismatch refuses rather than redirects: releasing Cursor's entry
-        // because Cursor's inputs happened to be loaded would touch a different
+        // mismatch refuses rather than redirects: releasing Antigravity's entry
+        // because Antigravity's inputs happened to be loaded would touch a different
         // surface than the record names.
         if release.kind != expected {
             return Err(missing_inputs(registration));
@@ -155,12 +154,11 @@ impl RegistrationOwners for PackageRegistrationOwners {
             // No package can write a login item today: the manifest has no such
             // declaration, so a record naming one is a fact this build cannot act
             // on, and the refusal names the module that would have to grow it.
-            RegistrationOwner::LoginItem => Err(owner_unavailable(registration)),
+            RegistrationOwner::LoginItem | RegistrationOwner::Unknown(_) => {
+                Err(owner_unavailable(registration))
+            }
             RegistrationOwner::ClaudeCodeMcp => {
                 self.release_provider_mcp(registration, ProviderConfigKind::ClaudeCode)
-            }
-            RegistrationOwner::CursorMcp => {
-                self.release_provider_mcp(registration, ProviderConfigKind::Cursor)
             }
             RegistrationOwner::AntigravityMcp => {
                 self.release_provider_mcp(registration, ProviderConfigKind::Antigravity)
@@ -205,12 +203,15 @@ mod tests {
         let bare = PackageRegistrationOwners::default();
         for owner in RegistrationOwner::ALL {
             assert!(
-                !bare.can_release(owner),
+                !bare.can_release(owner.clone()),
                 "{} must need inputs",
                 owner.wire_name()
             );
             let failure = bare
-                .release(&RecordedRegistration::new(owner, "land.lico.fixture"))
+                .release(&RecordedRegistration::new(
+                    owner.clone(),
+                    "land.lico.fixture",
+                ))
                 .expect_err("no inputs, no release");
             assert!(
                 failure.code == RELEASE_INPUTS_MISSING
@@ -245,13 +246,13 @@ mod tests {
     fn a_provider_release_refuses_inputs_for_a_different_provider() {
         let owners = PackageRegistrationOwners::new(ReleaseInputs::none().with_provider_mcp(
             ProviderMcpRelease {
-                kind: ProviderConfigKind::Cursor,
+                kind: ProviderConfigKind::Antigravity,
                 connector: PathBuf::from("/fixture/connector"),
                 config_path: PathBuf::from("/fixture/config.json"),
                 approved_digest: "sha256:fixture".to_owned(),
             },
         ));
-        assert!(owners.can_release(RegistrationOwner::CursorMcp));
+        assert!(owners.can_release(RegistrationOwner::AntigravityMcp));
         assert!(!owners.can_release(RegistrationOwner::ClaudeCodeMcp));
         assert!(!owners.can_release(RegistrationOwner::CodexMcp));
         let failure = owners
@@ -259,7 +260,7 @@ mod tests {
                 RegistrationOwner::ClaudeCodeMcp,
                 "land.lico.licoup.subagents",
             ))
-            .expect_err("Cursor inputs are not Claude Code inputs");
+            .expect_err("Antigravity inputs are not Claude Code inputs");
         assert_eq!(failure.code, RELEASE_INPUTS_MISSING);
     }
 
@@ -270,7 +271,7 @@ mod tests {
     fn an_approval_that_no_longer_matches_the_surface_is_refused() {
         let owners = PackageRegistrationOwners::new(ReleaseInputs::none().with_provider_mcp(
             ProviderMcpRelease {
-                kind: ProviderConfigKind::Cursor,
+                kind: ProviderConfigKind::Antigravity,
                 connector: PathBuf::from("/fixture/connector"),
                 config_path: PathBuf::from("/fixture/absent-config.json"),
                 approved_digest: "sha256:stale".to_owned(),
@@ -280,7 +281,7 @@ mod tests {
         // the same outcome for the caller: nothing was removed.
         let failure = owners
             .release(&RecordedRegistration::new(
-                RegistrationOwner::CursorMcp,
+                RegistrationOwner::AntigravityMcp,
                 "land.lico.licoup.subagents",
             ))
             .expect_err("an unreviewed path is not a release target");

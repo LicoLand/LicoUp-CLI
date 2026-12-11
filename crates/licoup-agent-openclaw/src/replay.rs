@@ -32,12 +32,24 @@ const TURN_ID: &str = "synthetic-turn";
 /// Another adapter is refused rather than defaulted: this program carries one
 /// Agent, and a corpus that names a different channel must not replay here.
 pub fn replay_arm(adapter_id: &str) -> Result<Box<dyn FrameReplay>, String> {
+    replay_arm_for_scenario(adapter_id, "normal-turn")
+}
+
+pub fn replay_arm_for_scenario(
+    adapter_id: &str,
+    scenario: &str,
+) -> Result<Box<dyn FrameReplay>, String> {
     if adapter_id != ADAPTER_ID {
         return Err(format!(
             "no replayable parser is registered for adapter {adapter_id}"
         ));
     }
-    Ok(Box::new(Replay::new()?))
+    // The failure, interruption and cancellation captures also opened an existing session.
+    let resuming = matches!(
+        scenario,
+        "native-resume" | "agent-error" | "streaming-interruption" | "user-cancel"
+    );
+    Ok(Box::new(Replay::for_launch(resuming)?))
 }
 
 pub struct Replay {
@@ -46,11 +58,22 @@ pub struct Replay {
 
 impl Replay {
     pub fn new() -> Result<Self, String> {
+        Self::for_launch(false)
+    }
+
+    fn for_launch(resuming: bool) -> Result<Self, String> {
         Ok(Self {
             protocol: OpenClawProtocol::new(ProtocolConfig {
                 prompt: PROMPT.to_owned(),
-                requested_session_id: GATEWAY_SESSION_KEY.to_owned(),
-                native_session_key: Some(GATEWAY_SESSION_KEY.to_owned()),
+                requested_session_id: if resuming { GATEWAY_SESSION_KEY } else { "" }.to_owned(),
+                native_session_key: Some(
+                    if resuming {
+                        GATEWAY_SESSION_KEY
+                    } else {
+                        "agent:main:acp:fresh-session"
+                    }
+                    .to_owned(),
+                ),
                 cwd: CWD.to_owned(),
                 reasoning_effort: None,
                 turn_id: TURN_ID.to_owned(),

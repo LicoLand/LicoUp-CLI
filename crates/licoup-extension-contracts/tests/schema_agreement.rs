@@ -842,3 +842,33 @@ fn no_schema_publishes_a_place_for_key_material_or_a_self_hash() {
         }
     }
 }
+
+#[test]
+fn usage_amounts_share_the_contract_exact_decimal_limits() {
+    use licoup_extension_contracts::usage::ExactNumber;
+
+    let schema: Value = serde_json::from_str(USAGE).unwrap();
+    let decimal = &schema["$defs"]["exactDecimal"];
+    for field in [
+        &schema["properties"]["metrics"]["additionalProperties"]["properties"]["value"],
+        &schema["properties"]["cost"]["properties"]["amount"],
+    ] {
+        assert_eq!(field["$ref"], "#/$defs/exactDecimal");
+    }
+    assert_eq!(decimal["maxLength"], 38);
+    let pattern = Regex::new(decimal["pattern"].as_str().unwrap()).unwrap();
+    let maximum = "999999999999999999999999999.999999999";
+    for (amount, valid) in [
+        (maximum.to_owned(), true),
+        (format!("-{maximum}"), true),
+        ("9".repeat(28), false),
+        (format!("0.{}", "9".repeat(10)), false),
+    ] {
+        assert_eq!(
+            amount.len() <= 38 && pattern.is_match(&amount),
+            valid,
+            "{amount}"
+        );
+        assert_eq!(ExactNumber::parse(&amount).is_some(), valid);
+    }
+}

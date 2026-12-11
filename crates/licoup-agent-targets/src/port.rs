@@ -245,10 +245,10 @@ pub mod fixtures {
         Ok(json!({ "type": event_type, "payload": payload }))
     }
 
-    fn probe(agent_id: &str, _binary: &Path, _cwd: &Path) -> Value {
+    fn probe(_agent_id: &str, _binary: &Path, _cwd: &Path) -> Value {
         json!({
             "available": true,
-            "supported": agent_id == "cursor",
+            "supported": false,
             "errorCode": Value::Null
         })
     }

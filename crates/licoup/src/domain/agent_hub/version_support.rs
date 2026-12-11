@@ -354,7 +354,7 @@ fn prompt_command(channel: &InstallChannel) -> &[String] {
 
 fn comparable(schemes: &[String], read: &str) -> Option<semver::Version> {
     let declares = |scheme: &str| schemes.iter().any(|declared| declared == scheme);
-    if version_check::is_cursor_date_hash_version(read) {
+    if version_check::is_date_hash_version(read) {
         // A build stamp belongs to the domain that reports build stamps, even
         // though the loose reader can also read one as a pre-release semver.
         return declares(SCHEME_DATE_HASH)

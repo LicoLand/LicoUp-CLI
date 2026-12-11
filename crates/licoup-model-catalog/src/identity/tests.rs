@@ -20,10 +20,6 @@ const FIXTURE_AGENT_LABELS: &[&str] = &[
     "Copilot",
     "kilo-code",
     "Kilo Code",
-    "cursor",
-    "Cursor",
-    "cursor-cli",
-    "Cursor CLI",
     "hermes",
     "Hermes",
     "kimi-code",
@@ -113,14 +109,14 @@ fn explicit_provider_links_merge_context_agent_and_effort_wrappers() {
         "kimi-code-k3-256k",
         "kimi-for-coding/k3",
         "opencode-go/kimi-k3",
-        "Cursor Kimi K3 Extra High Fast",
+        "Codex Kimi K3 Extra High Fast",
         "Kimi Code K3.256k",
         "Kimi K3 (256k) High",
         "Kimi K3 [256k]",
     ] {
         assert_eq!(
             snapshot
-                .resolve(name, Some("cursor"))
+                .resolve(name, Some("codex"))
                 .map(|model| model.id.as_str()),
             Some("moonshotai/kimi-k3"),
             "{name}"
@@ -128,7 +124,7 @@ fn explicit_provider_links_merge_context_agent_and_effort_wrappers() {
     }
     assert!(snapshot.resolve("kimi-for-coding", None).is_none());
     assert!(snapshot.is_provider_label("kimi-for-coding"));
-    assert!(snapshot.is_provider_label("Cursor"));
+    assert!(snapshot.is_provider_label("Codex"));
     assert!(snapshot.is_provider_label("xAI"));
     assert!(!snapshot.is_provider_label("kimi-for-coding/k3"));
     assert_eq!(
@@ -152,79 +148,11 @@ fn explicit_provider_links_merge_context_agent_and_effort_wrappers() {
     );
     assert!(
         snapshot
-            .resolve_with_provider("Cursor", Some("kimi-for-coding"), Some("cursor"))
+            .resolve_with_provider("Codex", Some("kimi-for-coding"), Some("codex"))
             .is_none()
     );
-    assert!(snapshot.resolve("Cursor", Some("cursor")).is_none());
+    assert!(snapshot.resolve("Codex", Some("codex")).is_none());
     assert!(snapshot.resolve("Kimi K4", None).is_none());
-}
-
-#[test]
-fn composer_speed_tiers_share_one_identity_across_catalogs_and_agents() {
-    let mut value = catalog();
-    value["models"]["cursor/composer-2.5"] = json!({"name":"Composer 2.5"});
-    value["models"]["cursor/composer-2.5-fast"] = json!({"name":"Composer 2.5 Fast"});
-    value["providers"]["relay"] = json!({"models": {
-        "composer-2.5-fast": {"base_model":"cursor/composer-2.5-fast"}
-    }});
-    let snapshot = fixture_registry(value.clone()).unwrap();
-    assert_eq!(
-        snapshot.models.len(),
-        catalog()["models"].as_object().unwrap().len() + 1
-    );
-    assert_eq!(
-        snapshot
-            .resolve("relay/composer-2.5-fast", None)
-            .unwrap()
-            .id,
-        "cursor/composer-2.5"
-    );
-    value["models"]
-        .as_object_mut()
-        .unwrap()
-        .remove("cursor/composer-2.5");
-    let fast_only = fixture_registry(value).unwrap();
-    for registry in [
-        &snapshot,
-        &fast_only,
-        &RegistrySnapshot::empty_with_wrappers(FIXTURE_AGENT_LABELS),
-    ] {
-        for agent in [None, Some("cursor"), Some("opencode"), Some("codex")] {
-            for raw in [
-                "composer-2.5",
-                "composer-2.5-fast",
-                "cursor/composer-2.5-fast",
-                "Composer 2.5 (Fast)",
-                "Cursor Composer 2.5 Fast",
-            ] {
-                for model in [
-                    registry.resolve_with_provider(raw, Some("cursor"), agent),
-                    registry.resolve_historical(raw, Some("cursor"), agent),
-                ] {
-                    let model = model.unwrap();
-                    assert_eq!(model.id, "cursor/composer-2.5", "{raw}");
-                    assert_eq!(model.display_name, "Composer 2.5", "{raw}");
-                }
-            }
-        }
-        assert_eq!(
-            registry
-                .canonical_model("cursor/composer-2.5-fast")
-                .unwrap()
-                .id,
-            "cursor/composer-2.5"
-        );
-        for raw in [
-            "composer-2.6-fast",
-            "composer-2.5-vision",
-            "unrelated/composer-2.5-fast",
-        ] {
-            assert!(
-                registry.resolve_historical(raw, None, None).is_none(),
-                "{raw}"
-            );
-        }
-    }
 }
 
 #[test]
@@ -232,7 +160,7 @@ fn actual_fast_versions_and_modalities_remain_distinct() {
     let snapshot = fixture_registry(catalog()).unwrap();
     assert_eq!(
         snapshot
-            .resolve("Cursor Grok 4.6 Extra High Fast", Some("cursor"))
+            .resolve("Codex Grok 4.6 Extra High Fast", Some("codex"))
             .unwrap()
             .id,
         "xai/grok-4.6"
@@ -420,12 +348,12 @@ fn recorded_provider_disambiguates_native_selectors_but_source_agent_does_not() 
     for raw in [
         "private-slot",
         "private-slot-high",
-        "Cursor private-slot High",
+        "Codex private-slot High",
         "relay-a/private-slot",
     ] {
         assert!(
             snapshot
-                .resolve_with_provider(raw, Some("relay-b"), Some("cursor"))
+                .resolve_with_provider(raw, Some("relay-b"), Some("codex"))
                 .is_none(),
             "{raw}"
         );
@@ -523,12 +451,12 @@ fn historical_models_keep_concrete_versions_without_following_current_routes() {
             "kimi-code-k3",
             "kimi-code-k3-256k",
             "Kimi Code K3.256k",
-            "Cursor Kimi K3 Extra High Fast",
+            "Codex Kimi K3 Extra High Fast",
             "opencode-go/kimi-k3",
         ] {
             assert_eq!(
                 snapshot
-                    .resolve_historical(raw, Some("kimi-for-coding"), Some("cursor"))
+                    .resolve_historical(raw, Some("kimi-for-coding"), Some("codex"))
                     .unwrap()
                     .id,
                 "moonshotai/kimi-k3",
@@ -570,54 +498,6 @@ fn historical_models_keep_concrete_versions_without_following_current_routes() {
             "{raw}"
         );
     }
-}
-
-#[test]
-fn cursor_thinking_and_effort_wrappers_preserve_the_actual_model_version() {
-    let snapshot = fixture_registry(json!({
-        "models": {
-            "anthropic/claude-fable-5": {"name":"Claude Fable 5"},
-            "anthropic/claude-fable-5-1": {"name":"claude-fable-5-1"},
-            "example/separate-thinking": {"name":"Separate Thinking"},
-            "example/separate": {"name":"Separate"}
-        },
-        "providers": {}
-    }))
-    .unwrap();
-    for suffix in ["max", "high"] {
-        let model = snapshot
-            .resolve(
-                &format!("claude-fable-5-1-thinking-{suffix}"),
-                Some("cursor"),
-            )
-            .unwrap();
-        assert_eq!(model.id, "anthropic/claude-fable-5-1");
-        assert_eq!(model.display_name, "Claude Fable 5.1");
-    }
-    assert_eq!(
-        snapshot
-            .resolve("claude-fable-5-thinking-max", Some("cursor"))
-            .unwrap()
-            .id,
-        "anthropic/claude-fable-5"
-    );
-    assert_eq!(
-        snapshot
-            .resolve("separate-thinking", Some("cursor"))
-            .unwrap()
-            .id,
-        "example/separate-thinking"
-    );
-    assert!(
-        snapshot
-            .resolve("claude-fable-5-1-thinking-max", Some("other-agent"))
-            .is_none()
-    );
-    assert!(
-        snapshot
-            .resolve("claude-fable-5-2-thinking-max", Some("cursor"))
-            .is_none()
-    );
 }
 
 #[test]

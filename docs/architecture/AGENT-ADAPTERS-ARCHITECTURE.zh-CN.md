@@ -23,7 +23,7 @@ flowchart TB
         direction TB
         ACP["1. ACP 协议族 (Agent Client Protocol)<br/>• OpenClaw (openclaw-acp-stdio-jsonrpc)<br/>• Copilot (copilot-acp-v1-stdio-ndjson)<br/>• Hermes (hermes-acp-stdio-jsonrpc)<br/>• Kimi Code (kimi-code-acp-v1-stdio-ndjson)"]
         RPC["2. RPC 协议族 (Stdio JSON-RPC / JSONL)<br/>• Pi (pi-rpc-stdio-jsonl)<br/>• DeepSeek Harness (deepseek-harness-sdk-stdio-jsonrpc)<br/>• Lico Agent (lico-agent-rpc-stdio-jsonl)"]
-        PTY_CLI["3. PTY / CLI 命令行方案 (CLI Stream & TTY)<br/>• Antigravity (antigravity-cli-argv-hook-v1)<br/>• Cursor (cursor-agent-cli-v1)<br/>• Claude Code (claude-code-cli-stream-json)"]
+        PTY_CLI["3. PTY / CLI 命令行方案 (CLI Stream & TTY)<br/>• Antigravity (antigravity-cli-argv-hook-v1)<br/>• Claude Code (claude-code-cli-stream-json)"]
     end
 
     subgraph PROPRIETARY["二、厂商私有 / 专属接口方案 (Proprietary / Vendor Protocols)"]
@@ -52,7 +52,6 @@ flowchart TB
 | | | `lico-agent` | `lico-agent-rpc-stdio-jsonl` | Stdio JSONL | Lico 内部原生标准智能体通道 |
 | **标准/开放协议** | **`cli` / `stream-json`** | `claude-code` | `claude-code-cli-stream-json` | Stdio Stream JSON | Anthropic Claude Code 的流式 JSON 输出 |
 | | | `antigravity` | `antigravity-cli-argv-hook-v1` | PTY 伪终端 / 进程参数 | 终端环境模拟、ANSI 捕获与命令 Hook |
-| | | `cursor` | `cursor-agent-cli-v1` | PTY 伪终端 / 进程参数 | Cursor CLI 交互式命令行包装 |
 | **厂商私有协议** | **`app-server`** | **`codex`** | `codex-app-server-stdio-jsonrpc` | Stdio JSON-RPC | **OpenAI Codex 私有 App Server 协议**，拥有专属的请求握手、上下文补全与工具审批序列 |
 | **厂商私有协议** | **`serve-http`** | **`opencode`** | `opencode-serve-http-v1` | 本地回环 HTTP + SSE | **OpenCode 私有守护进程协议**，启动本地 HTTP 监听端口，通过 REST 触发并监听专属 SSE 事件 |
 | | | **`kilo-code`** | `kilo-code-serve-http-v1` | 本地回环 HTTP + SSE | **Kilo Code 专属服务协议**，通过本地 Server 交互与流式回传 |
@@ -98,7 +97,7 @@ flowchart TB
 
 1. **禁止在 Flutter 端解析厂商原始协议**：Flutter 永远只消费 Rust 持久化后的 `ClientConversationEvent` 与 `EventPart`，不感知任何 ACP、SSE 或 App Server 细节。
 2. **禁止驱动擅自判定完成**：严禁 13 个驱动各自猜完成（如依赖 100ms 静默），完成判定必须由 L1 解析器根据协议显式信号或传输 EOF 独占裁决。
-3. **私有协议隔离演进**：Codex、Cursor、Antigravity 与 DeepSeek Harness 的私有协议变化只影响其适配器包（`crates/licoup-agent-<agent>/src/`）；内核仍持有的智能体的协议变化只影响其 `adapters/<agent>/` 目录。两者都不扩散至统一 Conversation 领域层。
+3. **私有协议隔离演进**：Codex、Antigravity 与 DeepSeek Harness 的私有协议变化只影响其适配器包（`crates/licoup-agent-<agent>/src/`）；内核仍持有的智能体的协议变化只影响其 `adapters/<agent>/` 目录。两者都不扩散至统一 Conversation 领域层。
 4. **用户终端环境等价**：LicoUp 调起的 CLI 子智能体，其可见环境必须与用户从自身 ZSH 登录终端启动同一 CLI 时完全一致——代理变量、PATH、登录态、工作目录设置均不缺失、不增加、不筛选。禁止通过全局 shell export 或 `launchctl setenv` 实现该等价；等价本身是铁律，而非注入某个子集。
 5. **禁止强制回复格式**：LicoUp 只按 Agent 原本产出的样子显示它的回复。不下发任何要求 Agent 自身文本形状的 schema、响应格式或输出契约；纯自然语言的回复，不会因为没有格式就被判成无效、空回复或弃权。宿主需要什么，都从 Agent 说了什么里得出。源码门禁强制这条：原生 Agent 回合上出现回复格式键，`client:verify:agent-native-output` 就会失败；上面各处边界声明也必须一直存在。
 
@@ -106,11 +105,11 @@ flowchart TB
 
 ## 5. 供应商无关 Subagent Mesh
 
-Codex、Cursor、Antigravity 与 Claude Code 还会以 Membership 作用域 target 身份参与
-独立的 [Subagent MCP](../protocols/subagent-mcp.zh-CN.md)，mesh 也为这四个供应商各携带
+Codex、Antigravity 与 Claude Code 还会以 Membership 作用域 target 身份参与
+独立的 [Subagent MCP](../protocols/subagent-mcp.zh-CN.md)，mesh 也为这三个供应商各携带
 一个 caller 集成。
 
-客户端为 Cursor、Antigravity 与 Claude Code 把 caller 注册写进这些 Agent 各自的用户
+客户端为 Antigravity 与 Claude Code 把 caller 注册写进这些 Agent 各自的用户
 MCP 配置，每次写入都需要 digest 绑定的一次性批准。Codex 不安装任何注册：承载 Codex
 caller 注册的 plugin 属于 Codex 自身的 marketplace，由 Codex 适配器包负责；因此
 ensure 面对 Codex 直接报告 `unsupported`，caller manager 的每个成员都拒绝，而不是替
@@ -134,17 +133,16 @@ flowchart LR
 身份与服务器自有父谱系来自已认证请求 context，绝不作为工具参数。任何 adapter
 效果前都先提交持久 active-edge claim。
 
-Codex 保持准确 App Server thread 身份与原生 developer instructions。Cursor 保持
-准确 create-chat/resume 身份、prompt acknowledgement 与 PTY 传输。Antigravity
-保持准确 Hook receipt 身份、OAuth/权限预检与 PTY 传输。Cursor、Antigravity 与
+Codex 保持准确 App Server thread 身份与原生 developer instructions。Antigravity
+保持准确 Hook receipt 身份、OAuth/权限预检与 PTY 传输。Antigravity 与
 Claude Code 的生成指令只使用一段普通、无标记、临时 wire prefix，不成为 Canonical
 Event 内容。
 
 验证分为两条相互独立的路径。upstream 先证明服务健康，再并发检查每个被覆盖供应商
 只读的
 标准 MCP 启动表面，不依赖自定义插件，不创建 Conversation、不发送 turn，也不修改
-配置。该启动识别覆盖 CLI 暴露该表面的三个 Agent：Codex 通过只在当前进程生效的
-`-c mcp_servers=…` 声明配合 `mcp list --json` 读回；Cursor 与 Antigravity 使用各自
+配置。该启动识别覆盖 CLI 暴露该表面的两个 Agent：Codex 通过只在当前进程生效的
+`-c mcp_servers=…` 声明配合 `mcp list --json` 读回；Antigravity 使用
 支持的文本 `mcp list` 表面，缺少归属明确的 entry 时报告
 `installer_configuration_required` 而不是失败。Claude Code 在这条路径上没有启动识别
 探针。downstream 默认零效果；只有显式现场执行才直接发送一次已认证 delegate，并以

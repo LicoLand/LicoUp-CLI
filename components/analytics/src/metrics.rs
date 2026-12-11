@@ -22,10 +22,33 @@
 use licoup_extension_contracts::usage::{ExactNumber, MetricValue, Temporality};
 use licoup_extension_contracts::{ApplicationFailure, is_namespaced};
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 use token_usage_detector::describe::Aggregation;
 use token_usage_detector::metrics as general;
 
 use crate::{refusal, usage_failure};
+
+static GENERAL_IDS: LazyLock<BTreeMap<&str, String>> = LazyLock::new(|| {
+    general::standard()
+        .iter()
+        .filter_map(|standard| {
+            let suffix = standard.metric.strip_prefix("metera.")?;
+            Some((standard.metric, format!("licoup.{suffix}")))
+        })
+        .collect()
+});
+
+/// The released extension ID of a C11 metric, or the specialist ID unchanged.
+pub fn canonical_metric_id(metric: &str) -> &str {
+    GENERAL_IDS.get(metric).map_or(metric, String::as_str)
+}
+
+pub(crate) fn owner_metric_id(canonical: &str) -> &str {
+    GENERAL_IDS
+        .iter()
+        .find_map(|(owner, id)| (id == canonical).then_some(*owner))
+        .unwrap_or(canonical)
+}
 
 /// One declared metric.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -76,14 +99,15 @@ impl MetricCatalog {
         Self::default()
     }
 
-    /// The catalog seeded with C11's general metrics.
+    /// The catalog seeded with one released definition per C11 general metric.
     pub fn with_general() -> Self {
         let mut catalog = Self::new();
         for standard in general::standard() {
+            let metric = canonical_metric_id(standard.metric);
             catalog.definitions.insert(
-                standard.metric.to_owned(),
+                metric.to_owned(),
                 MetricDefinition {
-                    metric: standard.metric.to_owned(),
+                    metric: metric.to_owned(),
                     unit: standard.unit.to_owned(),
                     temporality: standard.temporality,
                     aggregation: standard.aggregation,
@@ -97,7 +121,8 @@ impl MetricCatalog {
     ///
     /// A conflicting redefinition is refused: two units for one metric is how a
     /// total silently becomes meaningless.
-    pub fn define(&mut self, definition: MetricDefinition) -> Result<(), ApplicationFailure> {
+    pub fn define(&mut self, mut definition: MetricDefinition) -> Result<(), ApplicationFailure> {
+        definition.metric = canonical_metric_id(&definition.metric).to_owned();
         if !is_namespaced(&definition.metric) || definition.unit.is_empty() {
             return Err(refusal("analytics_metric_invalid").with_field("metric"));
         }
@@ -113,7 +138,7 @@ impl MetricCatalog {
     }
 
     pub fn definition(&self, metric: &str) -> Option<&MetricDefinition> {
-        self.definitions.get(metric)
+        self.definitions.get(canonical_metric_id(metric))
     }
 
     pub fn metrics(&self) -> impl Iterator<Item = &MetricDefinition> {
@@ -129,11 +154,18 @@ impl MetricCatalog {
         &mut self,
         description: &token_usage_detector::describe::SourceDescription,
     ) -> Result<(), ApplicationFailure> {
+        let mut description = description.clone();
+        for field in &mut description.fields {
+            field.metric = canonical_metric_id(&field.metric).to_owned();
+        }
+        for series in &mut description.series {
+            series.metric = canonical_metric_id(&series.metric).to_owned();
+        }
         description.validate().map_err(usage_failure)?;
-        for field in &description.fields {
+        for field in description.fields {
             self.define(MetricDefinition {
-                metric: field.metric.clone(),
-                unit: field.unit.clone(),
+                metric: field.metric,
+                unit: field.unit,
                 temporality: field.temporality,
                 aggregation: field.aggregation,
             })?;
@@ -147,7 +179,7 @@ impl MetricCatalog {
         metric: &str,
         readings: &[MetricValue],
     ) -> Result<Aggregate, ApplicationFailure> {
-        let Some(definition) = self.definitions.get(metric) else {
+        let Some(definition) = self.definition(metric) else {
             return Err(refusal("analytics_metric_undeclared").with_field("metric"));
         };
         if definition.aggregation == Aggregation::Quantile {
@@ -203,9 +235,19 @@ impl MetricCatalog {
     /// Two refusals live here: a metric that already contains another (a total
     /// and its cached subset), and two summable metrics in different units.
     pub fn additive_check(&self, metrics: &[&str]) -> Result<(), ApplicationFailure> {
-        for (index, metric) in metrics.iter().enumerate() {
-            for other in &metrics[index + 1..] {
-                if general::includes(metric, other) || general::includes(other, metric) {
+        let ids: Vec<_> = metrics
+            .iter()
+            .map(|&name| {
+                let canonical = canonical_metric_id(name);
+                (name, canonical, owner_metric_id(canonical))
+            })
+            .collect();
+        for (index, &(metric, left, left_owner)) in ids.iter().enumerate() {
+            for &(other, right, right_owner) in &ids[index + 1..] {
+                if left == right
+                    || general::includes(left_owner, right_owner)
+                    || general::includes(right_owner, left_owner)
+                {
                     return Err(refusal("analytics_double_count_series")
                         .with_field("series")
                         .with_presentation_arg("contains", metric)
@@ -214,8 +256,8 @@ impl MetricCatalog {
             }
         }
         let mut unit: Option<&str> = None;
-        for metric in metrics {
-            let Some(definition) = self.definitions.get(*metric) else {
+        for (_, metric, _) in ids {
+            let Some(definition) = self.definitions.get(metric) else {
                 return Err(refusal("analytics_metric_undeclared").with_field("metric"));
             };
             if !definition.aggregation.is_summable() {
@@ -373,10 +415,67 @@ mod tests {
     }
 
     #[test]
+    fn aliases_share_a_definition_and_never_form_an_additive_pair() {
+        use token_usage_detector::describe::{MetricField, SeriesDeclaration, SourceDescription};
+        let mut catalog = MetricCatalog::with_general();
+        assert_eq!(catalog.metrics().count(), general::standard().len());
+        for standard in general::standard() {
+            let projected = catalog.definition(standard.metric).unwrap();
+            assert!(projected.metric.starts_with("licoup."));
+            assert_eq!(catalog.definition(&projected.metric), Some(projected));
+        }
+        for pair in [
+            ["metera.tokens.input", "licoup.tokens.input"],
+            ["licoup.tokens.input", "licoup.tokens.input"],
+            ["licoup.tokens.cached-input", "metera.tokens.total"],
+        ] {
+            let failure = catalog
+                .additive_check(&pair)
+                .expect_err("overlapping metrics");
+            assert_eq!(failure.code, "analytics_double_count_series");
+            assert_eq!(failure.field.as_deref(), Some("series"));
+            assert_eq!(failure.presentation_args.get("contains"), Some(pair[0]));
+            assert_eq!(failure.presentation_args.get("contained"), Some(pair[1]));
+        }
+        let description = SourceDescription::new(
+            vec![MetricField::new(
+                general::TOKENS_INPUT,
+                "tokens",
+                Temporality::Delta,
+                Aggregation::Sum,
+            )],
+            vec![SeriesDeclaration::new(
+                "licoup.tokens.input",
+                "Input",
+                "tokens",
+            )],
+        );
+        catalog.declare_source(&description).expect("one metric");
+        assert_eq!(catalog.metrics().count(), general::standard().len());
+        assert_eq!(
+            catalog.aggregate("metera.tokens.input", &[reading("7", "tokens")]),
+            catalog.aggregate("licoup.tokens.input", &[reading("7", "tokens")])
+        );
+        assert_eq!(
+            canonical_metric_id("metera.example/items"),
+            "metera.example/items"
+        );
+        assert_eq!(
+            canonical_metric_id("example.specialist/items"),
+            "example.specialist/items"
+        );
+    }
+
+    #[test]
     fn a_total_is_never_added_to_its_own_subset() {
         assert!(
             catalog()
                 .additive_check(&[general::TOKENS_TOTAL, general::TOKENS_CACHED_INPUT])
+                .is_err()
+        );
+        assert!(
+            catalog()
+                .additive_check(&["licoup.tokens.total", "licoup.tokens.cached-input"])
                 .is_err()
         );
         assert!(

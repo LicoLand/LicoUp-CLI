@@ -1,4 +1,4 @@
-use super::binaries::{cursor_binary_supports_acp, find_target_binary_with_source};
+use super::binaries::find_target_binary_with_source;
 use super::catalog::{
     TargetCandidate, TargetDef, adapter_capabilities_for, candidate_runtime_is_available,
 };
@@ -84,28 +84,13 @@ fn scan_target_with_manual_projection(
             }
         });
     let manual_binary = manual.and_then(|item| item.binary_path.clone());
-    let located_binary = manual_binary
-        .filter(|path| {
-            if def.id != "cursor" {
-                return true;
-            }
-            // Accept a manual cursor-agent binding even when the short probe
-            // fails; reject only the IDE `cursor` shim without Agent CLI help.
-            let file_name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            file_name.starts_with("cursor-agent") || cursor_binary_supports_acp(port, path, params)
-        })
-        .map(|path| (path, "manual"))
-        .or_else(|| {
-            if isolate_automatic_sources {
-                None
-            } else {
-                find_target_binary_with_source(def, params)
-            }
-        });
+    let located_binary = manual_binary.map(|path| (path, "manual")).or_else(|| {
+        if isolate_automatic_sources {
+            None
+        } else {
+            find_target_binary_with_source(def, params)
+        }
+    });
     let binary_path = located_binary.as_ref().map(|(path, _)| path.clone());
     let binary_source = located_binary.as_ref().map(|(_, source)| *source);
     let detection_path = (!isolate_automatic_sources)
@@ -444,7 +429,6 @@ pub(super) fn model_catalog_params(
         "antigravity" => "antigravityCliPath",
         "claude-code" => "claudeCliPath",
         "codex" => "codexCliPath",
-        "cursor" => "cursorCliPath",
         "deepseek-harness" => "deepseekHarnessCliPath",
         "kilo-code" => "kiloCliPath",
         "opencode" => "opencodeCliPath",

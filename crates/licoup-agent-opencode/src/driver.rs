@@ -19,6 +19,7 @@
 //! reports that it could not ask rather than performing the effect itself.
 
 mod continuity;
+pub(crate) use continuity::loaded_session_id;
 mod control;
 mod probe;
 mod serve_transport;

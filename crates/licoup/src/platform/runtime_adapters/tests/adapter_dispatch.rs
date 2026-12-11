@@ -431,7 +431,7 @@ fn adapter_aliases_resolve_to_canonical_ids() {
     );
     assert_eq!(
         adapter_for_agent("cursor-agent").map(RuntimeAdapter::id),
-        Some("cursor")
+        None
     );
 }
 
@@ -506,7 +506,7 @@ fn invalid_explicit_runtime_bounds_are_rejected_instead_of_clamped() {
 fn a_local_turn_republishes_only_the_resolved_workspace() {
     let resolved = params_with_workspace(
         &json!({
-            "agent": "cursor",
+            "agent": "claude-code",
             "text": "hello",
             "cwd": "/fixture-root/resident",
             "workingDirectory": "/fixture-root/resident"

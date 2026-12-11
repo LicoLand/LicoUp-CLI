@@ -219,7 +219,7 @@ mod tests {
         );
         assert_eq!(
             resolve_dispatch_timeout(&json!({
-                "agent": "cursor",
+                "agent": "pi",
                 "dispatchTimeoutPolicy": policy,
             }))
             .unwrap(),
@@ -259,7 +259,7 @@ mod tests {
         let stored = store(&DispatchTimeoutPolicy {
             default_timeout_ms: 45_000,
             agents: BTreeMap::from([(
-                "cursor".to_owned(),
+                "claude-code".to_owned(),
                 AgentTimeoutPolicy {
                     timeout_ms: Some(20_000),
                     tasks: BTreeMap::from([("retrieval".to_owned(), 12_000)]),
@@ -269,7 +269,8 @@ mod tests {
         .unwrap();
         assert_eq!(stored.default_timeout_ms, 45_000);
         assert_eq!(
-            resolve_dispatch_timeout(&json!({"agent": "cursor", "task": "retrieval"})).unwrap(),
+            resolve_dispatch_timeout(&json!({"agent": "claude-code", "task": "retrieval"}))
+                .unwrap(),
             12_000
         );
         store(&DispatchTimeoutPolicy {
@@ -278,7 +279,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(
-            resolve_dispatch_timeout(&json!({"agent": "cursor"})).unwrap(),
+            resolve_dispatch_timeout(&json!({"agent": "claude-code"})).unwrap(),
             30_000
         );
         set_portable_data_dir_override(previous);

@@ -1,11 +1,11 @@
 mod acop_native_stores;
 mod catalog;
-mod cursor_openagent;
 mod generic;
 mod message_projection;
 mod query;
 mod session_merge;
 mod session_metadata;
+mod sqlite_sessions;
 mod test_support;
 
 #[test]

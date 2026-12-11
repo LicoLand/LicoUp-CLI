@@ -553,8 +553,6 @@ fn coding_model_key(model_id: &str) -> &str {
         "gemini-3.6-flash" => "gemini-3-6-flash",
         "gemini-3.1-pro" => "gemini-3-1-pro",
         "muse-spark-1.1" => "muse-spark-1-1",
-        "composer-2.5" => "composer-2-5",
-        "composer-2.5-fast" => "composer-2-5-fast",
         "claude-fable-5" => "fable-5",
         "claude-opus-5" => "opus-5",
         "claude-opus-4-8" | "claude-opus-4.8" => "opus-4-8",
@@ -572,7 +570,6 @@ fn coding_model_key(model_id: &str) -> &str {
 
 pub fn coding_harness_id(agent_id: &str) -> &str {
     match agent_id {
-        "cursor" => "cursor-cli",
         "kimi-code" => "kimi-code-cli",
         "antigravity" => "gemini-cli",
         value => value,
@@ -770,23 +767,6 @@ mod tests {
             agent_model_intelligence("codex", "gpt-5-6-luna", "medium"),
             Some(codex_variant.index_score)
         );
-        let cursor_variant = catalog
-            .coding_variants()
-            .iter()
-            .find(|variant| {
-                variant.harness == "cursor-cli"
-                    && variant.model == "composer-2-5"
-                    && variant.reasoning_effort == "none"
-            })
-            .unwrap();
-        assert_eq!(
-            agent_model_intelligence("cursor", "composer-2-5", "none"),
-            Some(cursor_variant.index_score)
-        );
-        assert_eq!(
-            agent_model_intelligence("cursor-cli", "composer-2.5", "none"),
-            Some(cursor_variant.index_score)
-        );
         assert_eq!(
             agent_model_intelligence("codex", "gpt-5-6-luna", "non-reasoning"),
             agent_model_intelligence("codex", "gpt-5-6-luna", "none")
@@ -921,8 +901,8 @@ mod tests {
                 .unwrap()
                 .contains(&json!(TASK_FRONTEND))
         );
-        let harness = project_harness_catalog("cursor", 4);
-        assert_eq!(harness["agentId"], "cursor");
+        let harness = project_harness_catalog("codex", 4);
+        assert_eq!(harness["agentId"], "codex");
         assert!(!harness["models"].as_array().unwrap().is_empty());
         assert!(
             harness["models"]

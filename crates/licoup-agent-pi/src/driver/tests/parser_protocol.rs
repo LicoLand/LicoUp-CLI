@@ -162,3 +162,25 @@ fn switched_state_must_confirm_requested_identity() {
         ProtocolEffect::Fail(failure) if failure.code == "pi_session_identity_mismatch"
     ));
 }
+
+#[test]
+fn resume_requires_positive_switch_confirmation() {
+    for (success, data) in [
+        (false, json!({"cancelled":false})),
+        (true, json!({})),
+        (true, json!({"cancelled":true})),
+    ] {
+        let config = resume_config(
+            "continue",
+            "expected-session",
+            absolute_test_cwd().join("session.jsonl"),
+        );
+        let mut protocol = PiProtocol::new(config);
+        let _ = protocol.initial_request();
+        let switch = protocol.handle_message(
+            json!({"type":"response","command":"switch_session","success":success,"data":data}),
+        );
+        assert!(matches!(switch.as_slice(), [ProtocolEffect::Fail(_)]));
+        assert!(protocol.handle_message(json!({"type":"response","command":"get_state","success":true,"data":{"sessionId":"expected-session"}})).is_empty());
+    }
+}

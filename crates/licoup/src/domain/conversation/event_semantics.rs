@@ -95,13 +95,8 @@ pub fn evidence_kind_from_source(source_kind: &str) -> &'static str {
         | "codex-archived-session-store"
         | "kimi-code-session-store"
         | "pi-session-store" => "jsonl",
-        "json" | "claude-global-state" | "cursor-cli-chats" => "json",
-        "sqlite"
-        | "sqlite-row"
-        | "db"
-        | "codex-session-index"
-        | "cursor-workspace-storage"
-        | "cursor-global-storage" => "sqlite-row",
+        "json" | "claude-global-state" => "json",
+        "sqlite" | "sqlite-row" | "db" | "codex-session-index" => "sqlite-row",
         "md" | "markdown" | "codex-memory" | "codex-rollout-summary" => "markdown",
         "txt" | "text" => "text",
         _ => "unknown",

@@ -26,16 +26,26 @@ use serde_json::{Value, json};
 /// An adapter id this package does not carry is refused rather than defaulted,
 /// so a fixture can never pass against a parser that was never constructed.
 pub fn replay_arm(adapter_id: &str) -> Result<Box<dyn FrameReplay>, String> {
+    replay_arm_for_scenario(adapter_id, "normal-turn")
+}
+
+pub fn replay_arm_for_scenario(
+    adapter_id: &str,
+    scenario: &str,
+) -> Result<Box<dyn FrameReplay>, String> {
     if adapter_id != ADAPTER_ID {
         return Err(format!(
             "no replayable parser is registered for adapter {adapter_id}"
         ));
     }
-    Ok(Box::new(Replay::new()))
+    let mut arm = Replay::new();
+    arm.resume = (scenario == "native-resume").then_some("expected-open-native");
+    Ok(Box::new(arm))
 }
 
 struct Replay {
     parser: ServeEventParser,
+    resume: Option<&'static str>,
 }
 
 impl Replay {
@@ -45,6 +55,7 @@ impl Replay {
         // frame is fed, so the initial unbound binding is never observed.
         Self {
             parser: ServeEventParser::new(""),
+            resume: None,
         }
     }
 }
@@ -52,9 +63,14 @@ impl Replay {
 impl FrameReplay for Replay {
     fn feed(&mut self, frame: &RecordedFrame) -> Result<Vec<Value>, String> {
         let document = serde_json::from_str::<Value>(&frame.payload);
-        if let Ok(value) = &document
-            && let Some(identity) = parser::session_id(value)
+        let identity = document.as_ref().ok().and_then(parser::session_id);
+        if let Some(expected) = self.resume
+            && (frame.index == 0 || identity.is_some())
+            && let Err(failure) = crate::driver::loaded_session_id(identity, expected)
         {
+            return Ok(vec![json!({"error": failure.code, "stage": failure.stage})]);
+        }
+        if let Some(identity) = identity {
             // The driver binds the stream parser to the identity carried by the
             // session endpoint's own document.
             self.parser = ServeEventParser::new(identity);

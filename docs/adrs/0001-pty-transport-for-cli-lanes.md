@@ -1,5 +1,7 @@
 # ADR-0001: PTY transport for the Antigravity and Cursor CLI lanes
 
+> Historical scope: the Cursor integration described here was retired in LicoUp CLI 0.4.0.
+
 Status: implemented and verified (2026-08-07) · Authority: this record links to code and the driver registry, which own the current facts
 
 ## Context

@@ -21,3 +21,11 @@ pub fn replay_for(
 ) -> Result<Box<dyn FrameReplay>, String> {
     set.replay_for(adapter_id)
 }
+
+pub fn replay_for_scenario(
+    set: &AdapterParserSet,
+    adapter_id: &str,
+    scenario: &str,
+) -> Result<Box<dyn FrameReplay>, String> {
+    set.replay_for_scenario(adapter_id, scenario)
+}

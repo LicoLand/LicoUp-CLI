@@ -95,8 +95,6 @@ pub enum PackageRegistrationOwner {
     LoginItem,
     #[serde(rename = "claude-code-mcp")]
     ClaudeCodeMcp,
-    #[serde(rename = "cursor-mcp")]
-    CursorMcp,
     #[serde(rename = "antigravity-mcp")]
     AntigravityMcp,
     #[serde(rename = "codex-mcp")]

@@ -186,66 +186,6 @@
       }
     },
     {
-      "agentId": "cursor",
-      "driverId": "cursor-cli",
-      "runtimeProtocol": "cursor-agent-cli-v1",
-      "harnessVersion": "dispatch-lane-unified-1",
-      "runtimeVersionClass": "verified-cursor-cli-gate",
-      "runtimeVersionDigest": "sha256:eed61c5224668c9236334c4c68936a16aecc37374b592f59e31eb50433817831",
-      "capabilitySnapshotDigest": "sha256:55b08afea3464a42294e0196e3eb80b4d28a4b2cb2ee7eb2184ba39dcf6c4350",
-      "adapterManifestDigest": "sha256:e765c100dbbe7e8c237365c8a4079fa24d7adaad04393eb517ffe0ada983d8d7",
-      "releaseArtifactDigest": "sha256:e0ce975b137ef565604d82ffbafb3575489e55d717808e0f2346cfba23124d2c",
-      "releaseSidecarDigest": "sha256:9a1f6b59820c8523102a3b9da50c5458877f9be4c5d2739424122e01b2b89e81",
-      "productContinuityBindingDigest": "sha256:e138273c10641dd232f4f977b0aa07569b9837fdf9127ca4016b092c0745f6d0",
-      "runtimeSourceClass": "discovered-binary",
-      "registryDigest": "sha256:577f55a64820aacdceb85f778547de7026f786f0a5e912fab0f66579db7850ae",
-      "driverInventoryDigest": "sha256:133f0299057897f0782df01a8aaec348e142efd0d421dd6d25b80b080f315067",
-      "evidenceDigest": "sha256:7eda4750e31e7904550cd0e079ea1a8209e3a288bc03c64391ce00613ba43a54",
-      "officialNativeLane": true,
-      "consecutivePasses": 3,
-      "conversationGatePassed": true,
-      "cleanupPassed": true,
-      "privacyPassed": true,
-      "coreChecks": {
-        "P-01": "pass",
-        "P-02": "pass",
-        "P-03": "pass",
-        "P-04": "pass",
-        "P-05": "pass",
-        "P-06": "pass",
-        "P-07": "pass",
-        "P-08": "pass",
-        "P-09": "pass",
-        "P-10": "pass"
-      },
-      "conditionalChecks": {
-        "C-01": {
-          "nativeSupport": "supported",
-          "result": "pass"
-        },
-        "C-02": {
-          "nativeSupport": "supported",
-          "result": "pass"
-        },
-        "C-03": {
-          "nativeSupport": "unsupported",
-          "result": "unsupported-by-native"
-        },
-        "C-04": {
-          "nativeSupport": "unsupported",
-          "result": "unsupported-by-native"
-        },
-        "C-05": {
-          "nativeSupport": "unsupported",
-          "result": "unsupported-by-native"
-        },
-        "C-06": {
-          "nativeSupport": "unsupported",
-          "result": "unsupported-by-native"
-        }
-      }
-    },
-    {
       "agentId": "kimi-code",
       "driverId": "kimi-code-acp",
       "runtimeProtocol": "kimi-code-acp-v1-stdio-ndjson",

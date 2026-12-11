@@ -244,17 +244,6 @@ pub(super) fn system_time(time: SystemTime) -> String {
         .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string())
 }
 
-pub(super) fn epoch_value_to_rfc3339(value: &Value) -> Option<String> {
-    value
-        .as_i64()
-        .or_else(|| {
-            value
-                .as_str()
-                .and_then(|text| text.trim().parse::<i64>().ok())
-        })
-        .and_then(epoch_number_to_rfc3339)
-}
-
 pub(super) fn epoch_number_to_rfc3339(value: i64) -> Option<String> {
     if value <= 0 {
         return None;

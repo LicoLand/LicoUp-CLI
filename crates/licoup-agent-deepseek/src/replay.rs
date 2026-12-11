@@ -7,7 +7,7 @@
 //! indexes into a decoded frame.
 //!
 //! A transcript records the agent's side of the session, so the turn's identity
-//! is bound from the frames themselves: the native session is the
+//! is prebound on resume. For a fresh launch, the native session is the
 //! `params.sessionId` the session notifications carry, and the request id is
 //! the one the prompt response admits the turn under. The driver owns both
 //! before it constructs the parser — it wrote the prompt and holds the session
@@ -36,12 +36,19 @@ const FIRST_TURN_REQUEST_ID: &str = "prompt-1";
 /// An adapter this package does not carry is refused rather than defaulted, so a
 /// fixture can never pass against a parser that was never constructed.
 pub fn replay_arm(adapter_id: &str) -> Result<Box<dyn FrameReplay>, String> {
+    replay_arm_for_scenario(adapter_id, "normal-turn")
+}
+
+pub fn replay_arm_for_scenario(
+    adapter_id: &str,
+    scenario: &str,
+) -> Result<Box<dyn FrameReplay>, String> {
     if adapter_id != ADAPTER_ID {
         return Err(format!(
             "no replayable parser is registered for adapter {adapter_id}"
         ));
     }
-    Ok(Box::new(Replay::new()?))
+    Ok(Box::new(Replay::new(scenario == "native-resume")?))
 }
 
 struct Replay {
@@ -57,11 +64,11 @@ struct Replay {
 }
 
 impl Replay {
-    fn new() -> Result<Self, String> {
+    fn new(resuming: bool) -> Result<Self, String> {
         Ok(Self {
             parser: FrameParser,
             request_id: None,
-            session_id: None,
+            session_id: resuming.then(|| "resumed-session-1".to_owned()),
             pending: Vec::new(),
             turn: None,
         })
@@ -96,10 +103,11 @@ impl Replay {
             {
                 self.request_id = Some(request_id.to_owned());
             }
-            if let Some(session_id) = value
-                .pointer("/params/sessionId")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
+            if self.session_id.is_none()
+                && let Some(session_id) = value
+                    .pointer("/params/sessionId")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
             {
                 self.session_id = Some(session_id.to_owned());
             }

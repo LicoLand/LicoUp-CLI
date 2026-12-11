@@ -25,10 +25,6 @@ use serde_json::{Value, json};
 
 use crate::dialect;
 
-/// The exact-resume request configuration. `SessionProtocol` fixes its
-/// configuration for the whole transcript, and the recorded transcripts open the
-/// conversation the client already knew, so the arm replays the driver's
-/// exact-resume configuration: `session/load` carrying `REQUESTED_SESSION_ID`.
 const REQUESTED_SESSION_ID: &str = "native-session";
 const PROMPT: &str = "<REDACTED_CONTENT>";
 const CWD: &str = "/workspace/synthetic-project";
@@ -41,12 +37,24 @@ const TURN_ID: &str = "synthetic-turn";
 /// An adapter id this package does not carry is refused rather than defaulted,
 /// so a transcript can never pass against a parser that was never constructed.
 pub fn replay_arm(adapter_id: &str) -> Result<Box<dyn FrameReplay>, String> {
+    replay_arm_for_scenario(adapter_id, "normal-turn")
+}
+
+pub fn replay_arm_for_scenario(
+    adapter_id: &str,
+    scenario: &str,
+) -> Result<Box<dyn FrameReplay>, String> {
     if adapter_id != crate::registration::ADAPTER_ID {
         return Err(format!(
             "no replayable parser is registered for adapter {adapter_id}"
         ));
     }
-    Ok(Box::new(Replay::new()))
+    // The failure, interruption and cancellation captures also opened an existing session.
+    let resuming = matches!(
+        scenario,
+        "native-resume" | "agent-error" | "streaming-interruption" | "user-cancel"
+    );
+    Ok(Box::new(Replay::new(resuming)))
 }
 
 struct Replay {
@@ -54,12 +62,13 @@ struct Replay {
 }
 
 impl Replay {
-    fn new() -> Self {
+    fn new(resuming: bool) -> Self {
         Self {
             protocol: SessionProtocol::with_dialect(
                 ProtocolConfig {
                     prompt: PROMPT.to_owned(),
-                    requested_session_id: REQUESTED_SESSION_ID.to_owned(),
+                    requested_session_id: if resuming { REQUESTED_SESSION_ID } else { "" }
+                        .to_owned(),
                     cwd: CWD.to_owned(),
                     model: None,
                     turn_id: TURN_ID.to_owned(),

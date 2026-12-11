@@ -1,44 +1,30 @@
 //! Delegated-task transcripts stored beside their conversation.
 //!
-//! Cursor and Claude Code both write one directory per conversation and put each
+//! Claude Code writes one directory per conversation and puts each
 //! delegated task in a `subagents/` directory inside it:
 //!
 //! ```text
-//! ~/.cursor/projects/<mangled-project>/agent-transcripts/
-//!   <conversationId>/
-//!     <conversationId>.jsonl          the conversation
-//!     subagents/<taskId>.jsonl        one delegated task each
-//!
 //! ~/.claude/projects/<mangled-project>/
 //!   <sessionId>.jsonl                 the conversation
 //!   <sessionId>/subagents/agent-<taskId>.jsonl
 //! ```
 //!
-//! In both stores a task transcript reports the *conversation's* identity rather
-//! than its own: Cursor records carry no session field at all, so the generic
-//! JSONL reader falls back to the first UUID directory component above the file,
-//! and Claude Code records carry `sessionId`, which is the conversation. Left
-//! alone, a conversation and each of its tasks share one identity, so nothing can
+//! Without layout evidence, a conversation and each of its tasks share one identity, so nothing can
 //! relate them and every task surfaces as its own conversation. This module is
 //! the single place that reads the layout, so the catalog and the parsers agree
 //! on identity and lineage.
 
-use std::fs;
-use std::path::Path;
+use std::{fs, path::Path};
+
+const MAX_TASK_METADATA_BYTES: u64 = 64 * 1024;
 
 use serde_json::{Value, json};
 
-use super::project_workspace::bounded_project_workspace;
-
 /// Directory holding one conversation's delegated task transcripts.
 pub(crate) const DELEGATED_TASKS_DIRECTORY: &str = "subagents";
-/// Cursor CLI project trees nest conversations one level deeper than Claude Code.
-pub(crate) const CURSOR_TRANSCRIPTS_DIRECTORY: &str = "agent-transcripts";
 const MAX_DELEGATED_TITLE_CHARS: usize = 80;
 /// Shortest line accepted as a task label before falling back to a shorter one.
 const MIN_DELEGATED_TITLE_CHARS: usize = 24;
-const WORKSPACE_TRUST_FILE: &str = ".workspace-trusted";
-const MAX_WORKSPACE_TRUST_BYTES: u64 = 64 * 1024;
 
 /// Conversation this transcript belongs to. A delegated task transcript reports
 /// the conversation that spawned it, not its own task id.
@@ -46,18 +32,7 @@ pub(crate) fn transcript_conversation_id(path: &Path) -> Option<String> {
     if let Some(owner) = delegated_conversation_directory(path) {
         return directory_name(owner).map(str::to_string);
     }
-    let owner = path.parent()?;
-    if directory_name(owner) == Some(CURSOR_TRANSCRIPTS_DIRECTORY) {
-        // A Cursor transcript written directly under `agent-transcripts/` carries
-        // its identity in the file name.
-        return file_stem(path);
-    }
-    // Cursor nests one directory per conversation; Claude Code writes the
-    // transcript straight into the project directory.
-    directory_name(owner)
-        .filter(|name| Some(*name) == file_stem(path).as_deref())
-        .map(str::to_string)
-        .or_else(|| file_stem(path))
+    file_stem(path)
 }
 
 /// Whether this transcript is a delegated task of its conversation.
@@ -105,34 +80,6 @@ pub(crate) fn delegated_file_is_transcript(path: &Path) -> bool {
         return false;
     };
     stem != "journal" && !stem.ends_with(".meta")
-}
-
-/// Project directory of the Cursor CLI project tree holding this transcript.
-///
-/// The project root is the directory that owns `agent-transcripts/`, and it is
-/// the only place whose `.workspace-trusted` describes this conversation. A
-/// marker further up belongs to a different trust decision — Cursor writes
-/// `~/.cursor/projects/.workspace-trusted` with `workspacePath: "/"` — so
-/// walking past the project root would hand every conversation the filesystem
-/// root.
-pub(crate) fn cursor_transcript_project_workspace(path: &Path) -> Option<String> {
-    let project = path
-        .ancestors()
-        .find(|ancestor| directory_name(ancestor) == Some(CURSOR_TRANSCRIPTS_DIRECTORY))?
-        .parent()?;
-    let trusted = project.join(WORKSPACE_TRUST_FILE);
-    if !trusted.is_file() {
-        return None;
-    }
-    if fs::metadata(&trusted)
-        .ok()
-        .is_some_and(|metadata| metadata.len() > MAX_WORKSPACE_TRUST_BYTES)
-    {
-        return None;
-    }
-    let raw = fs::read_to_string(&trusted).ok()?;
-    let value = serde_json::from_str::<Value>(&raw).ok()?;
-    bounded_project_workspace(value.get("workspacePath").and_then(Value::as_str)?)
 }
 
 /// Identity the generic reader could not derive from the records.
@@ -209,7 +156,7 @@ fn delegated_task_metadata(path: &Path) -> Option<DelegatedTaskMetadata> {
     }
     if fs::metadata(&meta)
         .ok()
-        .is_some_and(|metadata| metadata.len() > MAX_WORKSPACE_TRUST_BYTES)
+        .is_some_and(|metadata| metadata.len() > MAX_TASK_METADATA_BYTES)
     {
         return None;
     }
@@ -314,17 +261,13 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    fn cursor_conversation_transcript() -> PathBuf {
+    fn conversation_transcript() -> PathBuf {
         PathBuf::from("/store/projects/project-alpha")
-            .join(CURSOR_TRANSCRIPTS_DIRECTORY)
-            .join("11111111-1111-4111-8111-111111111111")
             .join("11111111-1111-4111-8111-111111111111.jsonl")
     }
 
-    fn cursor_delegated_transcript() -> PathBuf {
-        PathBuf::from("/store/projects/project-alpha")
-            .join(CURSOR_TRANSCRIPTS_DIRECTORY)
-            .join("11111111-1111-4111-8111-111111111111")
+    fn delegated_transcript() -> PathBuf {
+        PathBuf::from("/store/projects/project-alpha/11111111-1111-4111-8111-111111111111")
             .join(DELEGATED_TASKS_DIRECTORY)
             .join("22222222-2222-4222-8222-222222222222.jsonl")
     }
@@ -338,7 +281,7 @@ mod tests {
 
     #[test]
     fn a_conversation_transcript_has_no_delegated_lineage() {
-        let path = cursor_conversation_transcript();
+        let path = conversation_transcript();
         assert!(!transcript_is_delegated(&path));
         assert_eq!(delegated_transcript_lineage(&path), None);
         assert_eq!(
@@ -349,7 +292,7 @@ mod tests {
 
     #[test]
     fn a_delegated_transcript_reports_its_own_identity_and_its_conversation() {
-        let path = cursor_delegated_transcript();
+        let path = delegated_transcript();
         assert!(transcript_is_delegated(&path));
         assert_eq!(
             delegated_transcript_lineage(&path),
@@ -390,7 +333,7 @@ mod tests {
                 {"role": "agent", "text": "done"}
             ]
         });
-        mark_delegated_transcript_session(&mut session, &cursor_delegated_transcript());
+        mark_delegated_transcript_session(&mut session, &delegated_transcript());
         assert_eq!(
             session.get("nativeSessionId").and_then(Value::as_str),
             Some("22222222-2222-4222-8222-222222222222")

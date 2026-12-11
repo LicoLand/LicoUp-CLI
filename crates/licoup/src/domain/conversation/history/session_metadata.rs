@@ -477,7 +477,7 @@ pub(super) fn looks_like_generated_identity(value: &str) -> bool {
 pub(super) fn source_client_for_session(
     adapter: HistoryAdapter,
     path: &Path,
-    source_kind: &str,
+    _source_kind: &str,
     messages: &[Value],
 ) -> String {
     let evidence = source_evidence_text(path, messages);
@@ -492,11 +492,6 @@ pub(super) fn source_client_for_session(
         || evidence.contains("/kilo/")
     {
         return "kilo-code".to_string();
-    }
-    if adapter == HistoryAdapter::Cursor
-        && matches!(source_kind, "cursor-cli-chats" | "cursor-cli-projects")
-    {
-        return "cursor-agent".to_string();
     }
     adapter.id().to_string()
 }
@@ -524,11 +519,6 @@ pub(super) fn host_app_for_path(adapter: HistoryAdapter, path: &Path) -> String 
     {
         return "vscode".to_string();
     }
-    if path_text.contains("/library/application support/cursor/")
-        || path_text.contains("/.config/cursor/")
-    {
-        return "cursor".to_string();
-    }
     if path_text.contains("antigravity ide") || path_text.contains("/.gemini/antigravity") {
         return "antigravity".to_string();
     }
@@ -551,8 +541,6 @@ pub(super) fn source_client_label(source_client: &str) -> &'static str {
         "code" => "VS Code",
         "codex" => "Codex CLI",
         "copilot" => "GitHub Copilot",
-        "cursor" => "Cursor",
-        "cursor-agent" => "Cursor Agent CLI",
         "hermes" => "Hermes Agent",
         "kilo-code" => "Kilo Code",
         "kimi-code" => "Kimi Code",
@@ -570,7 +558,6 @@ pub(super) fn host_app_label(host_app: &str) -> &'static str {
         "code" | "vscode" => "VS Code",
         "codex" => "Codex",
         "copilot" => "GitHub Copilot",
-        "cursor" => "Cursor",
         "hermes" => "Hermes Agent",
         "kilo-code" => "Kilo Code",
         "kimi-code" => "Kimi Code",
@@ -591,8 +578,6 @@ pub(super) fn source_client_display(source_client: &str) -> &'static str {
         "opencode" => "opencode",
         "antigravity" => "antigravity",
         "codex" => "codex cli",
-        "cursor" => "cursor",
-        "cursor-agent" => "cursor agent cli",
         "hermes" => "hermes",
         "kimi-code" => "kimi code",
         "pi" => "pi",
@@ -610,7 +595,6 @@ pub(super) fn host_app_display(host_app: &str) -> &'static str {
         "antigravity" => "antigravity",
         "codex" => "codex",
         "copilot" => "copilot",
-        "cursor" => "cursor",
         "hermes" => "hermes",
         "kimi-code" => "kimi code",
         "pi" => "pi",

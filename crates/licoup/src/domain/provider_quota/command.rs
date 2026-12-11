@@ -8,7 +8,7 @@ use super::persistence::{
     RetainedProviderState, client_state_store, load_retained, persist_provider,
 };
 use super::scheduler::{self, RefreshGate};
-use super::{antigravity, codex, cursor, kimi_code, redaction};
+use super::{antigravity, codex, kimi_code, redaction};
 use crate::domain::conversation::parameters::text_param;
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -25,12 +25,6 @@ pub(super) trait QuotaSource: Send + Sync {
 }
 
 impl QuotaSource for codex::CodexSource {
-    fn fetch(&self, now: OffsetDateTime) -> Result<ProviderQuotaSnapshot, QuotaFetchError> {
-        self.fetch_snapshot(now)
-    }
-}
-
-impl QuotaSource for cursor::CursorSource {
     fn fetch(&self, now: OffsetDateTime) -> Result<ProviderQuotaSnapshot, QuotaFetchError> {
         self.fetch_snapshot(now)
     }
@@ -55,10 +49,6 @@ fn production_sources(params: &Value) -> SourceRegistry {
     sources.insert(
         QuotaProvider::Codex,
         Box::new(codex::CodexSource::production(params)) as Box<dyn QuotaSource>,
-    );
-    sources.insert(
-        QuotaProvider::Cursor,
-        Box::new(cursor::CursorSource::production(params)) as Box<dyn QuotaSource>,
     );
     sources.insert(
         QuotaProvider::Antigravity,

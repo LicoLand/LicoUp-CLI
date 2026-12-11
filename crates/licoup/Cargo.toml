@@ -55,10 +55,6 @@ licoup-agent-pi.workspace = true
 # registration and its ports while the extension host's binary route is
 # completed by the agent-execution port.
 licoup-agent-antigravity.workspace = true
-# The Cursor adapter package. Composition names it for its parser
-# registration while the extension host's binary route is completed by the
-# agent-execution port the package declares.
-licoup-agent-cursor.workspace = true
 # The DeepSeek Harness adapter package. Composition names it for its parser
 # registration, its replay arm and the session-log reader that replaced the
 # Node worker, while the extension host's binary route is completed by the
@@ -74,7 +70,6 @@ acop-antigravity = { workspace = true }
 acop-claude = { workspace = true }
 acop-codex = { workspace = true }
 acop-copilot = { workspace = true }
-acop-cursor = { workspace = true }
 acop-devin = { workspace = true }
 acop-dsh = { workspace = true }
 acop-factory = { workspace = true }

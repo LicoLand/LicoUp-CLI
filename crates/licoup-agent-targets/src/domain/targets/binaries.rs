@@ -1,9 +1,6 @@
 use super::catalog::TargetDef;
-use super::parameters::{discovered_agent_execution_requested, param_string};
 use super::scan_paths::{self, HostRoots, probe_is_file};
-use crate::port::AgentTargetPort;
 use serde_json::Value;
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -200,32 +197,6 @@ fn kilo_extension_version_rank(extension_dir_name: &str) -> Vec<u64> {
         .collect()
 }
 
-pub(super) fn cursor_binary_supports_acp(
-    port: &AgentTargetPort,
-    binary: &Path,
-    params: &Value,
-) -> bool {
-    if !discovered_agent_execution_requested(params)
-        || !scan_paths::discovered_agent_may_execute(binary, true)
-    {
-        return false;
-    }
-    // The Cursor capability probe only runs `--version` / `--help` and does not
-    // need a project workspace. Keep a cwd for the shared probe API, but never
-    // treat a missing default workspace as "binary unsupported" — that hid a
-    // working `cursor-agent` from Adaptive Flywheel and conversation relays.
-    let cwd = param_string(params, "workingDirectory")
-        .or_else(|| param_string(params, "cwd"))
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| (port.default_local_agent_workspace)("cursor"))
-        .unwrap_or_else(env::temp_dir);
-    (port.probe_runtime_driver)("cursor", binary, &cwd)
-        .get("supported")
-        .and_then(Value::as_bool)
-        == Some(true)
-}
-
 /// Executable resolution inside caller-supplied dirs runs the shared
 /// allowlisted engine: denied locations are skipped and a symlink chain
 /// escaping into one is never stated.
@@ -258,7 +229,6 @@ fn classify_binary_source(path: &Path) -> &'static str {
     if [
         "/.vscode/extensions/",
         "/.vscode-insiders/extensions/",
-        "/.cursor/extensions/",
         "/.vscodium/extensions/",
     ]
     .iter()
@@ -359,7 +329,7 @@ mod tests {
         assert!(
             macos
                 .iter()
-                .any(|path| path.to_string_lossy().contains("Cursor.app"))
+                .any(|path| path.to_string_lossy().contains("Visual Studio Code.app"))
         );
 
         let linux = scan_paths::binary_dirs("linux", &roots);
@@ -399,7 +369,7 @@ mod tests {
             posix_path(&["opt", "homebrew", "bin"]),
             posix_path(&[
                 "Applications",
-                "Cursor.app",
+                "Visual Studio Code.app",
                 "Contents",
                 "Resources",
                 "app",
@@ -419,12 +389,12 @@ mod tests {
         assert_eq!(
             classify_binary_source(&posix_path(&[
                 "Applications",
-                "Cursor.app",
+                "Visual Studio Code.app",
                 "Contents",
                 "Resources",
                 "app",
                 "bin",
-                "cursor",
+                "code",
             ])),
             BINARY_SOURCE_APPLICATION_STORE
         );
@@ -496,7 +466,7 @@ mod tests {
 
     #[test]
     fn editor_extension_bundled_binary_is_an_application_store_source() {
-        for root in [".vscode", ".vscode-insiders", ".cursor", ".vscodium"] {
+        for root in [".vscode", ".vscode-insiders", ".vscodium"] {
             let bundled = posix_path(&[
                 "profile",
                 root,
@@ -556,8 +526,8 @@ mod tests {
     fn kilo_code_extension_cli_prefers_earlier_root_on_version_tie() {
         let dir = unique_temp_dir("kilo-extension-cli-tie");
         let stable_root = dir.join(".vscode").join("extensions");
-        let cursor_root = dir.join(".cursor").join("extensions");
-        for root in [&stable_root, &cursor_root] {
+        let insiders_root = dir.join(".vscode-insiders").join("extensions");
+        for root in [&stable_root, &insiders_root] {
             let binary = root
                 .join("kilocode.kilo-code-7.4.15")
                 .join("bin")
@@ -566,7 +536,7 @@ mod tests {
             fs::write(binary, "kilo").unwrap();
         }
 
-        let found = find_kilo_code_extension_cli(&[stable_root.clone(), cursor_root]).unwrap();
+        let found = find_kilo_code_extension_cli(&[stable_root.clone(), insiders_root]).unwrap();
 
         assert!(found.starts_with(&stable_root));
     }
@@ -618,7 +588,7 @@ mod tests {
         // Mapped agents read only the verified macOS roots; on non-macOS
         // platforms no roots exist and detection is always empty.
         if std::env::consts::OS != "macos" {
-            for agent in ["codex", "antigravity", "cursor"] {
+            for agent in ["codex", "antigravity"] {
                 assert!(desktop_app_executable(agent).is_none());
             }
         }
@@ -657,7 +627,7 @@ mod tests {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default();
-        let dir = env::temp_dir().join(format!(
+        let dir = std::env::temp_dir().join(format!(
             "lico-targets-{}-{}-{}",
             name,
             stamp.as_secs(),

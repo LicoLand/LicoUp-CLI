@@ -257,37 +257,10 @@ fn adapters_emit_semantic_layers_with_raw_evidence_refs() {
     )
     .unwrap();
 
-    let cursor_dir = root.join("cursor");
-    fs::create_dir_all(&cursor_dir).unwrap();
-    let cursor_db = cursor_dir.join("state.vscdb");
-    {
-        let connection = Connection::open(&cursor_db).unwrap();
-        connection
-            .execute(
-                "CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB)",
-                [],
-            )
-            .unwrap();
-        let payload = serde_json::to_vec(&json!({
-            "messages": [
-                {"role":"user","text":"Cursor semantic prompt"},
-                {"role":"assistant","text":"Cursor semantic reply"}
-            ]
-        }))
-        .unwrap();
-        connection
-            .execute(
-                "INSERT INTO ItemTable (key, value) VALUES (?1, ?2)",
-                rusqlite::params!["composerData:chat", payload],
-            )
-            .unwrap();
-    }
-
     for (agent, dir) in [
         ("codex", &codex_dir),
         ("claude-code", &claude_dir),
         ("antigravity", &antigravity_dir),
-        ("cursor", &cursor_dir),
     ] {
         let listed = conversation_list(&json!({
             "agent": agent,

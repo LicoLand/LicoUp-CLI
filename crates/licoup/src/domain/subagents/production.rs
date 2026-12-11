@@ -645,13 +645,13 @@ mod tests {
         );
         let projected = project_target(
             &json!({
-                "target": "cursor",
+                "target": "claude-code",
                 "label": "private-user-label",
                 "status": "detected",
                 "binaryPath": "private-binary-canary",
                 "model": "private-model",
                 "adapterCapabilities": {
-                    "conversationDriver": "cursor-cli",
+                    "conversationDriver": "claude-code-stream-json",
                     "conversationReadiness": "ready"
                 }
             }),

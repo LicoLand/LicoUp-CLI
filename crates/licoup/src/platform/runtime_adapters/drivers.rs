@@ -15,7 +15,7 @@ use licoup_agent_drivers::AcpParserRegistration;
 use licoup_agent_drivers::runtime_adapters::adapter::RuntimeAdapter;
 use licoup_agent_drivers::runtime_adapters::model::NormalizedExecution;
 use licoup_agent_drivers::runtime_adapters::normalization::{
-    normalize_acp, normalize_antigravity, normalize_claude, normalize_codex, normalize_cursor,
+    normalize_acp, normalize_antigravity, normalize_claude, normalize_codex,
     normalize_deepseek_harness, normalize_hermes, normalize_lico_agent, normalize_openclaw,
     normalize_pi,
 };
@@ -76,12 +76,6 @@ use licoup_agent_copilot::driver as copilot_driver;
 // keeps the host's own projection of its result; it holds no launch declaration,
 // no endpoint policy and no turn phase of its own.
 use licoup_agent_kilo::driver as kilo_code_driver;
-// The Cursor driver — the `cursor-agent` launch on the host's pty, the
-// strict-NDJSON stream it classifies, the chat storage it retires and the
-// outcome it reports — is the Cursor package's. The composition names the
-// package and keeps the host's own projection of its result; it holds no launch
-// argument, no session rule and no turn phase of its own.
-use licoup_agent_cursor::driver as cursor_driver;
 // The Kimi Code driver — the `kimi acp` launch, the frames it classifies and
 // the outcome it reports — is the Kimi Code package's. The composition names the
 // package and keeps the host's own projection of its result; it holds no launch
@@ -282,14 +276,6 @@ pub(super) fn registrations() -> &'static [AgentDriverRegistration] {
                 parser: parsers[3],
             },
             AgentDriverRegistration {
-                agent_id: "cursor",
-                driver_id: cursor_driver::DRIVER_ID,
-                runtime_protocol: cursor_driver::RUNTIME_PROTOCOL,
-                probe: probe_cursor,
-                run: run_cursor,
-                parser: parsers[4],
-            },
-            AgentDriverRegistration {
                 agent_id: "hermes",
                 // The dialect identity is the package's own declaration: the
                 // transport resolves Hermes' frames by this identity, so a
@@ -299,7 +285,7 @@ pub(super) fn registrations() -> &'static [AgentDriverRegistration] {
                 runtime_protocol: hermes_driver::RUNTIME_PROTOCOL,
                 probe: probe_hermes,
                 run: run_hermes,
-                parser: parsers[5],
+                parser: parsers[4],
             },
             AgentDriverRegistration {
                 agent_id: "kilo-code",
@@ -307,7 +293,7 @@ pub(super) fn registrations() -> &'static [AgentDriverRegistration] {
                 runtime_protocol: kilo_code_driver::RUNTIME_PROTOCOL,
                 probe: probe_kilo_code,
                 run: run_kilo_code,
-                parser: parsers[6],
+                parser: parsers[5],
             },
             AgentDriverRegistration {
                 agent_id: "kimi-code",
@@ -315,7 +301,7 @@ pub(super) fn registrations() -> &'static [AgentDriverRegistration] {
                 runtime_protocol: kimi_code_driver::RUNTIME_PROTOCOL,
                 probe: probe_kimi_code,
                 run: run_kimi_code,
-                parser: parsers[7],
+                parser: parsers[6],
             },
             AgentDriverRegistration {
                 agent_id: "openclaw",
@@ -323,7 +309,7 @@ pub(super) fn registrations() -> &'static [AgentDriverRegistration] {
                 runtime_protocol: openclaw_driver::RUNTIME_PROTOCOL,
                 probe: probe_openclaw,
                 run: run_openclaw,
-                parser: parsers[8],
+                parser: parsers[7],
             },
             AgentDriverRegistration {
                 agent_id: "opencode",
@@ -331,7 +317,7 @@ pub(super) fn registrations() -> &'static [AgentDriverRegistration] {
                 runtime_protocol: opencode_driver::RUNTIME_PROTOCOL,
                 probe: probe_opencode,
                 run: run_opencode,
-                parser: parsers[9],
+                parser: parsers[8],
             },
             AgentDriverRegistration {
                 agent_id: "pi",
@@ -339,7 +325,7 @@ pub(super) fn registrations() -> &'static [AgentDriverRegistration] {
                 runtime_protocol: pi_driver::RUNTIME_PROTOCOL,
                 probe: probe_pi,
                 run: run_pi,
-                parser: parsers[10],
+                parser: parsers[9],
             },
             AgentDriverRegistration {
                 agent_id: "lico-agent",
@@ -347,7 +333,7 @@ pub(super) fn registrations() -> &'static [AgentDriverRegistration] {
                 runtime_protocol: lico_agent_driver::RUNTIME_PROTOCOL,
                 probe: probe_lico_agent,
                 run: run_lico_agent,
-                parser: parsers[11],
+                parser: parsers[10],
             },
             AgentDriverRegistration {
                 agent_id: "deepseek-harness",
@@ -355,7 +341,7 @@ pub(super) fn registrations() -> &'static [AgentDriverRegistration] {
                 runtime_protocol: deepseek_harness_driver::RUNTIME_PROTOCOL,
                 probe: probe_deepseek_harness,
                 run: run_deepseek_harness,
-                parser: parsers[12],
+                parser: parsers[11],
             },
             AgentDriverRegistration {
                 agent_id: "devin",
@@ -363,7 +349,7 @@ pub(super) fn registrations() -> &'static [AgentDriverRegistration] {
                 runtime_protocol: devin_driver::RUNTIME_PROTOCOL,
                 probe: probe_devin,
                 run: run_devin,
-                parser: parsers[13],
+                parser: parsers[12],
             },
             AgentDriverRegistration {
                 agent_id: "factory",
@@ -371,7 +357,7 @@ pub(super) fn registrations() -> &'static [AgentDriverRegistration] {
                 runtime_protocol: factory_driver::RUNTIME_PROTOCOL,
                 probe: probe_factory,
                 run: run_factory,
-                parser: parsers[14],
+                parser: parsers[13],
             },
         ]
     })
@@ -380,239 +366,6 @@ pub(super) fn registrations() -> &'static [AgentDriverRegistration] {
 // ---------------------------------------------------------------------------
 // Probes. Each arm is the probe the host ran before the tree moved, verbatim.
 // ---------------------------------------------------------------------------
-
-fn probe_antigravity(executable: &str, _cwd: &Path) -> Value {
-    let probe = antigravity_driver::probe(executable, 2_000, 64 * 1024);
-    json!({
-        "available": probe.available,
-        "supported": probe.supported,
-        "stdinPrompt": probe.stdin_prompt,
-        "structuredStream": probe.structured_stream,
-        "newSession": probe.new_session,
-        "resumeSession": probe.resume_session,
-        "model": probe.model,
-        "reasoningEffort": probe.reasoning_effort,
-        "permissionMode": probe.permission_mode,
-        "interactiveApprovalEvents": probe.interactive_approval_events,
-        "versionCommandOk": probe.version_command_ok,
-        "helpCommandOk": probe.help_command_ok,
-        "errorCode": probe.error_code
-    })
-}
-
-fn probe_claude_code(executable: &str, _cwd: &Path) -> Value {
-    let probe = claude_code_driver::probe(executable, 2_000, 64 * 1024);
-    json!({
-        "available": probe.available,
-        "supported": probe.available,
-        "stdinPrompt": probe.stdin_prompt,
-        "structuredStream": probe.structured_stream,
-        "newSession": probe.new_session,
-        "resumeSession": probe.resume_session,
-        "model": probe.model,
-        "reasoningEffort": probe.reasoning_effort,
-        "permissionMode": probe.permission_mode,
-        "interactiveApprovalEvents": probe.interactive_approval_events
-    })
-}
-
-fn probe_codex(executable: &str, _cwd: &Path) -> Value {
-    json!({
-        "available": !executable.is_empty(),
-        "supported": true,
-        "stdinPrompt": true,
-        "structuredStream": true,
-        "newSession": true,
-        "resumeSession": true,
-        "interactiveApprovalEvents": false
-    })
-}
-
-fn probe_copilot(executable: &str, cwd: &Path) -> Value {
-    probe_acp_runtime(copilot_driver::capability_probe(
-        executable,
-        cwd,
-        2_000,
-        Some(64 * 1024),
-        16 * 1024,
-    ))
-}
-
-fn probe_cursor(executable: &str, _cwd: &Path) -> Value {
-    let probe = cursor_driver::probe(executable, 2_000, 64 * 1024);
-    json!({
-        "available": probe.available,
-        "supported": probe.supported,
-        "createChat": probe.create_chat,
-        "printTurn": probe.print_turn,
-        "resumeSession": probe.resume_session,
-        "structuredStream": probe.structured_stream,
-        "versionCommandOk": probe.version_command_ok,
-        "helpCommandOk": probe.help_command_ok,
-        "errorCode": probe.error_code
-    })
-}
-
-fn probe_hermes(executable: &str, _cwd: &Path) -> Value {
-    let probe = hermes_driver::probe(executable, 2_000, 64 * 1024);
-    json!({
-        "available": probe.available,
-        "supported": probe.supported,
-        "newSession": probe.supported,
-        "resumeSession": probe.supported,
-        "structuredStream": probe.supports_streaming,
-        "tools": probe.supports_tools,
-        "approvals": probe.supports_approvals,
-        "modelOverride": probe.supports_model_override,
-        "reasoningOverride": probe.supports_reasoning_override,
-        "versionDetected": probe.version.is_some(),
-        "errorCode": probe.error_code
-    })
-}
-
-fn probe_kilo_code(executable: &str, cwd: &Path) -> Value {
-    probe_acp_runtime(kilo_code_driver::capability_probe(
-        executable,
-        cwd,
-        2_000,
-        Some(64 * 1024),
-        16 * 1024,
-    ))
-}
-
-fn probe_kimi_code(executable: &str, cwd: &Path) -> Value {
-    probe_acp_runtime(kimi_code_driver::capability_probe(
-        executable,
-        cwd,
-        2_000,
-        Some(64 * 1024),
-        16 * 1024,
-    ))
-}
-
-fn probe_devin(executable: &str, cwd: &Path) -> Value {
-    probe_acp_runtime(devin_driver::capability_probe(
-        executable,
-        cwd,
-        2_000,
-        Some(64 * 1024),
-        16 * 1024,
-    ))
-}
-
-fn probe_factory(executable: &str, cwd: &Path) -> Value {
-    probe_acp_runtime(factory_driver::capability_probe(
-        executable,
-        cwd,
-        2_000,
-        Some(64 * 1024),
-        16 * 1024,
-    ))
-}
-
-fn probe_openclaw(executable: &str, _cwd: &Path) -> Value {
-    let probe = openclaw_driver::probe(executable, 2_000, 64 * 1024);
-    json!({
-        "available": probe.available,
-        "supported": probe.supported,
-        "newSession": probe.supported,
-        "resumeSession": probe.supported,
-        "structuredStream": probe.supports_streaming,
-        "tools": probe.supports_tools,
-        "approvals": probe.supports_approvals,
-        "reasoning": probe.supports_reasoning,
-        "modelOverride": probe.supports_model_override,
-        "versionDetected": probe.version.is_some(),
-        "errorCode": probe.error_code
-    })
-}
-
-fn probe_opencode(executable: &str, cwd: &Path) -> Value {
-    probe_acp_runtime(opencode_driver::capability_probe(
-        executable,
-        cwd,
-        2_000,
-        Some(64 * 1024),
-        16 * 1024,
-    ))
-}
-
-fn probe_pi(executable: &str, _cwd: &Path) -> Value {
-    let probe = pi_driver::probe(executable, 2_000, 64 * 1024);
-    json!({
-        "available": probe.available,
-        "supported": probe.supported,
-        "newSession": probe.supported,
-        "resumeSession": probe.supported,
-        "structuredStream": probe.supported,
-        "versionCommandOk": probe.version_command_ok,
-        "helpCommandOk": probe.help_command_ok,
-        "errorCode": probe.error_code
-    })
-}
-
-fn probe_lico_agent(executable: &str, _cwd: &Path) -> Value {
-    let probe = lico_agent_driver::probe(Path::new(executable));
-    json!({
-        "available": probe.available,
-        "supported": probe.supported,
-        "newSession": probe.supported,
-        "resumeSession": probe.supported,
-        "structuredStream": probe.supported,
-        "versionCommandOk": probe.version_command_ok,
-        "helpCommandOk": probe.help_command_ok,
-        "errorCode": probe.error_code
-    })
-}
-
-fn probe_deepseek_harness(executable: &str, _cwd: &Path) -> Value {
-    let available = !executable.is_empty();
-    // Discovery has no selected route or authentication handshake. The
-    // actual SDK initialize validates both when the user sends a turn.
-    json!({
-        "available": available,
-        "supported": false,
-        "newSession": false,
-        "resumeSession": false,
-        "structuredStream": false,
-        "cancel": false,
-        "interruptSteer": false,
-        "history": false,
-        "errorCode": if available {
-            "deepseek_harness_initialize_required"
-        } else {
-            "runtime_not_detected"
-        }
-    })
-}
-
-fn probe_acp_runtime(
-    result: std::result::Result<
-        acp_driver_runtime::CapabilityProbe,
-        acp_driver_runtime::ProtocolFailure,
-    >,
-) -> Value {
-    match result {
-        Ok(probe) => json!({
-            "available": true,
-            "supported": probe.protocol_version == Some(1),
-            "protocolVersion": probe.protocol_version,
-            "loadSession": probe.load_session,
-            "resumeSession": probe.resume_session,
-            "closeSession": probe.close_session,
-            "listSessions": probe.list_sessions,
-            "deleteSession": probe.delete_session,
-            "imagePrompts": probe.image_prompts,
-            "audioPrompts": probe.audio_prompts,
-            "embeddedContext": probe.embedded_context
-        }),
-        Err(failure) => json!({
-            "available": false,
-            "supported": false,
-            "errorCode": failure.code
-        }),
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Executions. Each arm runs the driver the host ran before the tree moved, with
@@ -743,36 +496,6 @@ fn run_codex(run: &AgentRun<'_>) -> NormalizedExecution {
     normalize_codex(codex_driven(result))
 }
 
-/// Project one Cursor driver result onto the host's protocol-agnostic shape.
-pub(in crate::platform) fn cursor_driven(result: cursor_driver::RunResult) -> DrivenRun {
-    DrivenRun {
-        ok: result.ok,
-        output: result.output,
-        transitions: result.transitions,
-        error: failure_facts!(result.error, rich),
-        session_id: result.session_id,
-        thread_id: result.thread_id,
-        turn_id: result.turn_id,
-        turn_status: result.turn_status,
-        effective: DriverEffectiveSettings {
-            cwd: result.effective.cwd,
-            model: result.effective.model,
-            reasoning_effort: result.effective.reasoning_effort,
-            permission_mode: result.effective.permission_mode,
-            sandbox: result.effective.sandbox,
-            approval_policy: result.effective.approval_policy,
-            ..DriverEffectiveSettings::default()
-        },
-        acp_capabilities: None,
-        status_code: result.status_code,
-        stdout_truncated: result.stdout_truncated,
-        stderr_truncated: result.stderr_truncated,
-        started_at: result.started_at,
-        runtime_protocol: cursor_driver::RUNTIME_PROTOCOL,
-        driver_id: cursor_driver::DRIVER_ID,
-    }
-}
-
 /// The four Agents on the shared ACP engine share one arm shape.
 macro_rules! acp_run {
     ($adapter:expr, $execute:path, $result:ident, $run:ident) => {{
@@ -877,20 +600,6 @@ fn run_opencode(run: &AgentRun<'_>) -> NormalizedExecution {
         result,
         run
     )
-}
-
-fn run_cursor(run: &AgentRun<'_>) -> NormalizedExecution {
-    let result = cursor_driver::execute(
-        run.executable,
-        run.params,
-        run.prompt,
-        run.session_id,
-        run.cwd,
-        run.timeout_ms,
-        run.max_stdout,
-        run.max_stderr,
-    );
-    normalize_cursor(cursor_driven(result))
 }
 
 fn run_hermes(run: &AgentRun<'_>) -> NormalizedExecution {
@@ -1130,3 +839,11 @@ fn run_deepseek_harness(run: &AgentRun<'_>) -> NormalizedExecution {
         driver_id: deepseek_harness_driver::DRIVER_ID,
     })
 }
+
+#[path = "drivers_probes.rs"]
+mod probes;
+use probes::{
+    probe_antigravity, probe_claude_code, probe_codex, probe_copilot, probe_deepseek_harness,
+    probe_devin, probe_factory, probe_hermes, probe_kilo_code, probe_kimi_code, probe_lico_agent,
+    probe_openclaw, probe_opencode, probe_pi,
+};

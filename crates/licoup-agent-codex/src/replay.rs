@@ -7,13 +7,8 @@
 //! arm that can only fail when *this* parser regresses.
 //!
 //! The parser is built hermetically: the config is a struct literal with a
-//! synthetic prompt, no model, and an empty requested session, which is the
-//! fresh-thread client context. The transcript itself records the agent's side
-//! of the session, so it cannot carry the client's choice between `thread/start`
-//! and `thread/resume`: that request is written before the first response is
-//! consumed, and a replay arm has no lookahead with which to apply it
-//! retroactively. The resumed identity still arrives in band in the thread
-//! handshake, which is what the parser binds and reports.
+//! synthetic prompt and no model. The scenario supplies the requested session
+//! before the handshake; the agent's response cannot decide whether the client resumed.
 //!
 //! `CodexEffect::Protocol` is a pass-through wrapper around `ProtocolEffect`,
 //! so a projection names the wrapped report variant the driver actually
@@ -34,12 +29,25 @@ use crate::registration::{ADAPTER_ID, FRAMING};
 /// An adapter this package does not carry is refused rather than defaulted, so a
 /// fixture can never pass against a parser that was never constructed.
 pub fn replay_arm(adapter_id: &str) -> Result<Box<dyn FrameReplay>, String> {
+    replay_arm_for_scenario(adapter_id, "normal-turn")
+}
+
+pub fn replay_arm_for_scenario(
+    adapter_id: &str,
+    scenario: &str,
+) -> Result<Box<dyn FrameReplay>, String> {
     if adapter_id != ADAPTER_ID {
         return Err(format!(
             "no replayable parser is registered for adapter {adapter_id}"
         ));
     }
-    Ok(Box::new(Replay::new()?))
+    Ok(Box::new(Replay::for_session(
+        if scenario == "native-resume" {
+            "synthetic-session"
+        } else {
+            ""
+        },
+    )))
 }
 
 /// The parser this package's own driver constructs, built for one transcript.
@@ -49,11 +57,15 @@ pub struct Replay {
 
 impl Replay {
     pub fn new() -> Result<Self, String> {
-        Ok(Self {
+        Ok(Self::for_session(""))
+    }
+
+    fn for_session(requested_session_id: &str) -> Self {
+        Self {
             parser: CodexParser::new(ProtocolConfig {
                 prompt: "synthetic-user-prompt".to_owned(),
                 private_instructions: None,
-                requested_session_id: String::new(),
+                requested_session_id: requested_session_id.to_owned(),
                 session_path: None,
                 local_images: Vec::new(),
                 cwd: Some("/workspace/project".to_owned()),
@@ -62,7 +74,7 @@ impl Replay {
                 sandbox: None,
                 approval_policy: None,
             }),
-        })
+        }
     }
 }
 

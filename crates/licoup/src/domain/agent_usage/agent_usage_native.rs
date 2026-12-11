@@ -7,7 +7,6 @@
 //! prepared statements.
 
 mod cache;
-mod cursor;
 mod deepseek;
 mod devin;
 mod files;
@@ -89,11 +88,6 @@ pub(super) fn summarize(
     // dedicated watermark rollup instead of the per-file hashing pipeline.
     if agent.id == "devin" {
         return devin::summarize(scan_params, window, warnings);
-    }
-    // Cursor's billing ledger is hosted: the local stores it writes are not a
-    // request ledger, so the file pipeline is never consulted for it.
-    if agent.id == "cursor" {
-        return Ok(cursor::summarize(scan_params, window, warnings));
     }
     match summarize_inner(agent, scan_params, window, warnings, runtime) {
         Ok(summary) => Ok(summary),
@@ -786,231 +780,6 @@ fn parse_stable_source(
     )
 }
 
-fn is_append_source(adapter: HistoryAdapter, path: &Path) -> bool {
-    adapter != HistoryAdapter::DeepSeekHarness && is_append_format(path)
-}
-
-fn can_append(
-    adapter: HistoryAdapter,
-    path: &Path,
-    previous: &CachedSource,
-    metadata: &SourceMetadata,
-) -> bool {
-    is_append_source(adapter, path)
-        && previous.file_id.is_some()
-        && previous.file_id == metadata.file_id
-        && metadata.size > previous.size
-        && previous.parsed_bytes <= previous.size
-        && append_guard_matches(path, previous.size, &previous.append_guard)
-}
-
-fn has_sealed_session_today(source: &CachedSource, calendar: &UsageWindow) -> bool {
-    matches!(source.migration_state, 2 | 3)
-        && source
-            .snapshot_cursor
-            .as_ref()
-            .is_some_and(|cursor| cursor.day == calendar.end && cursor.session_count > 0)
-}
-
-fn plan_source_migration(
-    adapter: HistoryAdapter,
-    path: &Path,
-    source_kind: &str,
-    previous: &CachedSource,
-    calendar: &UsageWindow,
-    deepseek_reader: &mut deepseek::Reader,
-) -> Result<(PlannedSourceAction, SourceMetadata)> {
-    let append_format = is_append_source(adapter, path);
-    for _ in 0..2 {
-        let before =
-            source_metadata(path).context("native usage migration source metadata failed")?;
-        let same_file = previous.file_id.is_some() && previous.file_id == before.file_id;
-        let prefix = if append_format
-            && same_file
-            && previous.parsed_bytes <= previous.size
-            && before.size >= previous.size
-            && append_guard_matches(path, previous.size, &previous.append_guard)
-        {
-            parse_append_prefix(
-                adapter,
-                path,
-                previous.parsed_bytes,
-                &calendar.all_history(),
-            )
-            .ok()
-        } else {
-            None
-        };
-        let complete = if append_format {
-            prefix.is_some()
-        } else {
-            same_file && source_unchanged(previous, &before)
-        };
-        let (baseline, tail) = if let Some(prefix) = prefix {
-            let tail = parse_append_source(
-                adapter,
-                path,
-                previous.parsed_bytes,
-                calendar,
-                previous.session_count > 0 || has_sealed_session_today(previous, calendar),
-                prefix.request_context.clone(),
-            )?;
-            (prefix, Some(Box::new(tail)))
-        } else if append_format {
-            (
-                parse_append_source(
-                    adapter,
-                    path,
-                    0,
-                    &calendar.all_history(),
-                    true,
-                    Default::default(),
-                )?,
-                None,
-            )
-        } else {
-            let metadata = fs::metadata(path)?;
-            (
-                if adapter == HistoryAdapter::DeepSeekHarness {
-                    deepseek_reader.parse(path, metadata.len(), calendar)?
-                } else {
-                    parse_snapshot_source(adapter, path, source_kind, &metadata, calendar)?
-                },
-                None,
-            )
-        };
-        let guard = if append_format {
-            append_guard(path, before.size)?
-        } else {
-            String::new()
-        };
-        if source_metadata(path).as_ref() == Some(&before) {
-            return Ok((
-                PlannedSourceAction::Migrate {
-                    baseline: Box::new(baseline),
-                    tail,
-                    complete,
-                    append_format,
-                    append_guard: guard,
-                },
-                before,
-            ));
-        }
-    }
-    anyhow::bail!("native usage source changed while migrating")
-}
-
-#[allow(clippy::too_many_arguments)]
-fn apply_source_migration(
-    statements: &mut RefreshStatements<'_>,
-    scope_key: &str,
-    source_key: &str,
-    metadata: &SourceMetadata,
-    previous: &CachedSource,
-    mut baseline: ParseResult,
-    mut tail: Option<ParseResult>,
-    complete: bool,
-    append_format: bool,
-    append_guard: &str,
-    calendar: &UsageWindow,
-) -> Result<()> {
-    let complete = complete
-        && cursor_covers_old_sessions(
-            statements,
-            scope_key,
-            source_key,
-            &baseline.cumulative_snapshots,
-        )?;
-    if !previous.sealed {
-        statements.seal(scope_key, source_key, previous.session_count)?;
-    }
-    if !complete && let Some(tail) = tail.take() {
-        baseline
-            .cumulative_snapshots
-            .extend(tail.cumulative_snapshots);
-        baseline.parsed_bytes = tail.parsed_bytes;
-        baseline.request_context = tail.request_context;
-    }
-    initialize_cumulative_cursor(
-        statements,
-        scope_key,
-        source_key,
-        &baseline.cumulative_snapshots,
-    )?;
-    let snapshot_cursor = if append_format {
-        SnapshotCursor::capture(
-            &HistoryUsageSummary {
-                session_count: previous.session_count,
-                ..Default::default()
-            },
-            calendar,
-        )
-    } else {
-        snapshot_cursor_for(&baseline, calendar)
-    };
-    let mut session_count = 0;
-    if let Some(mut tail) = tail {
-        let watermarked_sessions = apply_cumulative_watermarks(
-            statements,
-            scope_key,
-            source_key,
-            calendar,
-            &tail.cumulative_snapshots,
-            WatermarkProjection::AppendDelta,
-            &mut tail.summary,
-        )?;
-        if previous.session_count == 0 && !has_sealed_session_today(previous, calendar) {
-            session_count = tail
-                .summary
-                .session_count
-                .saturating_add(watermarked_sessions);
-        }
-        statements.add_rollup(scope_key, source_key, &tail.summary)?;
-        baseline.parsed_bytes = tail.parsed_bytes;
-        baseline.request_context = tail.request_context;
-    }
-    statements.save_source(
-        scope_key,
-        source_key,
-        metadata,
-        baseline.parsed_bytes,
-        append_guard,
-        session_count,
-        &baseline.request_context,
-    )?;
-    statements.save_snapshot_cursor(scope_key, source_key, &snapshot_cursor)?;
-    let gap = !complete || matches!(previous.migration_state, 3 | 5);
-    statements.save_migration_state(
-        scope_key,
-        source_key,
-        if append_format {
-            if gap { 3 } else { 2 }
-        } else if gap {
-            5
-        } else {
-            4
-        },
-    )?;
-    if source_is_closed(metadata, calendar) {
-        statements.seal(scope_key, source_key, session_count)?;
-    }
-    Ok(())
-}
-
-fn snapshot_cursor_for(parsed: &ParseResult, calendar: &UsageWindow) -> SnapshotCursor {
-    let mut cursor = SnapshotCursor::capture(&parsed.summary, calendar);
-    let cumulative_sessions = parsed
-        .cumulative_snapshots
-        .iter()
-        .filter(|snapshot| snapshot.projects_usage && calendar.contains(&snapshot.observed_day))
-        .map(|snapshot| snapshot.session_key.as_str())
-        .collect::<BTreeSet<_>>();
-    cursor.session_count = cursor
-        .session_count
-        .saturating_add(cumulative_sessions.len() as u64);
-    cursor
-}
-
 fn report_migration_status(
     connection: &rusqlite::Connection,
     scope_key: &str,
@@ -1058,7 +827,7 @@ fn unix_millis() -> u64 {
 fn cache_refresh_interval_ms(adapter: HistoryAdapter) -> u64 {
     if matches!(
         adapter,
-        HistoryAdapter::Antigravity | HistoryAdapter::Copilot | HistoryAdapter::Cursor
+        HistoryAdapter::Antigravity | HistoryAdapter::Copilot
     ) {
         SNAPSHOT_CACHE_REFRESH_INTERVAL_MS
     } else {
@@ -1067,110 +836,12 @@ fn cache_refresh_interval_ms(adapter: HistoryAdapter) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "agent_usage_native/tests.rs"]
+mod tests;
 
-    #[test]
-    #[cfg(unix)]
-    fn native_append_recovers_cached_request_options_without_recounting_tokens() {
-        use std::io::Write;
-        let root =
-            std::env::temp_dir().join(format!("lico-usage-context-{}", uuid::Uuid::new_v4()));
-        fs::create_dir(&root).unwrap();
-        let path = root.join("synthetic.jsonl");
-        fs::write(
-            &path,
-            b"{\"type\":\"request\",\"model\":\"raw-model\",\"effort\":\"high\",\"fast\":false}\n",
-        )
-        .unwrap();
-        let calendar =
-            UsageWindow::from_params(&json!({"now":"2026-07-15T12:00:00Z", "historyDays":1}));
-        let initial = parse_stable_source(
-            HistoryAdapter::ClaudeCode,
-            &path,
-            "jsonl",
-            None,
-            0,
-            &calendar,
-            &mut deepseek::Reader::default(),
-        )
-        .unwrap();
-        let cached = |parsed: &StableParse| CachedSource {
-            modified_ns: parsed.metadata.modified_ns,
-            size: parsed.metadata.size,
-            file_id: parsed.metadata.file_id.clone(),
-            parsed_bytes: parsed.parsed.parsed_bytes,
-            append_guard: append_guard(&path, parsed.metadata.size).unwrap(),
-            request_context: parsed.parsed.request_context.clone(),
-            ..Default::default()
-        };
-        let previous = cached(&initial);
-        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
-        writeln!(file, "{}", json!({"type":"assistant", "timestamp":"2026-07-15T10:00:00Z", "message":{"model":"raw-model", "usage":{"input_tokens":10,"output_tokens":2}}})).unwrap();
-        let appended = parse_stable_source(
-            HistoryAdapter::ClaudeCode,
-            &path,
-            "jsonl",
-            Some(&previous),
-            0,
-            &calendar,
-            &mut deepseek::Reader::default(),
-        )
-        .unwrap();
-        assert!(appended.append);
-        assert_eq!(appended.parsed.summary.total_tokens(), 12);
-        let known = agent_statistics::contract::UsageVariant {
-            effort: Some("high".to_owned()),
-            fast: Some(false),
-        };
-        assert_eq!(
-            appended.parsed.summary.daily_usage["2026-07-15"].model_variants
-                [&("raw-model".to_owned(), known)]
-                .total_tokens,
-            12
-        );
-        let previous = cached(&appended);
-        writeln!(file, "{}", json!({"type":"request","model":"raw-model"})).unwrap();
-        writeln!(file, "{}", json!({"type":"assistant", "timestamp":"2026-07-15T11:00:00Z", "message":{"model":"raw-model", "usage":{"input_tokens":5,"output_tokens":1}}})).unwrap();
-        let next = parse_stable_source(
-            HistoryAdapter::ClaudeCode,
-            &path,
-            "jsonl",
-            Some(&previous),
-            1,
-            &calendar,
-            &mut deepseek::Reader::default(),
-        )
-        .unwrap();
-        assert!(next.append);
-        assert_eq!(next.parsed.summary.total_tokens(), 6);
-        assert_eq!(
-            next.parsed.summary.daily_usage["2026-07-15"].model_variants
-                [&("raw-model".to_owned(), Default::default())]
-                .total_tokens,
-            6
-        );
-        drop(file);
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn snapshot_heavy_adapters_are_throttled_without_affecting_append_adapters() {
-        assert_eq!(
-            cache_refresh_interval_ms(HistoryAdapter::Antigravity),
-            10 * CACHE_REFRESH_INTERVAL_MS
-        );
-        assert_eq!(
-            cache_refresh_interval_ms(HistoryAdapter::Copilot),
-            10 * CACHE_REFRESH_INTERVAL_MS
-        );
-        assert_eq!(
-            cache_refresh_interval_ms(HistoryAdapter::Cursor),
-            10 * CACHE_REFRESH_INTERVAL_MS
-        );
-        assert_eq!(
-            cache_refresh_interval_ms(HistoryAdapter::Pi),
-            CACHE_REFRESH_INTERVAL_MS
-        );
-    }
-}
+#[path = "agent_usage_native/migration_plan.rs"]
+mod migration_plan;
+use migration_plan::{
+    apply_source_migration, can_append, has_sealed_session_today, is_append_source,
+    plan_source_migration, snapshot_cursor_for,
+};

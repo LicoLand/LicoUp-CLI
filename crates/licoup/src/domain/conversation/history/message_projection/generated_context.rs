@@ -20,7 +20,7 @@ pub(super) fn extract_user_authored_text(text: &str) -> String {
     strip_generated_context_blocks(&unwrapped)
 }
 
-/// Keep only the text between Cursor `<userquery>` wrappers. A missing close
+/// Keep only the text between `<userquery>` wrappers. A missing close
 /// tag fails closed: strip the raw markers and keep remaining visible text.
 fn unwrap_user_query(text: &str) -> String {
     const PAIRS: [(&str, &str); 2] = [

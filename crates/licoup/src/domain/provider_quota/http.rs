@@ -124,24 +124,11 @@ pub(super) fn get_json_with_bearer(
     bearer: &str,
     timeout: Duration,
 ) -> Result<Value, QuotaFetchError> {
-    get_json_with_header(url, "Authorization", &format!("Bearer {bearer}"), timeout)
-}
-
-pub(super) fn get_json_with_cookie(
-    url: &str,
-    cookie: &str,
-    timeout: Duration,
-) -> Result<Value, QuotaFetchError> {
-    get_json_with_header(url, "Cookie", cookie, timeout)
-}
-
-fn get_json_with_header(
-    url: &str,
-    header: &str,
-    value: &str,
-    timeout: Duration,
-) -> Result<Value, QuotaFetchError> {
-    get_json_with_headers(url, &[(header, value)], timeout)
+    get_json_with_headers(
+        url,
+        &[("Authorization", &format!("Bearer {bearer}"))],
+        timeout,
+    )
 }
 
 /// Bounded hosted GET carrying several in-memory headers (for example a

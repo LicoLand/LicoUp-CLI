@@ -86,19 +86,6 @@ pub fn production_subagent_runtimes(
             port.clone(),
         )),
         Arc::new(HostSubagentRuntime::new(
-            "cursor",
-            SubagentCapabilities {
-                create: true,
-                exact_resume: true,
-                observe: true,
-                continue_turn: true,
-                active_cancel: true,
-                native_steer: false,
-                instruction_policy: InstructionPolicy::OrdinaryWirePrefix,
-            },
-            port.clone(),
-        )),
-        Arc::new(HostSubagentRuntime::new(
             "antigravity",
             SubagentCapabilities {
                 create: true,
@@ -156,12 +143,6 @@ fn production_caller_integrations() -> Vec<Arc<dyn McpCallerIntegration>> {
             connector.clone(),
         )),
         Arc::new(ManagedCallerIntegration::new(
-            "cursor",
-            CallerManagerKind::CursorUserConfig,
-            licoup_agent_targets::domain::targets::agent_cli_executable("cursor"),
-            connector.clone(),
-        )),
-        Arc::new(ManagedCallerIntegration::new(
             "antigravity",
             CallerManagerKind::AntigravityUserConfig,
             licoup_agent_targets::domain::targets::agent_cli_executable("antigravity"),
@@ -184,7 +165,6 @@ fn production_caller_integrations() -> Vec<Arc<dyn McpCallerIntegration>> {
 #[derive(Clone, Copy)]
 pub enum CallerManagerKind {
     CodexUserConfig,
-    CursorUserConfig,
     AntigravityUserConfig,
     ClaudeCodeUserConfig,
 }
@@ -762,9 +742,9 @@ mod tests {
         apply_subagent_caller_context(
             &mut command,
             &json!({
-                "agentId": "cursor",
+                "agentId": "claude-code",
                 "conversationId": "conversation:fixture",
-                "membershipId": "membership:cursor",
+                "membershipId": "membership:claude-code",
                 "dispatchId": "turn:runtime",
                 "parentDispatchId": "subagent:parent"
             }),
@@ -813,7 +793,7 @@ mod tests {
                 .iter()
                 .map(|runtime| runtime.provider_id().as_str())
                 .collect::<Vec<_>>(),
-            ["codex", "cursor", "antigravity", "claude-code"]
+            ["codex", "antigravity", "claude-code"]
         );
         for runtime in runtimes {
             let caps = runtime.capabilities();

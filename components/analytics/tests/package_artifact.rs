@@ -16,6 +16,8 @@
 //!
 //! Nothing is generated, nothing is executed, and nothing reaches the network.
 
+mod support;
+
 use licoup_analytics::metrics::MetricCatalog;
 use licoup_analytics::panels::{PanelRegistry, PreparedPanelValue};
 use licoup_extension_contracts::deployment::{PackOwnership, capability_owner};
@@ -320,13 +322,27 @@ fn the_release_declaration_and_the_manifest_describe_one_package() {
         ["scope-1"],
     )
     .expect("binding");
-    let observations = normalizer
-        .normalize(&fixture, &binding)
+    let observations = licoup_analytics::normalize_otlp_sum(&normalizer, &fixture, &binding)
         .expect("a document in the declared source format normalizes");
-    assert!(
-        !observations.is_empty(),
-        "the declared inbound format produces observations"
-    );
+    let catalog = MetricCatalog::with_general();
+    assert_eq!(observations.len(), 2);
+    for (bound, value) in observations.iter().zip(["100", "175"]) {
+        let json = licoup_analytics::usage_observation_json(&bound.observation).unwrap();
+        assert_eq!(json["schema"], "licoup.usage-observation.v1");
+        assert_eq!(json["metrics"]["licoup.tokens.input"]["value"], value);
+        for id in json["metrics"].as_object().unwrap().keys() {
+            assert!(id.starts_with("licoup."));
+            assert_eq!(&catalog.definition(id).expect("general metric").metric, id);
+        }
+        let received = support::read_observation(json).expect("released observation");
+        assert_eq!(received, bound.observation);
+    }
+    let raw = normalizer
+        .normalize(&fixture, &binding)
+        .expect("owner observation");
+    let json = serde_json::to_value(&raw[0].observation).unwrap();
+    assert_eq!(json["schema"], "metera.usage-observation.v1");
+    assert_eq!(support::read_observation(json).unwrap_err(), "schema");
 }
 
 #[test]

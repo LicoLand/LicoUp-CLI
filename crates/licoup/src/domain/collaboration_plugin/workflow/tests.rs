@@ -158,8 +158,8 @@ impl Drop for Fixture {
 fn mcp_destinations(fixture: &Fixture) -> Value {
     json!([
         {
-            "agentId": "cursor",
-            "installDestination": fixture.output_root.join("cursor-mcp"),
+            "agentId": "copilot",
+            "installDestination": fixture.output_root.join("copilot-mcp"),
             "confirmed": true
         },
         {
@@ -398,7 +398,7 @@ fn mcp_partial_commit_rolls_back_payload_and_private_agent_registration() {
     }));
     assert!(result.is_err());
     for path in [
-        fixture.output_root.join("cursor-mcp"),
+        fixture.output_root.join("copilot-mcp"),
         fixture.output_root.join("hermes-mcp"),
     ] {
         assert!(!path.exists());
@@ -421,9 +421,9 @@ fn mcp_partial_commit_rolls_back_payload_and_private_agent_registration() {
 #[test]
 fn mcp_uncommitted_authority_with_unavailable_recovery_is_durable_and_retryable() {
     let fixture = Fixture::new("mcp-authority-unavailable");
-    let destination = fixture.output_root.join("cursor-mcp-authority-retry");
+    let destination = fixture.output_root.join("copilot-mcp-authority-retry");
     let agents = json!([{
-        "agentId": "cursor",
+        "agentId": "copilot",
         "installDestination": destination,
         "confirmed": true
     }]);
@@ -468,14 +468,14 @@ fn mcp_uncommitted_authority_with_unavailable_recovery_is_durable_and_retryable(
         .unwrap();
     crate::domain::collaboration_plugin::registration::load_bridge_registration(
         &fixture.store,
-        "cursor",
+        "copilot",
         registration_id,
     )
     .unwrap();
     assert_eq!(
         crate::domain::collaboration_plugin::serve_mcp_bridge(
             &fixture.store,
-            "cursor",
+            "copilot",
             registration_id,
         )
         .unwrap_err()
@@ -485,7 +485,7 @@ fn mcp_uncommitted_authority_with_unavailable_recovery_is_durable_and_retryable(
     assert!(
         crate::domain::collaboration_plugin::registration::acp_servers_in(
             &fixture.store,
-            "cursor",
+            "copilot",
         )
         .unwrap()
         .is_empty()
@@ -495,9 +495,9 @@ fn mcp_uncommitted_authority_with_unavailable_recovery_is_durable_and_retryable(
 #[test]
 fn mcp_committed_authority_recovers_after_projection_settlement_failure() {
     let fixture = Fixture::new("mcp-authority-committed");
-    let destination = fixture.output_root.join("cursor-mcp-committed-retry");
+    let destination = fixture.output_root.join("copilot-mcp-committed-retry");
     let agents = json!([{
-        "agentId": "cursor",
+        "agentId": "copilot",
         "installDestination": destination,
         "confirmed": true
     }]);
@@ -541,9 +541,9 @@ fn mcp_committed_authority_recovers_after_projection_settlement_failure() {
 #[test]
 fn mcp_registration_is_authority_bound_but_inactive_and_retired_across_lifecycle() {
     let fixture = Fixture::new("mcp-acp-registration");
-    let destination = fixture.output_root.join("cursor-mcp-first");
+    let destination = fixture.output_root.join("copilot-mcp-first");
     let agents = json!([{
-        "agentId": "cursor",
+        "agentId": "copilot",
         "installDestination": destination,
         "confirmed": true
     }]);
@@ -574,7 +574,7 @@ fn mcp_registration_is_authority_bound_but_inactive_and_retired_across_lifecycle
     assert!(
         crate::domain::collaboration_plugin::registration::acp_servers_in(
             &fixture.store,
-            "cursor",
+            "copilot",
         )
         .unwrap()
         .is_empty()
@@ -585,7 +585,7 @@ fn mcp_registration_is_authority_bound_but_inactive_and_retired_across_lifecycle
         .unwrap();
     crate::domain::collaboration_plugin::registration::load_bridge_registration(
         &fixture.store,
-        "cursor",
+        "copilot",
         registration_id,
     )
     .unwrap();
@@ -599,7 +599,7 @@ fn mcp_registration_is_authority_bound_but_inactive_and_retired_across_lifecycle
     assert!(
         crate::domain::collaboration_plugin::registration::load_bridge_registration(
             &fixture.store,
-            "cursor",
+            "copilot",
             registration_id,
         )
         .is_err()
@@ -610,7 +610,7 @@ fn mcp_registration_is_authority_bound_but_inactive_and_retired_across_lifecycle
     assert!(
         crate::domain::collaboration_plugin::registration::load_bridge_registration(
             &fixture.store,
-            "cursor",
+            "copilot",
             registration_id,
         )
         .is_err()
@@ -625,7 +625,7 @@ fn mcp_registration_is_authority_bound_but_inactive_and_retired_across_lifecycle
     assert!(
         crate::domain::collaboration_plugin::registration::acp_servers_in(
             &fixture.store,
-            "cursor",
+            "copilot",
         )
         .unwrap()
         .is_empty()
@@ -637,14 +637,14 @@ fn mcp_registration_is_authority_bound_but_inactive_and_retired_across_lifecycle
     .unwrap();
     crate::domain::collaboration_plugin::registration::load_bridge_registration(
         &fixture.store,
-        "cursor",
+        "copilot",
         registration_id,
     )
     .unwrap();
     assert!(
         crate::domain::collaboration_plugin::registration::acp_servers_in(
             &fixture.store,
-            "cursor",
+            "copilot",
         )
         .unwrap()
         .is_empty()
@@ -662,7 +662,7 @@ fn mcp_registration_is_authority_bound_but_inactive_and_retired_across_lifecycle
     assert!(
         crate::domain::collaboration_plugin::registration::load_bridge_registration(
             &fixture.store,
-            "cursor",
+            "copilot",
             registration_id,
         )
         .is_err()
@@ -687,7 +687,7 @@ fn mcp_registration_is_authority_bound_but_inactive_and_retired_across_lifecycle
     assert!(
         crate::domain::collaboration_plugin::registration::load_bridge_registration(
             &fixture.store,
-            "cursor",
+            "copilot",
             registration_id,
         )
         .is_err()

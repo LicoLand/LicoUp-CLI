@@ -2,8 +2,7 @@
 
 use crate::domain::integration_state::IntegrationState;
 use crate::platform::{
-    antigravity_subagent_mcp_manager, claude_code_subagent_mcp_manager,
-    cursor_subagent_mcp_manager, provider_mcp_registration,
+    antigravity_subagent_mcp_manager, claude_code_subagent_mcp_manager, provider_mcp_registration,
 };
 use std::path::Path;
 
@@ -125,7 +124,7 @@ pub fn status(
                 IntegrationState::Unavailable => SubagentMcpEnsureState::Unavailable,
             }
         }
-        "cursor" | "claude-code" => {
+        "claude-code" => {
             if binary_path.is_none() {
                 return SubagentMcpEnsureState::Unavailable;
             }
@@ -135,12 +134,8 @@ pub fn status(
             let Some(path) = owned else {
                 return SubagentMcpEnsureState::Unavailable;
             };
-            let state = match (agent_id, config_path) {
-                ("cursor", Some(explicit)) => {
-                    cursor_subagent_mcp_manager::status_with_config_path(&path, explicit)
-                }
-                ("cursor", None) => cursor_subagent_mcp_manager::status(&path),
-                (_, Some(explicit)) => {
+            let state = match config_path {
+                Some(explicit) => {
                     claude_code_subagent_mcp_manager::status_with_config_path(&path, explicit)
                 }
                 _ => claude_code_subagent_mcp_manager::status(&path),
@@ -227,7 +222,7 @@ pub fn plan(
                 requires_confirmation: true,
             })
         }
-        "cursor" | "claude-code" => {
+        "claude-code" => {
             if binary_path.is_none_or(|path| !path.is_file()) {
                 return Err(SubagentMcpEnsureError::InvalidBinary);
             }
@@ -235,12 +230,8 @@ pub fn plan(
                 .map(Path::to_path_buf)
                 .or_else(antigravity_subagent_mcp_manager::default_mcp_binary_path)
                 .ok_or(SubagentMcpEnsureError::InvalidBinary)?;
-            let plan = match (agent_id, config_path) {
-                ("cursor", Some(explicit)) => {
-                    cursor_subagent_mcp_manager::plan_with_config_path(&path, explicit)
-                }
-                ("cursor", None) => cursor_subagent_mcp_manager::plan(&path),
-                (_, Some(explicit)) => {
+            let plan = match config_path {
+                Some(explicit) => {
                     claude_code_subagent_mcp_manager::plan_with_config_path(&path, explicit)
                 }
                 _ => claude_code_subagent_mcp_manager::plan(&path),
@@ -329,7 +320,7 @@ pub fn install(
                 receipt.plugin_ready_for_new_conversations,
             ))
         }
-        "cursor" | "claude-code" => {
+        "claude-code" => {
             if binary_path.is_none_or(|path| !path.is_file()) {
                 return Err(SubagentMcpEnsureError::InvalidBinary);
             }
@@ -337,37 +328,20 @@ pub fn install(
                 .map(Path::to_path_buf)
                 .or_else(antigravity_subagent_mcp_manager::default_mcp_binary_path)
                 .ok_or(SubagentMcpEnsureError::InvalidBinary)?;
-            let (plan, install_cursor) = match (agent_id, config_path) {
-                ("cursor", Some(explicit)) => (
-                    cursor_subagent_mcp_manager::plan_with_config_path(&path, explicit)
-                        .map_err(map_registration_error)?,
-                    true,
-                ),
-                ("cursor", None) => (
-                    cursor_subagent_mcp_manager::plan(&path).map_err(map_registration_error)?,
-                    true,
-                ),
-                (_, Some(explicit)) => (
+            let plan = match config_path {
+                Some(explicit) => {
                     claude_code_subagent_mcp_manager::plan_with_config_path(&path, explicit)
-                        .map_err(map_registration_error)?,
-                    false,
-                ),
-                _ => (
-                    claude_code_subagent_mcp_manager::plan(&path)
-                        .map_err(map_registration_error)?,
-                    false,
-                ),
+                        .map_err(map_registration_error)?
+                }
+                _ => {
+                    claude_code_subagent_mcp_manager::plan(&path).map_err(map_registration_error)?
+                }
             };
             let mut permit = plan
                 .approve(confirmed, confirmation)
                 .map_err(map_registration_error)?;
-            if install_cursor {
-                cursor_subagent_mcp_manager::install(&plan, &mut permit)
-                    .map_err(map_registration_error)?;
-            } else {
-                claude_code_subagent_mcp_manager::install(&plan, &mut permit)
-                    .map_err(map_registration_error)?;
-            }
+            claude_code_subagent_mcp_manager::install(&plan, &mut permit)
+                .map_err(map_registration_error)?;
             Ok((true, true))
         }
         _ => Err(SubagentMcpEnsureError::Unsupported),
@@ -391,7 +365,7 @@ fn map_antigravity_error(
 }
 
 fn map_registration_error(
-    error: cursor_subagent_mcp_manager::CursorSubagentMcpError,
+    error: provider_mcp_registration::RegistrationError,
 ) -> SubagentMcpEnsureError {
     use crate::platform::provider_mcp_registration::RegistrationError::*;
     match error {

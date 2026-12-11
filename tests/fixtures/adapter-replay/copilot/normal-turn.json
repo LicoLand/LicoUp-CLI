@@ -14,13 +14,12 @@
         {
           "effect": "send",
           "message": {
-            "id": 2,
             "jsonrpc": "2.0",
-            "method": "session/load",
+            "id": 2,
+            "method": "session/new",
             "params": {
               "cwd": "/workspace/synthetic-project",
-              "mcpServers": [],
-              "sessionId": "native-session"
+              "mcpServers": []
             }
           }
         }
@@ -30,22 +29,22 @@
       "channel": "lf-ndjson-acp",
       "direction": "agent-to-client",
       "index": 1,
-      "payload": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"native-session\",\"configOptions\":[]}}",
+      "payload": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"fresh-session\",\"configOptions\":[]}}",
       "projection": [
         {
           "effect": "send",
           "message": {
-            "id": 3,
             "jsonrpc": "2.0",
+            "id": 3,
             "method": "session/prompt",
             "params": {
+              "sessionId": "fresh-session",
               "prompt": [
                 {
-                  "text": "<REDACTED_CONTENT>",
-                  "type": "text"
+                  "type": "text",
+                  "text": "<REDACTED_CONTENT>"
                 }
-              ],
-              "sessionId": "native-session"
+              ]
             }
           }
         }
@@ -55,14 +54,14 @@
       "channel": "lf-ndjson-acp",
       "direction": "agent-to-client",
       "index": 2,
-      "payload": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"native-session\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"synthetic copilot \"}}}}",
+      "payload": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"fresh-session\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"synthetic copilot \"}}}}",
       "projection": []
     },
     {
       "channel": "lf-ndjson-acp",
       "direction": "agent-to-client",
       "index": 3,
-      "payload": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"native-session\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"reply\"}}}}",
+      "payload": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"fresh-session\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"reply\"}}}}",
       "projection": []
     },
     {
@@ -72,32 +71,33 @@
       "payload": "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}",
       "projection": [
         {
-          "capabilities": {
-            "additionalDirectories": false,
-            "audioPrompts": false,
-            "closeSession": false,
-            "deleteSession": false,
-            "embeddedContext": false,
-            "imagePrompts": false,
-            "listSessions": false,
-            "loadSession": true,
-            "protocolVersion": 1,
-            "resumeSession": true
-          },
           "effect": "complete",
+          "output": "synthetic copilot reply",
+          "sessionId": "fresh-session",
+          "threadId": "fresh-session",
+          "turnStatus": "end_turn",
           "effective": {
-            "allowAll": null,
-            "approvalPolicy": null,
             "cwd": "/workspace/synthetic-project",
-            "mode": null,
             "model": null,
             "reasoningEffort": null,
+            "mode": null,
             "runtimeAgent": null,
-            "sandbox": null
+            "allowAll": null,
+            "sandbox": null,
+            "approvalPolicy": null
           },
-          "output": "synthetic copilot reply",
-          "sessionId": "native-session",
-          "threadId": "native-session",
+          "capabilities": {
+            "protocolVersion": 1,
+            "loadSession": true,
+            "resumeSession": true,
+            "closeSession": false,
+            "listSessions": false,
+            "deleteSession": false,
+            "additionalDirectories": false,
+            "imagePrompts": false,
+            "audioPrompts": false,
+            "embeddedContext": false
+          },
           "transitions": [
             {
               "kind": "lifecycle",
@@ -117,15 +117,14 @@
             },
             {
               "kind": "text",
-              "text": "synthetic copilot reply",
-              "unitId": "copilot:reply"
+              "unitId": "copilot:reply",
+              "text": "synthetic copilot reply"
             },
             {
               "kind": "lifecycle",
               "stage": "completed"
             }
-          ],
-          "turnStatus": "end_turn"
+          ]
         }
       ]
     }
@@ -135,26 +134,18 @@
     "readOnly": true
   },
   "provenance": {
-    "humanReviewed": true,
+    "humanReviewed": false,
     "redacted": true,
     "source": "synthetic-fallback",
     "taskContent": "synthetic-engineering-only"
   },
   "review": {
-    "checklist": {
-      "framesMatchProtocolCapture": true,
-      "noUserConversation": true,
-      "pathsAndIdentityChecked": true,
-      "projectionsMatchParserOutput": true,
-      "syntheticTaskConfirmed": true
-    },
-    "reviewerClass": "human",
-    "status": "approved"
+    "status": "pending"
   },
   "scenario": "normal-turn",
   "schemaVersion": "lico.adapter-transcript.v1",
   "redaction": {
     "algorithm": "lico-transcript-redaction-v1",
-    "contentSha256": "sha256:4d90b5d1c5696f3f706e47c21162910658dfd5dbbbd75f667b6d4d5fd84926ca"
+    "contentSha256": "sha256:538252059ca83865eff5253ffdc556439393972a74c1ea92d089d8ff0a4f7e64"
   }
 }

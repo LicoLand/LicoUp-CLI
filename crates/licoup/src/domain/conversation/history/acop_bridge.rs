@@ -36,7 +36,6 @@ pub(crate) fn codec_for(adapter: HistoryAdapter) -> Option<&'static dyn Codec> {
         HistoryAdapter::ClaudeCode => acop_claude::codec(),
         HistoryAdapter::Codex => acop_codex::codec(),
         HistoryAdapter::Copilot => acop_copilot::codec(),
-        HistoryAdapter::Cursor => acop_cursor::codec(),
         HistoryAdapter::DeepSeekHarness => acop_dsh::codec(),
         HistoryAdapter::Devin => acop_devin::codec(),
         HistoryAdapter::Factory => acop_factory::codec(),
@@ -657,7 +656,7 @@ fn codex_rollout_meta(subtype: &str, data: &Value, turn_context_cwd: &mut Option
 }
 
 /// Session-level lineage the store declares: delegated transcripts are
-/// identified by their place in the tree (Cursor CLI transcripts and Claude
+/// identified by their place in the tree (Claude
 /// Code `subagents/` files), and Codex rollouts carry `thread_spawn` inside
 /// the `session_meta` payload, which travels verbatim as `meta{session_meta}`
 /// evidence on the canonical conversation.
@@ -722,17 +721,7 @@ fn stamp_session_lineage(
         }
         break;
     }
-    if matches!(adapter, HistoryAdapter::Cursor | HistoryAdapter::ClaudeCode) {
-        if adapter == HistoryAdapter::Cursor
-            && let (Some(workspace), Some(object)) = (
-                super::delegated_transcripts::cursor_transcript_project_workspace(path),
-                value.as_object_mut(),
-            )
-        {
-            object
-                .entry("workingDirectory".to_string())
-                .or_insert_with(|| Value::String(workspace));
-        }
+    if matches!(adapter, HistoryAdapter::ClaudeCode) {
         super::delegated_transcripts::apply_transcript_identity(value, path);
         super::delegated_transcripts::mark_delegated_transcript_session(value, path);
     }

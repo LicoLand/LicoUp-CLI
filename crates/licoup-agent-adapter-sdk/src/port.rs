@@ -135,15 +135,18 @@ pub struct AdapterParserSet {
     /// Build one composed Agent parser's replay arm, exactly as that Agent's
     /// production driver builds it. The replay harness is a test surface and a
     /// host that compiles no arms answers it with [`AdapterParserSet::unavailable`].
-    pub replay: fn(adapter_id: &str) -> Result<Box<dyn FrameReplay>, String>,
+    pub replay: ScenarioReplay,
 }
+
+pub type ScenarioReplay =
+    fn(adapter_id: &str, scenario: &str) -> Result<Box<dyn FrameReplay>, String>;
 
 impl AdapterParserSet {
     /// No Agent parser composed. Every lookup fails closed.
     pub const fn unavailable() -> Self {
         Self {
             registrations: || &[],
-            replay: |adapter_id| {
+            replay: |adapter_id, _| {
                 Err(format!(
                     "no replayable parser is registered for adapter {adapter_id}"
                 ))
@@ -211,11 +214,19 @@ impl AdapterParserSet {
     /// Build the replay arm of one composed Agent parser. An adapter this
     /// program does not compose is refused before the arm is built.
     pub fn replay_for(&self, adapter_id: &str) -> Result<Box<dyn FrameReplay>, String> {
+        self.replay_for_scenario(adapter_id, "normal-turn")
+    }
+
+    pub fn replay_for_scenario(
+        &self,
+        adapter_id: &str,
+        scenario: &str,
+    ) -> Result<Box<dyn FrameReplay>, String> {
         if self.registration(adapter_id).is_none() {
             return Err(format!(
                 "no replayable parser is registered for adapter {adapter_id}"
             ));
         }
-        (self.replay)(adapter_id)
+        (self.replay)(adapter_id, scenario)
     }
 }

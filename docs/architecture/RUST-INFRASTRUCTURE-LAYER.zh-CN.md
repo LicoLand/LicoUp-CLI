@@ -90,7 +90,7 @@ flowchart TB
   - 传输层只负责有界字节/帧 IO 与连接生命周期管理，不参与报文内容语义解析或业务状态机决策。
 
 ### 模块五：PTY / TTY 伪终端与交互子进程管理（PTY / TTY & Subprocess）
-- **核心职责**：为交互式命令行 Agent（如 Antigravity CLI、Cursor CLI、Claude Code 等）提供真实终端仿真环境、winsize 窗口尺寸同步、ANSI 序列流式捕获与控制字符交互。
+- **核心职责**：为交互式命令行 Agent（如 Antigravity CLI、Claude Code 等）提供真实终端仿真环境、winsize 窗口尺寸同步、ANSI 序列流式捕获与控制字符交互。
 - **技术实现**：
   - **统一跨平台抽象**：向上层提供类型安全的异步 PTY Master/Slave 通道读写句柄；
   - **底层系统适配对接**：

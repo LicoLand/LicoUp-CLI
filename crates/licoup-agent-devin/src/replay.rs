@@ -24,14 +24,22 @@ use crate::dialect;
 /// reducer directly: the arm reads the same Devin dialect the production
 /// transport resolves from the installed port, and it cannot drift from it.
 pub fn replay_arm(adapter_id: &str) -> Result<Box<dyn FrameReplay>, String> {
+    replay_arm_for_scenario(adapter_id, "normal-turn")
+}
+
+pub fn replay_arm_for_scenario(
+    adapter_id: &str,
+    scenario: &str,
+) -> Result<Box<dyn FrameReplay>, String> {
     if adapter_id != crate::registration::ADAPTER_ID {
         return Err(format!(
             "no replayable parser is registered for adapter {adapter_id}"
         ));
     }
     Ok(Box::new(
-        licoup_agent_drivers::acp_driver_runtime::replay::Replay::with_dialect(
+        licoup_agent_drivers::acp_driver_runtime::replay::Replay::with_dialect_for_scenario(
             dialect::registration(),
+            scenario,
         ),
     ))
 }

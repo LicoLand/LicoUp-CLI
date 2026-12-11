@@ -39,9 +39,10 @@
           "effect": "protocol",
           "send": {
             "id": 2,
-            "method": "thread/start",
+            "method": "thread/resume",
             "params": {
-              "cwd": "/workspace/project"
+              "cwd": "/workspace/project",
+              "threadId": "synthetic-session"
             }
           }
         }
@@ -139,6 +140,6 @@
   "schemaVersion": "lico.adapter-transcript.v1",
   "redaction": {
     "algorithm": "lico-transcript-redaction-v1",
-    "contentSha256": "sha256:d87df52e9fdd805c6bbcf713fcbc98185aacc5811a597dcaef1fe6fbe8fa730c"
+    "contentSha256": "sha256:4e4a434e676fb740d46a1dedf6abed770175c62ebe052bf83650f54273d3ad6f"
   }
 }

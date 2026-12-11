@@ -74,6 +74,9 @@ impl Replay {
         mut entries: Vec<Value>,
     ) -> Result<Vec<Value>, String> {
         if let Some(requested_session) = outcome.requested_session {
+            if !self.requested_session.is_empty() && self.requested_session != requested_session {
+                return Err("recorded launch does not match the requested resume session".into());
+            }
             self.requested_session = requested_session;
         }
         // The driver finishes the stdout parser at end of stream and classifies
@@ -149,12 +152,23 @@ impl FrameReplay for Replay {
 /// An adapter this package does not carry is refused rather than defaulted, so a
 /// fixture can never pass against a parser that was never constructed.
 pub fn replay_arm(adapter_id: &str) -> Result<Box<dyn FrameReplay>, String> {
+    replay_arm_for_scenario(adapter_id, "normal-turn")
+}
+
+pub fn replay_arm_for_scenario(
+    adapter_id: &str,
+    scenario: &str,
+) -> Result<Box<dyn FrameReplay>, String> {
     if adapter_id != ADAPTER_ID {
         return Err(format!(
             "no replayable parser is registered for adapter {adapter_id}"
         ));
     }
-    Ok(Box::new(Replay::new()?))
+    let mut replay = Replay::new()?;
+    if scenario == "native-resume" {
+        replay.requested_session = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee".into();
+    }
+    Ok(Box::new(replay))
 }
 
 /// The PTY lane's process outcome, recorded as the turn's terminal frame: the

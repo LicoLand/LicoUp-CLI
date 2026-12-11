@@ -1,5 +1,7 @@
 # ADR 0005: Assistant auto-adaptation, diagnostics, and DeepSeek Harness
 
+> Historical scope: the Cursor integration described here was retired in LicoUp CLI 0.4.0.
+
 - `context` — ADR 0004 made the long-lived Assistant the group-chat
   owner, but the default label still describes a strategy choice, workflow
   failures are too coarse to repair in one pass, opening Adaptive Flywheel

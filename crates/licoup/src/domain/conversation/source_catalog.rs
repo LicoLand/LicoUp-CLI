@@ -14,7 +14,6 @@ pub(crate) enum HistoryAdapter {
     Code,
     Codex,
     Copilot,
-    Cursor,
     DeepSeekHarness,
     Devin,
     Factory,
@@ -46,7 +45,6 @@ impl HistoryAdapter {
             Self::Code => "code",
             Self::Codex => "codex",
             Self::Copilot => "copilot",
-            Self::Cursor => "cursor",
             Self::DeepSeekHarness => "deepseek-harness",
             Self::Devin => "devin",
             Self::Factory => "factory",
@@ -71,7 +69,6 @@ impl HistoryAdapter {
             Self::Code => "Visual Studio Code IDE",
             Self::Codex => "Codex CLI",
             Self::Copilot => "GitHub Copilot Plugin",
-            Self::Cursor => "Cursor CLI",
             Self::DeepSeekHarness => "DeepSeek Harness CLI",
             Self::Devin => "Devin CLI",
             Self::Factory => "Factory Desktop",
@@ -135,10 +132,6 @@ impl HistoryAdapter {
                     | "db"
                     | "vscdb"
             ),
-            Self::Cursor => matches!(
-                extension,
-                "jsonl" | "ndjson" | "json" | "sqlite" | "sqlite3" | "db" | "vscdb"
-            ),
             Self::Copilot => matches!(
                 extension,
                 "jsonl" | "ndjson" | "json" | "sqlite" | "sqlite3" | "db" | "vscdb"
@@ -182,9 +175,8 @@ impl HistoryAdapter {
                     || lower.contains("workspace")
                     || lower.contains("state")
             }
-            Self::Cursor | Self::Copilot | Self::Antigravity => {
+            Self::Copilot | Self::Antigravity => {
                 lower == "itemtable"
-                    || lower == "cursordiskkv"
                     || lower.contains("chat")
                     || lower.contains("conversation")
                     || lower.contains("session")
@@ -220,15 +212,6 @@ impl HistoryAdapter {
             Self::Copilot => {
                 table.eq_ignore_ascii_case("ItemTable") && key == COPILOT_CHAT_SESSIONS_KEY
             }
-            Self::Cursor => {
-                key.contains("aichat")
-                    || key.contains("composer")
-                    || key.contains("chat")
-                    || key.contains("conversation")
-                    || key.starts_with("bubbleid:")
-                    || key.starts_with("composerdata:")
-                    || looks_like_history_text(row_text)
-            }
             Self::KiloCode => {
                 !table.to_ascii_lowercase().contains("account") && looks_like_history_text(row_text)
             }
@@ -244,7 +227,6 @@ pub(crate) fn adapter_for_agent(agent_id: &str) -> Option<HistoryAdapter> {
         "code" | "vscode" | "vs-code" => Some(HistoryAdapter::Code),
         "codex" => Some(HistoryAdapter::Codex),
         "copilot" | "github-copilot" => Some(HistoryAdapter::Copilot),
-        "cursor" => Some(HistoryAdapter::Cursor),
         "deepseek-harness" => Some(HistoryAdapter::DeepSeekHarness),
         "devin" | "devin-cli" => Some(HistoryAdapter::Devin),
         "factory" | "factory-droid" | "droid" => Some(HistoryAdapter::Factory),
@@ -462,7 +444,7 @@ mod tests {
 
     #[test]
     fn sqlite_catalog_rejects_indexes_and_account_tables() {
-        assert!(!HistoryAdapter::Cursor.sqlite_table_may_hold_history("chat_fts"));
+        assert!(!HistoryAdapter::Code.sqlite_table_may_hold_history("chat_fts"));
         assert!(!HistoryAdapter::KiloCode.sqlite_table_may_hold_history("account"));
         assert!(HistoryAdapter::Code.sqlite_table_may_hold_history("ItemTable"));
         assert!(HistoryAdapter::Copilot.accepts_file(Path::new("transcript.jsonl"), "jsonl"));

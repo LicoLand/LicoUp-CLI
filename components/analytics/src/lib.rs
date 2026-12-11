@@ -30,6 +30,7 @@
 //! call reported by several sources are [`index`] and [`correlation`]; the input
 //! mapping they consume is the published `token-usage-detector` crate's.
 
+mod boundary;
 pub mod correlation;
 pub mod facts;
 pub mod index;
@@ -49,13 +50,16 @@ pub(crate) mod state_machine {
     include!(concat!(env!("OUT_DIR"), "/state_machines.rs"));
 }
 
+pub use boundary::{
+    QueryPage, canonicalize_bound_observation, normalize_otlp_sum, usage_observation_json,
+};
 pub use correlation::{CorrelationPolicy, Reconciliation};
 pub use facts::{
     CoreUsageFacts, FactOutcome, FactPage, FactReceipt, MeteringFact, PendingObligation,
     SettlementEligibility,
 };
 pub use index::{CounterStep, IngestOutcome, ObservationIndex};
-pub use metrics::{Aggregate, MetricCatalog, MetricDefinition};
+pub use metrics::{Aggregate, MetricCatalog, MetricDefinition, canonical_metric_id};
 pub use package::{Admission, AnalyticsConfig, AnalyticsPackage, PackageState, UninstallReport};
 pub use panels::{PanelRegistry, PreparedPanelValue, PreparedPoint};
 pub use policy::{AuthorityPolicy, SourceGrant};

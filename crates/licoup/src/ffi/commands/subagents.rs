@@ -730,7 +730,7 @@ mod tests {
             "mcp_caller_required"
         );
         assert_eq!(
-            resolve_mcp_caller_provider(Some("codex"), Some("cursor"))
+            resolve_mcp_caller_provider(Some("codex"), Some("claude-code"))
                 .unwrap_err()
                 .to_string(),
             "mcp_caller_conflict"

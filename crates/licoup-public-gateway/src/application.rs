@@ -367,7 +367,7 @@ mod tests {
         );
 
         let scoped = fairliny_registrar::CallerContext {
-            provider_id: "cursor".to_owned(),
+            provider_id: "claude-code".to_owned(),
             attributes: [
                 ("conversationId".into(), "conversation:one".into()),
                 ("membershipId".into(), "membership:worker".into()),
@@ -385,7 +385,7 @@ mod tests {
         assert_eq!(
             request["caller"],
             json!({
-                "providerId": "cursor",
+                "providerId": "claude-code",
                 "conversationId": "conversation:one",
                 "membershipId": "membership:worker",
                 "parentDispatchId": "dispatch:parent",

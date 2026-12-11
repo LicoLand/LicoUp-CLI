@@ -33,15 +33,15 @@ fn payload() -> Vec<SelectedPayloadFile> {
 #[test]
 fn mcp_staging_commits_payload_and_private_registration_together() {
     let root = fixture_root("commit");
-    let install_destination = root.join("outputs/cursor");
-    let registration_destination = root.join("registrations/cursor.json");
+    let install_destination = root.join("outputs/copilot");
+    let registration_destination = root.join("registrations/copilot.json");
     let content = "{\"schemaVersion\":\"test\"}\n".to_owned();
     let destinations = vec![AgentDestination {
-        agent_id: "cursor".to_owned(),
+        agent_id: "copilot".to_owned(),
         install_destination: install_destination.to_string_lossy().into_owned(),
     }];
     let registrations = vec![PlannedAgentRegistration {
-        agent_id: "cursor".to_owned(),
+        agent_id: "copilot".to_owned(),
         registration_id: Uuid::new_v4().to_string(),
         destination: registration_destination.to_string_lossy().into_owned(),
         digest_sha256: sha256_hex(content.as_bytes()),
@@ -64,14 +64,14 @@ fn mcp_staging_commits_payload_and_private_registration_together() {
 #[test]
 fn mcp_staging_rejects_registration_digest_drift_before_commit() {
     let root = fixture_root("digest");
-    let install_destination = root.join("outputs/cursor");
-    let registration_destination = root.join("registrations/cursor.json");
+    let install_destination = root.join("outputs/copilot");
+    let registration_destination = root.join("registrations/copilot.json");
     let destinations = vec![AgentDestination {
-        agent_id: "cursor".to_owned(),
+        agent_id: "copilot".to_owned(),
         install_destination: install_destination.to_string_lossy().into_owned(),
     }];
     let registrations = vec![PlannedAgentRegistration {
-        agent_id: "cursor".to_owned(),
+        agent_id: "copilot".to_owned(),
         registration_id: Uuid::new_v4().to_string(),
         destination: registration_destination.to_string_lossy().into_owned(),
         digest_sha256: "0".repeat(64),

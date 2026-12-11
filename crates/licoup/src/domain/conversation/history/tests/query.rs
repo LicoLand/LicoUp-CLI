@@ -348,7 +348,6 @@ fn every_supported_agent_has_dedicated_history_adapter() {
         "code",
         "codex",
         "copilot",
-        "cursor",
         "hermes",
         "kilo-code",
         "openclaw",

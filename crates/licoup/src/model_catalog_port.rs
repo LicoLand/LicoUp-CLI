@@ -303,7 +303,7 @@ mod tests {
     #[test]
     fn the_composed_policy_states_no_execution_outcome_for_any_scope() {
         let port = selection_matrix_port();
-        for agent in ["codex", "cursor", "kilo-code"] {
+        for agent in ["codex", "claude-code", "kilo-code"] {
             for scope in SelectionScope::ALL {
                 let facts = (port.agent_scope_admission)(agent, scope, &json!({}));
                 assert_eq!(
@@ -435,7 +435,7 @@ mod tests {
         assert!(
             observed_models(
                 "codex",
-                &json!({ "target": { "target": "cursor", "modelCatalog": { "models": [{ "name": "gpt-5.6-sol" }] } } })
+                &json!({ "target": { "target": "claude-code", "modelCatalog": { "models": [{ "name": "gpt-5.6-sol" }] } } })
             )
             .is_empty(),
             "a response for another target is not this observation"

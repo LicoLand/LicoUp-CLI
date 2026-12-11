@@ -64,7 +64,7 @@ mod tests {
     fn injected_targets_json() -> String {
         serde_json::to_string(&[
             json!({"target": "codex", "label": "Codex", "binaryPath": null}),
-            json!({"target": "cursor", "label": "Cursor", "binaryPath": null}),
+            json!({"target": "claude-code", "label": "Claude Code", "binaryPath": null}),
             json!({"target": "openclaw", "label": "OpenClaw", "binaryPath": null}),
         ])
         .unwrap()

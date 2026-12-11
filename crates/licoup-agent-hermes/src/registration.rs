@@ -66,7 +66,10 @@ pub fn registrations() -> &'static [ParserRegistration] {
 pub const fn parser_set() -> AdapterParserSet {
     AdapterParserSet {
         registrations,
-        ..AdapterParserSet::unavailable()
+        #[cfg(any(test, feature = "test-support"))]
+        replay: crate::replay::replay_arm_for_scenario,
+        #[cfg(not(any(test, feature = "test-support")))]
+        replay: AdapterParserSet::unavailable().replay,
     }
 }
 

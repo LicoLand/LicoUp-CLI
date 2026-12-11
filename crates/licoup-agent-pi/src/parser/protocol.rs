@@ -463,7 +463,8 @@ impl PiProtocol {
             .unwrap_or(false);
         match self.phase {
             ProtocolPhase::AwaitSwitch if command == "switch_session" => {
-                if !success {
+                let cancelled = message.pointer("/data/cancelled").and_then(Value::as_bool);
+                if !success || cancelled.is_none() {
                     self.phase = ProtocolPhase::Finished;
                     return vec![ProtocolEffect::Fail(self.failure_with_ids(
                         "pi_session_switch_failed",
@@ -471,9 +472,7 @@ impl PiProtocol {
                         "session/switch",
                     ))];
                 }
-                if let Some(cancelled) = message.pointer("/data/cancelled").and_then(Value::as_bool)
-                    && cancelled
-                {
+                if cancelled == Some(true) {
                     self.phase = ProtocolPhase::Finished;
                     return vec![ProtocolEffect::Fail(self.failure_with_ids(
                         "pi_session_switch_cancelled",

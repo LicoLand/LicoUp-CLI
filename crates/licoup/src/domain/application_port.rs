@@ -693,7 +693,7 @@ mod tests {
     fn a_cancellation_names_its_target_and_nothing_else() {
         let (name, arguments) = subagent_invocation(&SubagentCommand::Cancel(CancelRequest {
             conversation_id: Some("conversation:one".into()),
-            agent_id: Some("cursor".into()),
+            agent_id: Some("claude-code".into()),
             membership_id: None,
         }));
         assert_eq!(name, "lico_subagent_cancel");

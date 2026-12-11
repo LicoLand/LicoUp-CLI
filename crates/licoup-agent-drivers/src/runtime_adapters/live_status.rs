@@ -145,15 +145,6 @@ fn match_spec(adapter: RuntimeAdapter, kind: NativeCapabilityKind) -> Option<Mat
             token: Some("--acp"),
             ..BASE
         },
-        (RuntimeAdapter::Cursor, Desktop) => MatchSpec {
-            names: &["cursor"],
-            substring: Some(APP_BUNDLE_MARKER),
-            ..BASE
-        },
-        (RuntimeAdapter::Cursor, Cli) => MatchSpec {
-            names: &["cursor-agent"],
-            ..BASE
-        },
         (RuntimeAdapter::Hermes, Cli) => MatchSpec {
             names: &["hermes"],
             exclude_tokens: &["acp"],

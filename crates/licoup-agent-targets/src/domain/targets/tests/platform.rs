@@ -107,14 +107,6 @@ fn kilo_code_detection_paths_include_vscode_global_storage() {
                 .join("kilocode.kilo-code"),
         )
     }));
-    assert!(paths.iter().any(|path| {
-        path.ends_with(
-            Path::new("Cursor")
-                .join("User")
-                .join("globalStorage")
-                .join("kilocode.kilo-code"),
-        )
-    }));
 }
 
 #[test]

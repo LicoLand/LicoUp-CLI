@@ -24,10 +24,19 @@ use crate::registration::{ADAPTER_ID, DIALECT};
 /// An adapter this package does not carry is refused rather than defaulted, so a
 /// fixture can never pass against a parser that was never constructed.
 pub fn replay_arm(adapter_id: &str) -> Result<Box<dyn FrameReplay>, String> {
+    replay_arm_for_scenario(adapter_id, "normal-turn")
+}
+
+pub fn replay_arm_for_scenario(
+    adapter_id: &str,
+    scenario: &str,
+) -> Result<Box<dyn FrameReplay>, String> {
     if adapter_id != ADAPTER_ID {
         return Err(format!(
             "no replayable parser is registered for adapter {adapter_id}"
         ));
     }
-    Ok(Box::new(replay::Replay::with_dialect(DIALECT)))
+    Ok(Box::new(replay::Replay::with_dialect_for_scenario(
+        DIALECT, scenario,
+    )))
 }

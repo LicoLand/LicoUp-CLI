@@ -31,7 +31,7 @@ fn duplicate_destination_paths_are_rejected_before_staging() {
     let shared = root.join("shared").to_string_lossy().into_owned();
     let destinations = vec![
         AgentDestination {
-            agent_id: "cursor".to_owned(),
+            agent_id: "copilot".to_owned(),
             install_destination: shared.clone(),
         },
         AgentDestination {

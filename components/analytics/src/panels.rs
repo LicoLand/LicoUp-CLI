@@ -97,15 +97,20 @@ impl PreparedPanelValue {
         let points = contribution
             .series
             .iter()
-            .map(|series| match readings.get(&series.metric) {
-                None => PreparedPoint::unknown(&series.metric, &series.label, &series.unit),
-                Some(reading) => PreparedPoint {
-                    metric: series.metric.clone(),
-                    label: series.label.clone(),
-                    unit: reading.unit.clone(),
-                    value: reading.value.clone(),
-                    quality: reading.quality,
-                },
+            .map(|series| {
+                match readings
+                    .get(crate::canonical_metric_id(&series.metric))
+                    .or_else(|| readings.get(&series.metric))
+                {
+                    None => PreparedPoint::unknown(&series.metric, &series.label, &series.unit),
+                    Some(reading) => PreparedPoint {
+                        metric: series.metric.clone(),
+                        label: series.label.clone(),
+                        unit: reading.unit.clone(),
+                        value: reading.value.clone(),
+                        quality: reading.quality,
+                    },
+                }
             })
             .collect();
         Self {
@@ -226,7 +231,12 @@ impl PanelRegistry {
                     refusal("analytics_panel_undeclared_series").with_field("points.metric")
                 );
             };
-            if point.unit != series.unit {
+            let currency = series.unit == "currency"
+                && crate::canonical_metric_id(&series.metric)
+                    == crate::canonical_metric_id(token_usage_detector::metrics::COST)
+                && point.unit.len() == 3
+                && point.unit.bytes().all(|byte| byte.is_ascii_uppercase());
+            if point.unit != series.unit && !currency {
                 return Err(refusal("analytics_panel_invalid").with_field("points.unit"));
             }
             if point.quality.has_value() != point.value.is_some() {

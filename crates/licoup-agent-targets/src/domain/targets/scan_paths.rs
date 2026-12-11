@@ -318,7 +318,7 @@ mod tests {
         assert!(
             binary_dirs("macos", &roots)
                 .iter()
-                .any(|path| path.to_string_lossy().contains("Cursor.app"))
+                .any(|path| path.to_string_lossy().contains("Visual Studio Code.app"))
         );
         assert!(
             history_roots("claude-code", &roots)

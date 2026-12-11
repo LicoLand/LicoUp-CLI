@@ -16,11 +16,6 @@
 // reaches its own protocol through its own `parser` module, and the composition
 // names the package for the registration and the replay arm that belong to the
 // same parser. This tree keeps no alias, because nothing here reads one.
-// Cursor's vendor protocol has moved the same way, into `licoup-agent-cursor`: its
-// strict-NDJSON turn dialect and the wire vocabulary it reads are the package's,
-// and this composition reads them through the package's own module.
-#[cfg(test)]
-pub(in crate::platform) use licoup_agent_cursor::parser as cursor;
 // Claude Code's, Codex's, Copilot's, the DeepSeek Harness SDK's, Hermes', Kilo
 // Code's, Kimi Code's, Lico Agent's, OpenClaw's, OpenCode's and Pi's parsers
 // moved into their own packages (`licoup-agent-claude-code`,
@@ -70,7 +65,7 @@ use licoup_agent_adapter_sdk::port::{AdapterParserSet, ParserRegistration};
 /// Thirteen entries are the moved packages' own registrations rather than constants
 /// restated here, so the declaration a package publishes and the declaration
 /// this host dispatches are one value and cannot drift.
-pub(in crate::platform) static REGISTRATIONS: [ParserRegistration; 15] = [
+pub(in crate::platform) static REGISTRATIONS: [ParserRegistration; 14] = [
     // The Antigravity package answers both protocol-agnostic queries from its own
     // protocol facts — the identity rule is its parser's, and the transitions are
     // its own reply projection — so this entry is the package's own registration.
@@ -86,10 +81,6 @@ pub(in crate::platform) static REGISTRATIONS: [ParserRegistration; 15] = [
     // so this entry is the package's own registration, reached without a second
     // declaration here.
     licoup_agent_copilot::registration::REGISTRATION,
-    // The Cursor package answers both queries from its own wire vocabulary — the
-    // parser's own reply transitions and the session-id rule it binds with — so this
-    // entry is the package's own registration rather than a second answer kept here.
-    licoup_agent_cursor::registration::REGISTRATION,
     // The Hermes package owns the persistent ACP dialect and is the one Agent whose
     // normalized transitions the host reads through the query the package answers.
     licoup_agent_hermes::registration::REGISTRATION,

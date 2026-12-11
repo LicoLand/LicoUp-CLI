@@ -1,5 +1,8 @@
 [workspace]
 
+[workspace.dependencies]
+token-usage-detector = "=0.3.1"
+
 [package]
 name = "licoup-analytics"
 version = "0.1.0"
@@ -18,6 +21,7 @@ token-usage-detector.workspace = true
 licoup-extension-contracts = { path = "../../crates/licoup-extension-contracts" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+time = { version = "0.3", default-features = false, features = ["parsing"] }
 
 [build-dependencies]
 # The package's declarative transition authority, compiled from

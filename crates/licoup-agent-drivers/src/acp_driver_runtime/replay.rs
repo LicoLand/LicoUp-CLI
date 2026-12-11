@@ -17,11 +17,6 @@ use super::parser_port::AcpParserRegistration;
 use super::protocol::{AcpProtocol, ProtocolEffect};
 use super::{CapabilityProbe, EffectiveSettings, ProtocolFailure};
 
-/// `AcpProtocol` fixes its configuration for the whole transcript, and the
-/// recorded transcripts open the conversation the client already knew, so the
-/// arm replays the driver's exact-resume configuration. That is the identity
-/// the `native-resume` transcript binds: `session/load` carrying
-/// `REQUESTED_SESSION_ID`.
 const REQUESTED_SESSION_ID: &str = "native-session";
 const PROMPT: &str = "<REDACTED_CONTENT>";
 const CWD: &str = "/workspace/synthetic-project";
@@ -39,19 +34,25 @@ impl Replay {
     /// an arm replays against exactly the Agent whose dialect it carries and no
     /// port installation is needed to build one.
     pub fn with_dialect(registration: AcpParserRegistration) -> Self {
+        Self::with_dialect_for_scenario(registration, "normal-turn")
+    }
+
+    pub fn with_dialect_for_scenario(registration: AcpParserRegistration, scenario: &str) -> Self {
         assert!(
             !registration.driver_id.is_empty(),
             "an ACP replay arm needs a driver identity"
         );
-        Self::build(registration)
-    }
-
-    fn build(registration: AcpParserRegistration) -> Self {
+        // The failure, interruption and cancellation captures also opened an existing session.
+        let resuming = matches!(
+            scenario,
+            "native-resume" | "agent-error" | "streaming-interruption" | "user-cancel"
+        );
         Self {
             protocol: AcpProtocol::with_dialect(
                 ProtocolConfig {
                     prompt: PROMPT.to_owned(),
-                    requested_session_id: REQUESTED_SESSION_ID.to_owned(),
+                    requested_session_id: if resuming { REQUESTED_SESSION_ID } else { "" }
+                        .to_owned(),
                     cwd: CWD.to_owned(),
                     settings: RequestedSettings {
                         model: None,

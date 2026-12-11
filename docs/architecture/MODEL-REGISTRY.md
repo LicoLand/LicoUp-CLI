@@ -65,15 +65,6 @@ unique: formatting differences, an Agent wrapper, a context-window suffix, and
 request effort or speed controls cannot create a second identity for the same
 model. Versions, meaningful model variants, and different modalities stay distinct.
 
-Officially confirmed execution modes share a registry identity even when the
-public directory lists them as separate rows or has not cataloged them yet.
-[Composer 2.5 and its Fast mode](https://cursor.com/docs/models/cursor-composer-2-5)
-both resolve to `cursor/composer-2.5` across Agents, selectable catalog metadata,
-and usage reports. Retained reports also merge an earlier separate Fast identity.
-Native selectors and raw records remain unchanged; an explicit Fast suffix is
-recorded as execution speed, with actual request metadata taking precedence.
-A bare model ID does not establish whether Fast was enabled. This confirmed
-equivalence does not remove Fast from unrelated model identities.
 
 Formal provider IDs have their own namespace. Display-name aliases cannot
 override a provider ID or turn a lookup miss into another provider's selector.

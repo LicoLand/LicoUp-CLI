@@ -9,7 +9,7 @@
 //!   supervises the endpoint, reads its documents over HTTP, frames its SSE
 //!   stream, records raw bytes and registers an active turn for force stop.
 //! - [`turn_event_port`] is the package's turn-event emission answered from this
-//!   host's own emitters, so a Kilo event and a Cursor event reach the same
+//!   host's own emitters, so a Kilo event and a Codex event reach the same
 //!   reader through the same path.
 //! - [`host_ports`] states both at once, which is what composition installs.
 //!

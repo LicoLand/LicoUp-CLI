@@ -20,7 +20,7 @@ const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)))
 const CATALOG_RELATIVE =
   "crates/licoup-model-catalog/src/pricing/pricing_catalog.json";
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
-const EXPECTED_TABLE_COUNT = 10;
+const EXPECTED_TABLE_COUNT = 9;
 const MAX_ROUTES_PER_TABLE = 2_048;
 const MAX_TIERS_PER_ROUTE = 64;
 const MAX_CACHE_WRITE_RATES = 16;
@@ -314,7 +314,7 @@ function expectRejected(label, code, operation) {
 export function runSelfTest() {
   const source = loadCatalog(REPO_ROOT);
   const checked = validateCatalog(source);
-  if (checked.tableCount !== EXPECTED_TABLE_COUNT || checked.routeCount !== 92) {
+  if (checked.tableCount !== EXPECTED_TABLE_COUNT || checked.routeCount !== 88) {
     fail("pricing_self_test_counts");
   }
   if (checked.lastUpdated !== "2026-08-22") fail("pricing_self_test_date");

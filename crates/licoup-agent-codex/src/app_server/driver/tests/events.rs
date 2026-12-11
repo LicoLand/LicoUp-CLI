@@ -359,6 +359,12 @@ fn failed_turn_classifies_closed_codex_error_without_leaking_details() {
 
 #[test]
 fn interrupted_turn_projects_cancelled() {
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let sink_target = Arc::clone(&captured);
+    install_test_sink(Box::new(move |event| {
+        sink_target.lock().unwrap().push(event);
+    }));
+    let _guard = TestSinkGuard;
     let mut protocol = CodexParser::new(config(json!({}), "hello", ""));
     initialize(&mut protocol);
     open_thread(&mut protocol);
@@ -374,6 +380,13 @@ fn interrupted_turn_projects_cancelled() {
     assert_eq!(failure.code, "codex_turn_cancelled");
     assert_eq!(failure.turn_status.as_deref(), Some("cancelled"));
     assert_eq!(failure.message, "Codex interrupted the requested turn.");
+    let events = captured.lock().unwrap();
+    let terminal = events
+        .last()
+        .expect("interrupted turn emits a terminal event");
+    assert_eq!(terminal["event"], "dispatch.turn.failed");
+    assert_eq!(terminal["payload"]["code"], "codex_turn_cancelled");
+    assert_eq!(terminal["payload"]["turnStatus"], "cancelled");
 }
 
 #[test]

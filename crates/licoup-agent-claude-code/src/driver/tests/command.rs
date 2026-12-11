@@ -18,7 +18,7 @@ fn fixed_stream_command_keeps_prompt_off_argv_and_resumes_by_session_flag() {
     assert!(FIXED_STREAM_ARGS.contains(&"--include-partial-messages"));
     assert!(!FIXED_STREAM_ARGS.contains(&"--no-session-persistence"));
     // The prompt never leaves the stdin transport; resuming a native
-    // conversation requires the CLI's --resume session flag (like Cursor).
+    // conversation requires the CLI's --resume session flag.
     assert!(args.iter().all(|argument| !argument.contains(prompt)));
     let resume_position = args.iter().position(|argument| argument == "--resume");
     assert_eq!(

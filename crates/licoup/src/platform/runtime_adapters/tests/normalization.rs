@@ -1,6 +1,6 @@
-use super::super::drivers::{codex_driven, cursor_driven};
+use super::super::drivers::codex_driven;
 use super::super::model::{NormalizedEffectiveSettings, NormalizedExecution};
-use super::super::normalization::{execution_response, normalize_codex, normalize_cursor};
+use super::super::normalization::{execution_response, normalize_codex};
 use super::super::{RUNTIME_SCHEMA_VERSION, RuntimeAdapter};
 use licoup_agent_codex::app_server::contract::RUNTIME_PROTOCOL as CODEX_RUNTIME_PROTOCOL;
 use licoup_agent_codex::app_server::model::{
@@ -173,40 +173,6 @@ fn unmatched_failure_response_carries_unknown_root_cause_with_review_hint() {
 
     assert_eq!(response["error"]["rootCause"], "unknown");
     assert_eq!(response["error"]["recovery"], "review_terminal_result");
-}
-
-#[test]
-fn cursor_usage_limit_response_preserves_safe_resolution_contract() {
-    super::compose();
-    let failure = licoup_agent_cursor::errors::CursorFailureKind::UsageLimitExceeded
-        .failure(Some("synthetic-session"));
-    let response = execution_response(
-        RuntimeAdapter::Cursor,
-        normalize_cursor(cursor_driven(licoup_agent_cursor::driver::RunResult {
-            ok: false,
-            output: String::new(),
-            transitions: Vec::new(),
-            error: Some(failure),
-            session_id: "synthetic-session".to_owned(),
-            thread_id: "synthetic-session".to_owned(),
-            turn_id: String::new(),
-            turn_status: "usage_limit_exceeded".to_owned(),
-            effective: licoup_agent_cursor::model::EffectiveSettings::default(),
-            status_code: Some(1),
-            stdout_truncated: false,
-            stderr_truncated: false,
-            started_at: "1".to_owned(),
-        })),
-    );
-
-    assert_eq!(response["error"]["code"], "cursor_cli_usage_limit_exceeded");
-    assert_eq!(response["error"]["component"], "native_cli");
-    assert_eq!(response["error"]["retryable"], false);
-    assert_eq!(
-        response["error"]["recovery"],
-        "select_available_model_or_wait_for_quota_reset"
-    );
-    assert_eq!(response["error"]["turnStatus"], "usage_limit_exceeded");
 }
 
 #[test]

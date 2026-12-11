@@ -209,7 +209,7 @@ mod tests {
             std::env::temp_dir().join(format!("licoup-agent-workspace-{}", uuid::Uuid::new_v4()));
         let previous = crate::platform::paths::set_portable_data_dir_override(Some(root.clone()));
 
-        let workspace = default_local_agent_workspace("cursor").unwrap();
+        let workspace = default_local_agent_workspace("claude-code").unwrap();
 
         assert_eq!(workspace, root.join(AGENT_WORKSPACE_ROOT));
         assert!(workspace.is_dir());
@@ -219,18 +219,18 @@ mod tests {
             "fallback workspace must not vary by agent"
         );
         assert_eq!(
-            resolve_local_agent_workspace("cursor", Some(Path::new("relative"))),
+            resolve_local_agent_workspace("claude-code", Some(Path::new("relative"))),
             Some(workspace.clone())
         );
         // A directory that no longer exists must not reach process start.
         assert_eq!(
-            resolve_local_agent_workspace("cursor", Some(&root.join("removed-project"))),
+            resolve_local_agent_workspace("claude-code", Some(&root.join("removed-project"))),
             Some(workspace.clone())
         );
         let project = root.join("project-alpha");
         std::fs::create_dir_all(&project).unwrap();
         assert_eq!(
-            resolve_local_agent_workspace("cursor", Some(&project)),
+            resolve_local_agent_workspace("claude-code", Some(&project)),
             Some(project)
         );
         crate::platform::paths::set_portable_data_dir_override(previous);

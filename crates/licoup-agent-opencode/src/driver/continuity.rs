@@ -23,14 +23,11 @@ pub(super) fn open_serve_session(
             &config.cwd,
         )?;
         return match serve::get_json(&url, true) {
-            Ok(payload) => match serve_parser::session_id(&payload) {
-                Some(id) if id == config.requested_session_id => Ok(id.to_string()),
-                // A returned different identity is an exact-lookup mismatch:
-                // the HTTP session for the requested id must not be replaced
-                // by another native conversation.
-                Some(_) => Err(load_identity_mismatch(&config.requested_session_id)),
-                None => Err(load_session_not_found(&config.requested_session_id)),
-            },
+            Ok(payload) => loaded_session_id(
+                serve_parser::session_id(&payload),
+                &config.requested_session_id,
+            )
+            .map(str::to_owned),
             Err(failure) => Err(request_failure(
                 failure,
                 "session/load",
@@ -62,6 +59,17 @@ pub(super) fn open_serve_session(
 
 pub(super) fn build_session_create_body() -> Value {
     json!({})
+}
+
+pub(crate) fn loaded_session_id<'a>(
+    identity: Option<&'a str>,
+    requested: &str,
+) -> Result<&'a str, ProtocolFailure> {
+    match identity {
+        Some(id) if id == requested => Ok(id),
+        Some(_) => Err(load_identity_mismatch(requested)),
+        None => Err(load_session_not_found(requested)),
+    }
 }
 
 fn load_session_not_found(requested_session_id: &str) -> ProtocolFailure {

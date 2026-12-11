@@ -73,7 +73,7 @@ fn parse_codex(raw: &str) -> String {
     parse_exact_version(raw, &["codex-cli", "codex"])
 }
 
-pub(crate) fn is_cursor_date_hash_version(candidate: &str) -> bool {
+pub(crate) fn is_date_hash_version(candidate: &str) -> bool {
     let Some((date, hash)) = candidate.split_once('-') else {
         return false;
     };

@@ -10,7 +10,7 @@
 //! - Zero new dependencies: raw `libc` FFI (`openpty`, `cfmakeraw`,
 //!   `tcgetattr`/`tcsetattr`, `TIOCSWINSZ`) on Unix only.
 //! - The slave runs in raw mode (OPOST off), so `\n` is not translated to
-//!   `\r\n` and structured line-based protocols (Cursor NDJSON) parse
+//!   `\r\n` and structured line-based protocols parse
 //!   byte-identically to pipes.
 //! - stderr is intentionally left as a real pipe by callers: driver stderr
 //!   counting semantics stay intact and structured stdout parsing never sees
@@ -171,7 +171,7 @@ pub enum PtyEvent {
 
 /// Body for `thread::spawn(move || pty_transport::read_master(master, sender, max_bytes))`.
 ///
-/// `max_bytes = None` is unbounded (cursor lane). On exceeding the cap the
+/// `max_bytes = None` is unbounded. On exceeding the cap the
 /// allowed prefix is delivered as `Data`, then `Truncated`, and reads continue
 /// DISCARDING until EOF so a chatty child can never block on the pty buffer —
 /// this is what makes truncate-and-succeed reliable. Always ends with `Closed`.

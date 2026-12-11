@@ -17,8 +17,7 @@ use std::{path::Path, time::Duration};
 type UpstreamAdapter = (&'static AgentCard, AgentSpec, &'static Dialect);
 
 fn upstream(agent_id: &str) -> Option<UpstreamAdapter> {
-    // The registry also knows Kiro, but LicoUp has no such Agent target.
-    if agent_id == "kiro" {
+    if matches!(agent_id, "kiro" | "cursor" | "cursor-agent") {
         return None;
     }
     a4aa_dialects::by_id_or_alias(agent_id)
@@ -125,7 +124,6 @@ mod tests {
             ("codex", "codex"),
             ("command-code", "commandcode"),
             ("copilot", "copilot"),
-            ("cursor", "cursor"),
             ("deepseek-harness", "dsh"),
             ("devin", "devin"),
             ("factory", "factory"),
@@ -150,7 +148,15 @@ mod tests {
 
     #[test]
     fn targets_without_upstream_cards_stay_absent() {
-        for agent_id in ["code", "lico-agent", "workbuddy", "unknown", "kiro"] {
+        for agent_id in [
+            "code",
+            "lico-agent",
+            "workbuddy",
+            "unknown",
+            "kiro",
+            "cursor",
+            "cursor-agent",
+        ] {
             assert!(card_for(agent_id).is_none());
             assert!(spec_for(agent_id).is_none());
             assert!(dialect_for(agent_id).is_none());

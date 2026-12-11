@@ -151,7 +151,6 @@ fn discovery_paths(roots: &HostRoots) -> Vec<(&'static str, PathBuf)> {
         ));
         paths.push(("codex", home.join(".codex").join("agents")));
         paths.push(("claude-code", home.join(".claude").join("agents")));
-        paths.push(("cursor", home.join(".cursor").join("agents")));
     }
     if let Some(xdg) = roots.xdg_config.as_ref() {
         paths.push(("opencode", xdg.join("opencode").join("agents")));

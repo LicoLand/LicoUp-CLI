@@ -213,7 +213,7 @@ pub fn replay(
     let frames = document["frames"].as_array().expect("checked above");
     let framing = adapters::contract_framing(set, adapter)
         .unwrap_or_else(|error| panic!("adapter={adapter} scenario={scenario}: {error}"));
-    let mut parser = adapters::replay_for(set, adapter)
+    let mut parser = adapters::replay_for_scenario(set, adapter, scenario)
         .unwrap_or_else(|error| panic!("adapter={adapter} scenario={scenario}: {error}"));
     for (position, (frame, recorded)) in frames
         .iter()
@@ -294,9 +294,10 @@ pub fn record_projections(set: &AdapterParserSet, root: &Path) -> usize {
             }
             let mut document = fixture_document(root, &adapter, scenario);
             let frames = recorded_frames(&document, &adapter, scenario);
-            let mut parser = adapters::replay_for(set, &adapter).unwrap_or_else(|error| {
-                panic!("adapter={adapter} scenario={scenario}: {error}");
-            });
+            let mut parser =
+                adapters::replay_for_scenario(set, &adapter, scenario).unwrap_or_else(|error| {
+                    panic!("adapter={adapter} scenario={scenario}: {error}");
+                });
             let mut projections = Vec::with_capacity(frames.len());
             for frame in &frames {
                 projections.push(Value::Array(parser.feed(frame).unwrap_or_else(|error| {

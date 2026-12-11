@@ -23,17 +23,27 @@ use crate::registration::{ADAPTER_ID, FRAMING};
 /// An adapter this package does not carry is refused rather than defaulted, so a
 /// fixture can never pass against a parser that was never constructed.
 pub fn replay_arm(adapter_id: &str) -> Result<Box<dyn FrameReplay>, String> {
+    replay_arm_for_scenario(adapter_id, "normal-turn")
+}
+
+pub fn replay_arm_for_scenario(
+    adapter_id: &str,
+    scenario: &str,
+) -> Result<Box<dyn FrameReplay>, String> {
     if adapter_id != ADAPTER_ID {
         return Err(format!(
             "no replayable parser is registered for adapter {adapter_id}"
         ));
     }
-    Ok(Box::new(Replay::new()))
+    let mut arm = Replay::new();
+    arm.resume = (scenario == "native-resume").then_some("existing-kilo-native");
+    Ok(Box::new(arm))
 }
 
 /// The parser this package's own driver constructs, built for one transcript.
 pub struct Replay {
     parser: ServeEventParser,
+    resume: Option<&'static str>,
 }
 
 impl Replay {
@@ -46,6 +56,7 @@ impl Replay {
     pub fn new() -> Self {
         Self {
             parser: ServeEventParser::new(""),
+            resume: None,
         }
     }
 }
@@ -73,9 +84,14 @@ impl FrameReplay for Replay {
             ));
         }
         let document = serde_json::from_str::<Value>(&frame.payload);
-        if let Ok(value) = &document
-            && let Some(identity) = parser::session_id(value)
+        let identity = document.as_ref().ok().and_then(parser::session_id);
+        if let Some(expected) = self.resume
+            && (frame.index == 0 || identity.is_some())
+            && let Err(failure) = crate::driver::turn::loaded_session_id(identity, expected)
         {
+            return Ok(vec![json!({"error": failure.code, "stage": failure.stage})]);
+        }
+        if let Some(identity) = identity {
             // `open_session` binds the stream parser to the identity carried by
             // the session endpoint's own document.
             self.parser = ServeEventParser::new(identity);

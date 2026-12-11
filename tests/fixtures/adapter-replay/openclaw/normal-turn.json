@@ -14,17 +14,16 @@
         {
           "effect": "send",
           "message": {
-            "id": 2,
             "jsonrpc": "2.0",
-            "method": "session/load",
+            "id": 2,
+            "method": "session/new",
             "params": {
-              "_meta": {
-                "requireExisting": true,
-                "sessionKey": "agent:main:acp:native-session"
-              },
               "cwd": "/workspace/synthetic-project",
               "mcpServers": [],
-              "sessionId": "agent:main:acp:native-session"
+              "_meta": {
+                "sessionKey": "agent:main:acp:fresh-session",
+                "requireExisting": false
+              }
             }
           }
         }
@@ -34,22 +33,22 @@
       "channel": "gateway-jsonrpc-acp",
       "direction": "agent-to-client",
       "index": 1,
-      "payload": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"agent:main:acp:native-session\"}}",
+      "payload": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"agent:main:acp:fresh-session\"}}",
       "projection": [
         {
           "effect": "send",
           "message": {
-            "id": 4,
             "jsonrpc": "2.0",
+            "id": 4,
             "method": "session/prompt",
             "params": {
+              "sessionId": "agent:main:acp:fresh-session",
               "prompt": [
                 {
-                  "text": "<REDACTED_CONTENT>",
-                  "type": "text"
+                  "type": "text",
+                  "text": "<REDACTED_CONTENT>"
                 }
-              ],
-              "sessionId": "agent:main:acp:native-session"
+              ]
             }
           }
         }
@@ -59,14 +58,14 @@
       "channel": "gateway-jsonrpc-acp",
       "direction": "agent-to-client",
       "index": 2,
-      "payload": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"agent:main:acp:native-session\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"synthetic openclaw \"}}}}",
+      "payload": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"agent:main:acp:fresh-session\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"synthetic openclaw \"}}}}",
       "projection": []
     },
     {
       "channel": "gateway-jsonrpc-acp",
       "direction": "agent-to-client",
       "index": 3,
-      "payload": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"agent:main:acp:native-session\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"reply\"}}}}",
+      "payload": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"agent:main:acp:fresh-session\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"reply\"}}}}",
       "projection": []
     },
     {
@@ -77,15 +76,16 @@
       "projection": [
         {
           "effect": "complete",
+          "output": "synthetic openclaw reply",
+          "sessionId": "agent:main:acp:fresh-session",
+          "turnStatus": "end_turn",
           "effective": {
-            "approvalPolicy": null,
             "cwd": "/workspace/synthetic-project",
             "model": null,
             "reasoningEffort": null,
-            "sandbox": null
+            "sandbox": null,
+            "approvalPolicy": null
           },
-          "output": "synthetic openclaw reply",
-          "sessionId": "agent:main:acp:native-session",
           "transitions": [
             {
               "kind": "lifecycle",
@@ -105,15 +105,14 @@
             },
             {
               "kind": "text",
-              "text": "synthetic openclaw reply",
-              "unitId": "openclaw:reply"
+              "unitId": "openclaw:reply",
+              "text": "synthetic openclaw reply"
             },
             {
               "kind": "lifecycle",
               "stage": "completed"
             }
-          ],
-          "turnStatus": "end_turn"
+          ]
         }
       ]
     }
@@ -123,26 +122,18 @@
     "readOnly": true
   },
   "provenance": {
-    "humanReviewed": true,
+    "humanReviewed": false,
     "redacted": true,
     "source": "synthetic-fallback",
     "taskContent": "synthetic-engineering-only"
   },
   "review": {
-    "checklist": {
-      "framesMatchProtocolCapture": true,
-      "noUserConversation": true,
-      "pathsAndIdentityChecked": true,
-      "projectionsMatchParserOutput": true,
-      "syntheticTaskConfirmed": true
-    },
-    "reviewerClass": "human",
-    "status": "approved"
+    "status": "pending"
   },
   "scenario": "normal-turn",
   "schemaVersion": "lico.adapter-transcript.v1",
   "redaction": {
     "algorithm": "lico-transcript-redaction-v1",
-    "contentSha256": "sha256:57898736deeda668b9e0159b6c39bde407abbd95e4c99a059adcf467606ae10c"
+    "contentSha256": "sha256:0bd4f17b8394123c018063e4884bd217b1af5f0f893bd47b200a101f7061df1e"
   }
 }

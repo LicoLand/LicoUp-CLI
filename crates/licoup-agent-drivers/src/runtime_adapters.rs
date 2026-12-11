@@ -136,7 +136,7 @@ pub fn compose_generated_instruction_delivery(
         RuntimeAdapter::Codex => {
             licoup_agent_runtime::InstructionPolicy::NativeDeveloperInstructions
         }
-        RuntimeAdapter::Cursor | RuntimeAdapter::Antigravity | RuntimeAdapter::DeepSeekHarness => {
+        RuntimeAdapter::Antigravity | RuntimeAdapter::DeepSeekHarness => {
             licoup_agent_runtime::InstructionPolicy::OrdinaryWirePrefix
         }
         RuntimeAdapter::ClaudeCode | RuntimeAdapter::KiloCode | RuntimeAdapter::OpenCode => {
@@ -187,7 +187,6 @@ mod tests {
             "claude-code",
             "codex",
             "copilot",
-            "cursor",
             "hermes",
             "kilo-code",
             "kimi-code",
@@ -209,7 +208,6 @@ mod tests {
             RuntimeAdapter::OpenClaw,
             RuntimeAdapter::Pi,
             RuntimeAdapter::LicoAgent,
-            RuntimeAdapter::Cursor,
             RuntimeAdapter::Antigravity,
             RuntimeAdapter::DeepSeekHarness,
             RuntimeAdapter::Devin,

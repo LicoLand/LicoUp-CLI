@@ -62,14 +62,6 @@ pub(super) fn is_usage_source(adapter: HistoryAdapter, path: &Path, source_kind:
         HistoryAdapter::Antigravity if source_kind == "antigravity-ide-state" => {
             matches!(file_name.as_str(), "state.vscdb" | "store.db")
         }
-        HistoryAdapter::Cursor
-            if matches!(source_kind, "cursor-cli-chats" | "cursor-cli-projects") =>
-        {
-            is_append_format(path) || is_snapshot_format(path)
-        }
-        HistoryAdapter::Cursor if source_kind.starts_with("cursor-") => {
-            matches!(file_name.as_str(), "state.vscdb" | "store.db")
-        }
         HistoryAdapter::Copilot if source_kind == "copilot-cli-session-store" => {
             is_append_format(path)
         }
@@ -311,16 +303,6 @@ mod tests {
             "antigravity-cli"
         ));
         assert!(is_usage_source(
-            HistoryAdapter::Cursor,
-            Path::new("workspace/state.vscdb"),
-            "cursor-workspace-storage"
-        ));
-        assert!(!is_usage_source(
-            HistoryAdapter::Cursor,
-            Path::new("workspace/large.json"),
-            "cursor-workspace-storage"
-        ));
-        assert!(is_usage_source(
             HistoryAdapter::Copilot,
             Path::new("session-state/id/events.jsonl"),
             "copilot-cli-session-store"
@@ -357,28 +339,6 @@ mod tests {
             copilot
                 .iter()
                 .any(|root| root.source_kind == "vscode-copilot-workspace-storage")
-        );
-
-        let cursor = usage_roots(
-            HistoryAdapter::Cursor,
-            vec![
-                HistoryRoot {
-                    path: PathBuf::from("cursor/workspaceStorage"),
-                    source_kind: "cursor-workspace-storage".to_owned(),
-                    explicitly_selected: false,
-                },
-                HistoryRoot {
-                    path: PathBuf::from("cursor/chats"),
-                    source_kind: "cursor-cli-chats".to_owned(),
-                    explicitly_selected: false,
-                },
-            ],
-        );
-        assert_eq!(cursor.len(), 2);
-        assert!(
-            cursor
-                .iter()
-                .any(|root| root.source_kind == "cursor-cli-chats")
         );
     }
 }

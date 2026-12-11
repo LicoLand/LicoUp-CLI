@@ -1,5 +1,7 @@
 # ADR 0002: Conversation admission regime for running Agent dialogs
 
+> Historical scope: the Cursor integration described here was retired in LicoUp CLI 0.4.0.
+
 > **Governing principle: leverage the Agent framework's native capabilities
 > to the maximum, and have LicoUp continue onto existing dialogs.**
 >

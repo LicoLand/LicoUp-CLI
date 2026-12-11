@@ -91,7 +91,7 @@ flowchart TB
   - Manages byte/frame IO and connection lifecycles without inspecting semantic business state.
 
 ### Module 5: PTY / TTY Pseudo-Terminal & Subprocess Management
-- **Core Responsibility**: Provides virtual terminal emulation, window size synchronization, ANSI stream capture, and interactive character injections for CLI agents (e.g. Antigravity CLI, Cursor CLI, Claude Code).
+- **Core Responsibility**: Provides virtual terminal emulation, window size synchronization, ANSI stream capture, and interactive character injections for CLI agents (e.g. Antigravity CLI, Claude Code).
 - **Implementation Highlights**:
   - **Unified Cross-Platform Abstraction**: Exposes type-safe asynchronous PTY Master/Slave channel handles.
   - **Native OS Bridge Integration**:

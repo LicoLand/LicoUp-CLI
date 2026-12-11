@@ -187,14 +187,11 @@ impl RegistrySnapshot {
     }
 
     /// Resolve a published canonical ID without following provider routes or
-    /// display aliases. Confirmed execution-mode identities can be corrected
-    /// even after their original directory entry has disappeared.
+    /// display aliases.
     pub fn canonical_model(&self, id: &str) -> Option<&CanonicalModel> {
         match self.canonical_ids.get(&id.to_lowercase()) {
             Some(Alias::Unique(index)) => Some(&self.models[*index]),
-            Some(Alias::Ambiguous) => None,
-            None if id.contains('/') => confirmed_execution_model(&normalize(id)),
-            None => None,
+            Some(Alias::Ambiguous) | None => None,
         }
     }
 
@@ -299,7 +296,7 @@ impl RegistrySnapshot {
                 }) {
                 Some(Alias::Ambiguous) => return None,
                 Some(Alias::Unique(index)) => Some(&self.models[*index]),
-                None => confirmed_execution_model(&key),
+                None => None,
             };
             if let Some(model) = model {
                 if resolved.is_some_and(|previous| previous.id != model.id) {
@@ -308,7 +305,7 @@ impl RegistrySnapshot {
                 resolved = Some(model);
                 continue;
             }
-            if let Some(unwrapped) = strip_suffix(&candidate, source.as_deref() == Some("cursor")) {
+            if let Some(unwrapped) = strip_suffix(&candidate) {
                 pending.push_back(unwrapped.to_owned());
             }
             let mut prefix = String::new();
@@ -361,34 +358,17 @@ impl RegistrySnapshot {
         if let Some(index) = ids.get(id) {
             return *index;
         }
-        let confirmed = confirmed_execution_model(&normalize(id));
-        let canonical_id = confirmed.map_or(id, |model| model.id.as_str());
         let name = facts.get("name").and_then(Value::as_str).unwrap_or(id);
-        let index = if let Some(index) = ids.get(canonical_id) {
-            *index
-        } else {
-            let index = self.models.len();
-            self.models.push(confirmed.cloned().unwrap_or_else(|| {
-                CanonicalModel {
-                    id: id.to_owned(),
-                    display_name: super::model_display_name(name),
-                    lab_id: id.split('/').next().unwrap_or_default().to_owned(),
-                    family: facts
-                        .get("family")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                }
-            }));
-            index
-        };
-        if canonical_id != id {
-            ids.insert(canonical_id.to_owned(), index);
-            insert_index(&mut self.canonical_ids, canonical_id.to_lowercase(), index);
-            self.insert_alias(canonical_id, index);
-            if let Some((_, short)) = canonical_id.split_once('/') {
-                self.insert_alias(short, index);
-            }
-        }
+        let index = self.models.len();
+        self.models.push(CanonicalModel {
+            id: id.to_owned(),
+            display_name: super::model_display_name(name),
+            lab_id: id.split('/').next().unwrap_or_default().to_owned(),
+            family: facts
+                .get("family")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        });
         ids.insert(id.to_owned(), index);
         insert_index(&mut self.canonical_ids, id.to_lowercase(), index);
         self.insert_alias(id, index);
@@ -439,26 +419,6 @@ fn normalize_wrappers(labels: impl IntoIterator<Item = impl AsRef<str>>) -> Hash
         .collect()
 }
 
-/// Official identity facts supplement directory rows that list serving tiers
-/// as separate models. This is deliberately not a generic `-fast` rule:
-/// other products use Fast as a distinct model name.
-/// https://cursor.com/docs/models/cursor-composer-2-5
-fn confirmed_execution_model(key: &str) -> Option<&'static CanonicalModel> {
-    if !matches!(
-        key,
-        "composer2.5" | "composer2.5fast" | "cursorcomposer2.5" | "cursorcomposer2.5fast"
-    ) {
-        return None;
-    }
-    static COMPOSER: std::sync::OnceLock<CanonicalModel> = std::sync::OnceLock::new();
-    Some(COMPOSER.get_or_init(|| CanonicalModel {
-        id: "cursor/composer-2.5".to_owned(),
-        display_name: "Composer 2.5".to_owned(),
-        lab_id: "cursor".to_owned(),
-        family: Some("composer".to_owned()),
-    }))
-}
-
 fn insert_index<K: Eq + std::hash::Hash>(indexes: &mut HashMap<K, Alias>, key: K, index: usize) {
     indexes
         .entry(key)
@@ -490,7 +450,7 @@ fn normalize(value: &str) -> String {
 
 fn stable_version_alias(alias: &str, model: &CanonicalModel) -> Option<String> {
     let mut alias = alias;
-    while let Some(unwrapped) = strip_suffix(alias, false) {
+    while let Some(unwrapped) = strip_suffix(alias) {
         alias = unwrapped;
     }
     let key = normalize(alias);
@@ -515,15 +475,12 @@ fn stable_version_alias(alias: &str, model: &CanonicalModel) -> Option<String> {
     None
 }
 
-fn strip_suffix(value: &str, allow_thinking: bool) -> Option<&str> {
+fn strip_suffix(value: &str) -> Option<&str> {
     static SUFFIX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let expression = SUFFIX.get_or_init(|| regex::Regex::new(
-        r"(?i)(?:[-_ .]+|\s*[\[(])(?:(?:(?:extra[-_ ]+)?high|xhigh|low|medium|max|ultra|minimal|none)(?:[-_ ]+fast)?|(?P<thinking>thinking)|[0-9]+(?:\.[0-9]+)?[km](?:[-_ ]*context)?)[\])]?$",
+        r"(?i)(?:[-_ .]+|\s*[\[(])(?:(?:(?:extra[-_ ]+)?high|xhigh|low|medium|max|ultra|minimal|none)(?:[-_ ]+fast)?|[0-9]+(?:\.[0-9]+)?[km](?:[-_ ]*context)?)[\])]?$",
     ).expect("fixed model wrapper expression"));
     let captures = expression.captures(value)?;
-    if !allow_thinking && captures.name("thinking").is_some() {
-        return None;
-    }
     let found = captures.get(0)?;
     let unwrapped = value[..found.start()].trim_end();
     (!unwrapped.is_empty()).then_some(unwrapped)

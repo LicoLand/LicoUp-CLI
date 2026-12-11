@@ -16,7 +16,7 @@
 //!   and how a path and a sealed profile reach its runner, is the client's.
 //!
 //! The Subagent MCP caller context is deliberately *not* a member here: the
-//! mesh dispatches `codex`, `cursor`, `antigravity` and `claude-code`, and never
+//! mesh dispatches `codex`, `antigravity` and `claude-code`, and never
 //! Lico Agent, so there is no delegation fact for this Agent to ask about. A
 //! package that declared a seam it never reads would be describing a
 //! conversation it does not have.

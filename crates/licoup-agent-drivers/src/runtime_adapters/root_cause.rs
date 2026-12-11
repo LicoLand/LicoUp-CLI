@@ -193,7 +193,7 @@ mod tests {
                 "Codex usage limit exceeded.",
             ),
             (
-                "cursor_cli_usage_limit_exceeded",
+                "vendor_cli_usage_limit_exceeded",
                 Some("usage_limit_exceeded"),
                 "",
             ),
@@ -218,10 +218,7 @@ mod tests {
                 "codex_app_server_start_failed",
                 "The Codex executable is not available.",
             ),
-            (
-                "cursor_cli_start_failed",
-                "Cursor Agent CLI could not be started.",
-            ),
+            ("vendor_cli_start_failed", "Agent CLI could not be started."),
             (
                 "claude_code_start_failed",
                 "The Claude Code executable is not permitted to run.",

@@ -509,7 +509,7 @@ fn first_concrete<const N: usize>(values: [&str; N]) -> String {
         .into_iter()
         .map(|value| {
             let concrete = version::concrete_display(value);
-            if concrete.is_empty() && version_check::is_cursor_date_hash_version(value.trim()) {
+            if concrete.is_empty() && version_check::is_date_hash_version(value.trim()) {
                 value.trim().to_owned()
             } else {
                 concrete

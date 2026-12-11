@@ -8,10 +8,7 @@
 //! package's parser set gets the arm that can only fail when *this* parser
 //! regresses.
 //!
-//! The protocol is built hermetically: the invocation is a synthetic struct
-//! literal reconstructed from Pi's own `switch_session` response, which is the
-//! one recorded frame that identifies a resumed conversation. None of these
-//! values is a machine fact.
+//! The launch scenario binds the requested native session before any frame is read.
 
 use licoup_agent_adapter_sdk::replay::{FrameReplay, RecordedFrame};
 use serde_json::{Value, json};
@@ -23,8 +20,8 @@ use crate::parser::{PiProtocol, ProtocolEffect, decode_jsonl_line};
 use crate::registration::{ADAPTER_ID, FRAMING};
 
 /// Synthetic invocation identity. The driver decides resume-versus-new before
-/// the first inbound frame, so the arm reconstructs that decision from the
-/// protocol (see [`configuration`]). None of these values is a machine fact.
+/// the first inbound frame, so the arm makes that decision from the
+/// launch scenario. None of these values is a machine fact.
 const SYNTHETIC_PROMPT: &str = "synthetic-pi-prompt";
 const SYNTHETIC_CWD: &str = "synthetic-workspace";
 const SYNTHETIC_TURN_ID: &str = "synthetic-turn";
@@ -36,22 +33,39 @@ const RESUMED_SESSION_PATH: &str = "synthetic-pi-native-resume.jsonl";
 /// An adapter this package does not carry is refused rather than defaulted, so a
 /// fixture can never pass against a parser that was never constructed.
 pub fn replay_arm(adapter_id: &str) -> Result<Box<dyn FrameReplay>, String> {
+    replay_arm_for_scenario(adapter_id, "normal-turn")
+}
+
+pub fn replay_arm_for_scenario(
+    adapter_id: &str,
+    scenario: &str,
+) -> Result<Box<dyn FrameReplay>, String> {
     if adapter_id != ADAPTER_ID {
         return Err(format!(
             "no replayable parser is registered for adapter {adapter_id}"
         ));
     }
-    Ok(Box::new(Replay::new()))
+    // The cancellation capture cancels the session switch itself, before the prompt.
+    Ok(Box::new(Replay::for_launch(matches!(
+        scenario,
+        "native-resume" | "user-cancel"
+    ))))
 }
 
 /// The parser this package's own driver constructs, built for one transcript.
 pub struct Replay {
-    protocol: Option<PiProtocol>,
+    protocol: PiProtocol,
 }
 
 impl Replay {
     pub fn new() -> Self {
-        Self { protocol: None }
+        Self::for_launch(false)
+    }
+
+    fn for_launch(resuming: bool) -> Self {
+        Self {
+            protocol: PiProtocol::new(configuration(resuming)),
+        }
     }
 }
 
@@ -90,10 +104,8 @@ impl FrameReplay for Replay {
             // renamed.
             Err(_) => return Ok(vec![json!({"error": "invalid_json"})]),
         };
-        let protocol = self
+        Ok(self
             .protocol
-            .get_or_insert_with(|| PiProtocol::new(configuration(&message)));
-        Ok(protocol
             .handle_message(message)
             .iter()
             .map(effect_fact)
@@ -101,14 +113,7 @@ impl FrameReplay for Replay {
     }
 }
 
-/// Rebuild the invocation the driver would have started this transcript with.
-/// Only Pi's own `switch_session` response belongs to a resumed conversation
-/// (`PiProtocol::initial_request` issues the switch only when a resume path was
-/// supplied), so that frame is the one document that identifies the resume
-/// invocation; every other transcript starts a new session.
-fn configuration(message: &Value) -> ProtocolConfig {
-    let resuming = message.get("type").and_then(Value::as_str) == Some("response")
-        && message.get("command").and_then(Value::as_str) == Some("switch_session");
+fn configuration(resuming: bool) -> ProtocolConfig {
     ProtocolConfig {
         prompt: SYNTHETIC_PROMPT.to_string(),
         requested_session_id: if resuming {

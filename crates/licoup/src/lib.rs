@@ -69,7 +69,7 @@ pub(crate) mod model_catalog_port;
 /// ports the domain asks, the gateway runtime's ports, the stop control's
 /// Subagent-claim dispatcher, which the domain answers, and the ports the Agent
 /// adapter packages ask for — the progressive turn-event sinks Codex,
-/// Antigravity, Pi, OpenClaw and Cursor emit through, the execution admission
+/// Antigravity, Pi, and OpenClaw emit through, the execution admission
 /// the Antigravity, Kimi Code and OpenCode packages ask for, the serve engine
 /// and consumer the Kilo Code package reaches through, and the launch
 /// environment the DeepSeek Harness package asks for. A process that never
@@ -183,18 +183,8 @@ pub fn install_environment_ports() -> Result<(), &'static str> {
     // sealed profile a Plan turn runs under — and this host owns the platform
     // fact it may not decide for itself: how the platform's sandbox primitive
     // turns a profile into a running command. It is answered from this client's
-    // own primitive, so Plan mode cannot run unsandboxed. The package's
-    // agent-execution seam stays declared and fail-closed for the same reason
-    // Cursor's does: the extension host that starts the package's own binary is
-    // what answers it, and until then the package refuses rather than claiming
-    // an admission this composition never gave it.
-    licoup_agent_lico_agent::port::sandbox::install(platform::lico_agent_host::sandbox_port())?;
-    // The Cursor adapter package owns one Cursor turn — the launch on the shared
-    // pty, the strict-NDJSON stream, the update signals and the outcome — and
-    // this host owns the reader its events reach. Its agent-execution port stays
-    // declared and fail-closed: the extension host that starts the package's own
-    // binary is what answers it.
-    licoup_agent_cursor::port::turn_event::install(platform::cursor_turn_event_port())
+    // own primitive, so Plan mode cannot run unsandboxed.
+    licoup_agent_lico_agent::port::sandbox::install(platform::lico_agent_host::sandbox_port())
 }
 
 /// The composition's answer for the Antigravity adapter package's caller-context

@@ -250,7 +250,7 @@ fn validate_catalog(catalog: &PricingCatalog) -> bool {
     if !valid_date(&catalog.last_updated)
         || catalog.providers.is_empty()
         || catalog.agents.is_empty()
-        || catalog.providers.len() + catalog.agents.len() != 10
+        || catalog.providers.len() + catalog.agents.len() != 9
     {
         return false;
     }
@@ -349,8 +349,6 @@ fn source_model_alias(model_id: &str) -> Option<&'static str> {
         "gemini-3-1-pro-preview" => Some("gemini-3.1-pro-preview"),
         "muse-spark-1-1" => Some("muse-spark-1.1"),
         "muse-spark-1-2" => Some("muse-spark-1.2"),
-        "composer-2-5" => Some("composer-2.5"),
-        "composer-2-5-fast" => Some("composer-2.5-fast"),
         "grok-4-5" => Some("grok-4.5"),
         _ => None,
     }
@@ -470,7 +468,6 @@ pub fn refresh_official_sources() -> RefreshSummary {
 
 fn provider_for_agent(agent_id: &str) -> Option<&'static str> {
     match agent_id {
-        "cursor" | "cursor-cli" => Some("cursor"),
         "codex" => Some("openai-chatgpt"),
         "kilo-code" => Some("kilo"),
         "opencode" => Some("opencode-zen"),
@@ -496,7 +493,6 @@ fn refresh_pricing_table(mut table: PricingTable) -> Option<PricingTable> {
         "deepseek" => refresh_deepseek(&mut table, &text),
         "kimi" => refresh_kimi(&mut table, &text),
         "google" => refresh_google(&mut table, &text),
-        "cursor" => refresh_cursor(&mut table, &text),
         "openai" | "openai-chatgpt" => refresh_codex(&mut table, &text),
         "kilo" => refresh_kilo(&mut table, &text),
         _ => false,
@@ -639,17 +635,6 @@ fn refresh_google(table: &mut PricingTable, text: &str) -> bool {
     .any(|changed| changed)
 }
 
-fn refresh_cursor(table: &mut PricingTable, text: &str) -> bool {
-    let Some(values) = captures(
-        text,
-        r"(?i)Standard:\s*\$([0-9.]+)/M input,\s*\$([0-9.]+)/M output.*?Fast \(default\):\s*\$([0-9.]+)/M input,\s*\$([0-9.]+)/M output",
-    ) else {
-        return false;
-    };
-    set_prices(table, "composer-2-5", None, values[0], values[1])
-        & set_prices(table, "composer-2-5-fast", None, values[2], values[3])
-}
-
 fn refresh_codex(table: &mut PricingTable, text: &str) -> bool {
     [
         ("gpt-5-6-sol", "GPT-5.6 Sol"),
@@ -698,20 +683,6 @@ mod tests {
     #[test]
     fn agent_model_price_applies_agent_included_routes() {
         assert_eq!(
-            agent_model_price("cursor", "composer-2-5", "none"),
-            Some(ModelTokenPrice {
-                input: 0.0,
-                output: 0.0,
-            })
-        );
-        assert_eq!(
-            agent_model_price("cursor-cli", "composer-2.5", "none"),
-            Some(ModelTokenPrice {
-                input: 0.0,
-                output: 0.0,
-            })
-        );
-        assert_eq!(
             agent_model_price("kilo-code", "kilo-auto/free", "none"),
             Some(ModelTokenPrice {
                 input: 0.0,
@@ -725,7 +696,6 @@ mod tests {
     fn raw_supplier_and_agent_override_tables_have_distinct_lookup_roles() {
         assert_eq!(model_price("big-pickle"), None);
         assert_eq!(model_price("free"), None);
-        assert_eq!(model_price("composer-2-5"), None);
         assert_eq!(
             agent_model_price("opencode", "big-pickle", "none"),
             Some(ModelTokenPrice {
@@ -765,20 +735,6 @@ mod tests {
         assert_eq!(
             find_route(deepseek, "deepseek-v4-flash").unwrap().tiers[0].output,
             3.0
-        );
-
-        let cursor = catalog
-            .agents
-            .iter_mut()
-            .find(|table| table.id == "cursor")
-            .unwrap();
-        assert!(refresh_cursor(
-            cursor,
-            "Standard: $0.5/M input, $2.5/M output tokens Fast (default): $3/M input, $15/M output tokens"
-        ));
-        assert_eq!(
-            find_route(cursor, "composer-2-5-fast").unwrap().tiers[0].output,
-            15.0
         );
 
         let kilo = catalog

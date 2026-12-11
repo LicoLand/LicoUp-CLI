@@ -63,7 +63,6 @@ const BACKFILL_AGENT_IDS: &[&str] = &[
     "claude-code",
     "codex",
     "copilot",
-    "cursor",
     "hermes",
     "kilo-code",
     "kimi-code",

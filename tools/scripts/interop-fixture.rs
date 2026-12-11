@@ -38,6 +38,9 @@ pub fn build(repo: &Path, work: &Path, output: &Path, with_signer: bool) -> Resu
         .filter(|f| !f.is_empty())
     {
         let original = repo.join(file);
+        if !original.exists() {
+            continue;
+        }
         ensure!(
             original.canonicalize()?.starts_with(repo),
             "fixture source outside worktree"

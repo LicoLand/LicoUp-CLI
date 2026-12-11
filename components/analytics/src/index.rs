@@ -25,7 +25,7 @@ use licoup_extension_contracts::usage::{
 use std::collections::BTreeMap;
 use token_usage_detector::binding::{BoundObservation, BoundObservationKey};
 
-use crate::{refusal, usage_failure};
+use crate::{canonical_metric_id, canonicalize_bound_observation, refusal, usage_failure};
 
 /// What one ingestion did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -89,7 +89,11 @@ impl ObservationIndex {
     }
 
     /// Ingest one bound observation.
-    pub fn ingest(&mut self, bound: BoundObservation) -> IngestOutcome {
+    pub fn ingest(&mut self, bound: BoundObservation) -> Result<IngestOutcome, ApplicationFailure> {
+        Ok(self.ingest_canonical(canonicalize_bound_observation(bound)?))
+    }
+
+    pub(crate) fn ingest_canonical(&mut self, bound: BoundObservation) -> IngestOutcome {
         let key = bound.key();
         let revision = bound.revision();
         if bound.observation.operation == licoup_extension_contracts::usage::UsageOperation::Retract
@@ -149,10 +153,14 @@ impl ObservationIndex {
 
     /// The live observations that carry `metric` for one scope.
     pub fn observations_for(&self, scope_ref: &str, metric: &str) -> Vec<&BoundObservation> {
+        let metric = canonical_metric_id(metric);
         self.entries
             .values()
             .filter(|bound| {
-                bound.scope_ref() == scope_ref && bound.observation.metrics.contains_key(metric)
+                bound.scope_ref() == scope_ref
+                    && (bound.observation.metrics.contains_key(metric)
+                        || (metric == crate::correlation::cost_metric()
+                            && bound.observation.cost.is_some()))
             })
             .collect()
     }
@@ -182,6 +190,8 @@ impl ObservationIndex {
         bound: &BoundObservation,
         metric: &str,
     ) -> Result<CounterStep, ApplicationFailure> {
+        let bound = canonicalize_bound_observation(bound.clone())?;
+        let metric = canonical_metric_id(metric);
         let Some(reading) = bound.observation.metrics.get(metric) else {
             return Err(refusal("analytics_metric_missing").with_field("metrics"));
         };
@@ -255,7 +265,7 @@ mod tests {
         observed_at: &str,
     ) -> BoundObservation {
         let observation = UsageObservation {
-            schema: licoup_extension_contracts::wire::USAGE.to_owned(),
+            schema: licoup_extension_contracts::usage::wire::USAGE.to_owned(),
             observation_id: id.to_owned(),
             revision,
             operation: UsageOperation::Upsert,
@@ -282,7 +292,7 @@ mod tests {
 
     fn retraction(id: &str, revision: u32) -> BoundObservation {
         let observation = UsageObservation {
-            schema: licoup_extension_contracts::wire::USAGE.to_owned(),
+            schema: licoup_extension_contracts::usage::wire::USAGE.to_owned(),
             observation_id: id.to_owned(),
             revision,
             operation: UsageOperation::Retract,
@@ -302,39 +312,45 @@ mod tests {
     fn a_correction_replaces_and_a_replay_does_not() {
         let mut index = ObservationIndex::new();
         assert_eq!(
-            index.ingest(observation(
-                "obs-1",
-                1,
-                "licoup.tokens.input",
-                "100",
-                Temporality::Delta,
-                None,
-                "2026-09-21T00:00:00Z"
-            )),
+            index
+                .ingest(observation(
+                    "obs-1",
+                    1,
+                    "licoup.tokens.input",
+                    "100",
+                    Temporality::Delta,
+                    None,
+                    "2026-09-21T00:00:00Z"
+                ))
+                .expect("ingest"),
             IngestOutcome::Inserted
         );
         assert_eq!(
-            index.ingest(observation(
-                "obs-1",
-                2,
-                "licoup.tokens.input",
-                "120",
-                Temporality::Delta,
-                None,
-                "2026-09-21T00:00:00Z"
-            )),
+            index
+                .ingest(observation(
+                    "obs-1",
+                    2,
+                    "licoup.tokens.input",
+                    "120",
+                    Temporality::Delta,
+                    None,
+                    "2026-09-21T00:00:00Z"
+                ))
+                .expect("ingest"),
             IngestOutcome::Corrected
         );
         assert_eq!(
-            index.ingest(observation(
-                "obs-1",
-                1,
-                "licoup.tokens.input",
-                "100",
-                Temporality::Delta,
-                None,
-                "2026-09-21T00:00:00Z"
-            )),
+            index
+                .ingest(observation(
+                    "obs-1",
+                    1,
+                    "licoup.tokens.input",
+                    "100",
+                    Temporality::Delta,
+                    None,
+                    "2026-09-21T00:00:00Z"
+                ))
+                .expect("ingest"),
             IngestOutcome::Stale
         );
         assert_eq!(index.len(), 1);
@@ -350,46 +366,52 @@ mod tests {
     #[test]
     fn a_retraction_withdraws_and_a_replay_cannot_resurrect() {
         let mut index = ObservationIndex::new();
-        index.ingest(observation(
-            "obs-1",
-            1,
-            "licoup.tokens.input",
-            "100",
-            Temporality::Delta,
-            None,
-            "2026-09-21T00:00:00Z",
-        ));
-        assert_eq!(
-            index.ingest(retraction("obs-1", 2)),
-            IngestOutcome::Retracted
-        );
-        assert!(index.is_empty());
-        assert_eq!(
-            index.ingest(observation(
+        index
+            .ingest(observation(
                 "obs-1",
                 1,
                 "licoup.tokens.input",
                 "100",
                 Temporality::Delta,
                 None,
-                "2026-09-21T00:00:00Z"
-            )),
+                "2026-09-21T00:00:00Z",
+            ))
+            .expect("ingest");
+        assert_eq!(
+            index.ingest(retraction("obs-1", 2)).expect("ingest"),
+            IngestOutcome::Retracted
+        );
+        assert!(index.is_empty());
+        assert_eq!(
+            index
+                .ingest(observation(
+                    "obs-1",
+                    1,
+                    "licoup.tokens.input",
+                    "100",
+                    Temporality::Delta,
+                    None,
+                    "2026-09-21T00:00:00Z"
+                ))
+                .expect("ingest"),
             IngestOutcome::Stale
         );
         assert_eq!(
-            index.ingest(retraction("obs-1", 2)),
+            index.ingest(retraction("obs-1", 2)).expect("ingest"),
             IngestOutcome::AlreadyRetracted
         );
         assert_eq!(
-            index.ingest(observation(
-                "obs-1",
-                3,
-                "licoup.tokens.input",
-                "130",
-                Temporality::Delta,
-                None,
-                "2026-09-21T00:00:00Z"
-            )),
+            index
+                .ingest(observation(
+                    "obs-1",
+                    3,
+                    "licoup.tokens.input",
+                    "130",
+                    Temporality::Delta,
+                    None,
+                    "2026-09-21T00:00:00Z"
+                ))
+                .expect("ingest"),
             IngestOutcome::Inserted,
             "a strictly higher revision is a new report, not a resurrection of the old claim"
         );
@@ -401,7 +423,7 @@ mod tests {
         let first = observation(
             "obs-1",
             1,
-            "licoup.tokens.input",
+            "metera.tokens.input",
             "100",
             Temporality::Cumulative,
             Some("2026-09-21T00:00:00Z"),
@@ -424,7 +446,7 @@ mod tests {
         );
         assert_eq!(
             index
-                .counter_step(&second, "licoup.tokens.input")
+                .counter_step(&second, "metera.tokens.input")
                 .expect("step"),
             CounterStep::Delta(ExactNumber::parse("75").expect("75"))
         );
@@ -545,15 +567,58 @@ mod tests {
     #[test]
     fn observations_for_a_scope_are_filtered_by_metric() {
         let mut index = ObservationIndex::new();
-        index.ingest(observation(
+        let mut bound = observation(
             "obs-1",
             1,
-            "licoup.tokens.input",
+            "metera.tokens.input",
             "100",
             Temporality::Delta,
             None,
             "2026-09-21T00:00:00Z",
-        ));
+        );
+        let reading = bound
+            .observation
+            .metrics
+            .get_mut("metera.tokens.input")
+            .unwrap();
+        reading.includes = vec![
+            "metera.tokens.cached-input".into(),
+            "example.specialist/items".into(),
+            "licoup.tokens.cached-input".into(),
+        ];
+        assert_eq!(
+            index.ingest(bound.clone()).unwrap_err().field.as_deref(),
+            Some("metrics.includes")
+        );
+        bound
+            .observation
+            .metrics
+            .get_mut("metera.tokens.input")
+            .unwrap()
+            .includes
+            .pop();
+        index.ingest(bound.clone()).expect("ingest");
+        let queried = index.observations_for("scope-1", "metera.tokens.input");
+        let stored = &queried[0].observation;
+        assert_eq!(stored.schema, licoup_extension_contracts::wire::USAGE);
+        assert_eq!(
+            stored.metrics["licoup.tokens.input"].includes,
+            ["licoup.tokens.cached-input", "example.specialist/items"]
+        );
+        assert!(!stored.metrics.contains_key("metera.tokens.input"));
+        bound.observation.schema = "other.usage-observation.v1".into();
+        assert_eq!(
+            index.ingest(bound.clone()).unwrap_err().field.as_deref(),
+            Some("schema")
+        );
+        assert_eq!(
+            index
+                .counter_step(&bound, "licoup.tokens.input")
+                .unwrap_err()
+                .field
+                .as_deref(),
+            Some("schema")
+        );
         assert_eq!(
             index
                 .observations_for("scope-1", "licoup.tokens.input")

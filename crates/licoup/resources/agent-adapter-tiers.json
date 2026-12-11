@@ -168,29 +168,6 @@
       }
     },
     {
-      "agentId": "cursor",
-      "tier": "first-class",
-      "derivedFrom": {
-        "replayCovered": true,
-        "replayScenarios": [
-          "normal-turn",
-          "user-cancel",
-          "agent-error",
-          "streaming-interruption",
-          "native-resume"
-        ],
-        "reviewedReplayScenarios": [
-          "normal-turn",
-          "user-cancel",
-          "agent-error",
-          "streaming-interruption",
-          "native-resume"
-        ],
-        "e2eCovered": true,
-        "e2eEvidencePresent": true
-      }
-    },
-    {
       "agentId": "hermes",
       "tier": "best-effort",
       "derivedFrom": {

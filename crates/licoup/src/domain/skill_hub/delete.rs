@@ -25,7 +25,6 @@ const CATALOG_ROOT_PATTERNS: &[&[&str]] = &[
     &[".codex", "skills"],
     &[".github", "skills"],
     &[".copilot", "skills"],
-    &[".cursor", "skills"],
     &[".opencode", "skills"],
     &[".kilo", "skills"],
     &[".kimi", "skills"],

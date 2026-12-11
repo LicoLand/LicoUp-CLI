@@ -47,7 +47,6 @@ const SUPPORTED_AGENTS: &[&str] = &[
     "code",
     "codex",
     "copilot",
-    "cursor",
     "hermes",
     "kilo-code",
     "openclaw",

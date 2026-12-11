@@ -23,22 +23,36 @@ use crate::registration::{ADAPTER_ID, FRAMING};
 /// An adapter this package does not carry is refused rather than defaulted, so a
 /// fixture can never pass against a parser that was never constructed.
 pub fn replay_arm(adapter_id: &str) -> Result<Box<dyn FrameReplay>, String> {
+    replay_arm_for_scenario(adapter_id, "normal-turn")
+}
+
+pub fn replay_arm_for_scenario(
+    adapter_id: &str,
+    scenario: &str,
+) -> Result<Box<dyn FrameReplay>, String> {
     if adapter_id != ADAPTER_ID {
         return Err(format!(
             "no replayable parser is registered for adapter {adapter_id}"
         ));
     }
-    Ok(Box::new(Replay::new()))
+    Ok(Box::new(Replay {
+        expected: (scenario == "native-resume").then_some("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+        ..Replay::new()
+    }))
 }
 
 /// The parser this package's own driver constructs, driven from a transcript.
 pub struct Replay {
     parser: RpcParser,
+    expected: Option<&'static str>,
 }
 
 impl Replay {
     pub fn new() -> Self {
-        Self { parser: RpcParser }
+        Self {
+            parser: RpcParser,
+            expected: None,
+        }
     }
 }
 
@@ -61,6 +75,15 @@ impl FrameReplay for Replay {
         // The driver's own read loop parses one line with this parser, so the
         // arm does the same; the payload is the recorded line, newline excluded.
         match self.parser.parse_line(frame.payload.as_bytes()) {
+            Ok(effect)
+                if frame.index == 0
+                    && self.expected.is_some()
+                    && !matches!(&effect, RpcEffect::Handshake { accepted: true, session_id } if session_id.as_deref() == self.expected) =>
+            {
+                Ok(vec![
+                    json!({"error": "lico_agent_session_identity_mismatch", "stage": "protocol/handshake"}),
+                ])
+            }
             Ok(effect) => Ok(vec![effect_json(effect)]),
             Err(FrameError::Empty) => Ok(vec![json!({"error": "empty"})]),
             Err(FrameError::InvalidJson) => Ok(vec![json!({"error": "invalid_json"})]),

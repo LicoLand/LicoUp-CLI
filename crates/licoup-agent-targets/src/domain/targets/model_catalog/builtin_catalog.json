@@ -92,36 +92,6 @@
         }
       ]
     },
-    "cursor": {
-      "models": [
-        {
-          "name": "gpt-5.6-sol",
-          "reasoningEfforts": [],
-          "source": "https://forum.cursor.com/t/155648 (staff: High and Extra High are GPT-5.4 reasoning effort levels; selector Low/Medium/High/Extra High)"
-        },
-        {
-          "name": "gpt-5.6-terra",
-          "reasoningEfforts": [],
-          "source": "https://forum.cursor.com/t/155648"
-        },
-        {
-          "name": "gpt-5.6-luna",
-          "reasoningEfforts": [],
-          "source": "https://forum.cursor.com/t/155648"
-        },
-        {
-          "name": "gpt-5.5",
-          "reasoningEfforts": [],
-          "source": "https://forum.cursor.com/t/155648"
-        },
-        {
-          "name": "gpt-5.4",
-          "reasoningEfforts": [],
-          "source": "https://forum.cursor.com/t/155648"
-        }
-      ],
-      "notes": "Cursor Agent CLI fuses thinking intensity and context into the model selector (for example Fable 5 1M Medium). The picker has no independent reasoning-effort column."
-    },
     "copilot": {
       "models": [
         {

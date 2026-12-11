@@ -8,9 +8,9 @@ primitive, and the `licoup agent run` process entry of the single `licoup`
 binary. Update this projection when
 those implementations or their verification change.
 
-Lico Agent is a **first-party** LicoUp-owned runtime. It appears in the agent
-list as one ordinary option (`lico-agent`), peer to third-party adapters such as
-Pi or Codex. It is not a special Conversation, role, or orchestration owner.
+Lico Agent is a **first-party** LicoUp-owned runtime. An explicit send to
+`lico-agent` uses the bundled runtime, not the external agent discovery
+catalog. It is not a special Conversation, role, or orchestration owner.
 
 ## Capabilities
 
@@ -28,6 +28,15 @@ Pi or Codex. It is not a special Conversation, role, or orchestration owner.
 - Session/transcript state is parent-owned under
   `{portable}/client-state/lico-agent/`. The child process does not persist
   its own session store.
+
+## Sending through the CLI
+
+Send one `agent.conversation.send` request to `licoup serve --stdio`. Supply
+`agent: "lico-agent"`, `text`, a Gateway `model`, and `cwd` naming an existing
+bounded project directory. `gatewayPort` selects the loopback Gateway port
+(default `15722`); `profile` defaults to `base`. The host launches its own
+`agent run` subcommand. No executable hint, profile installation or prior
+discovery request is needed.
 
 ## Relation to canonical Conversations
 

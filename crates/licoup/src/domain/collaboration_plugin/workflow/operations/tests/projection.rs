@@ -38,7 +38,7 @@ fn mcp_file_changes_expand_once_per_agent_destination() {
         digest_sha256: "c".repeat(64),
         bytes: 5,
     });
-    for agent_id in ["cursor", "hermes"] {
+    for agent_id in ["copilot", "hermes"] {
         record.agent_destinations.push(AgentDestination {
             agent_id: agent_id.to_owned(),
             install_destination: format!("output/{agent_id}"),

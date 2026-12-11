@@ -24,7 +24,6 @@ const NATIVE_CAPABILITY_JSON: &str =
 pub(super) enum QuotaProvider {
     Antigravity,
     Codex,
-    Cursor,
     /// The Kimi Code CLI agent id is hyphenated; the wire value overrides the
     /// lowercase serde default.
     #[serde(rename = "kimi-code", alias = "kimicode")]
@@ -36,7 +35,6 @@ impl QuotaProvider {
         match self {
             Self::Antigravity => "antigravity",
             Self::Codex => "codex",
-            Self::Cursor => "cursor",
             Self::KimiCode => "kimi-code",
         }
     }
@@ -50,7 +48,6 @@ impl QuotaProvider {
         match agent_id.trim().to_ascii_lowercase().as_str() {
             "antigravity" => Some(Self::Antigravity),
             "codex" => Some(Self::Codex),
-            "cursor" => Some(Self::Cursor),
             "kimi-code" | "kimicode" => Some(Self::KimiCode),
             _ => None,
         }
@@ -62,7 +59,6 @@ impl QuotaProvider {
 pub(super) const QUOTA_PROVIDERS: &[QuotaProvider] = &[
     QuotaProvider::Antigravity,
     QuotaProvider::Codex,
-    QuotaProvider::Cursor,
     QuotaProvider::KimiCode,
 ];
 

@@ -47,6 +47,14 @@ pub fn runtime_executable(
     adapter: RuntimeAdapter,
     requested: &str,
 ) -> Result<String, RuntimeAdapterError> {
+    // `agent run` belongs to this host. It has no external discovery profile
+    // and must not resolve through a caller's binary hint or a cached install.
+    if adapter == RuntimeAdapter::LicoAgent {
+        return std::env::current_exe()
+            .ok()
+            .and_then(|path| path.into_os_string().into_string().ok())
+            .ok_or(RuntimeAdapterError::ExecutableUnavailable);
+    }
     runtime_executable_with_discovery(
         adapter,
         requested,

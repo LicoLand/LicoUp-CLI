@@ -288,6 +288,32 @@ fn unreadable_conversation_data_does_not_gate_independent_rpc() {
 }
 
 #[test]
+fn builtin_agent_send_reaches_the_bundled_child_without_an_installed_profile() {
+    let home = Home::new();
+    let project = home.0.join("project");
+    fs::create_dir(&project).unwrap();
+    let mut rpc = Session::new(&home);
+    // No server can listen on destination port zero. A protocol error from
+    // the child proves the real launch, handshake and prompt all succeeded.
+    rpc.call(
+        json!(1),
+        "agent.conversation.send",
+        json!({"agent":"lico-agent","text":"hello","model":"offline-model","cwd":project,"gatewayPort":0}),
+    );
+    let reply = loop {
+        let frame = rpc.next();
+        if frame["id"] == 1 {
+            break frame;
+        }
+    };
+    let result = &reply["result"];
+    assert_eq!(result["driverId"], "lico-agent-rpc", "{reply}");
+    assert_eq!(result["ok"], false);
+    assert_eq!(result["error"]["stage"], "protocol/error");
+    assert_eq!(result["error"]["code"], "lico_agent_turn_failed");
+}
+
+#[test]
 fn execution_observer_detaches_without_cancelling_the_synthetic_turn() {
     let home = Home::new();
     let executable = home

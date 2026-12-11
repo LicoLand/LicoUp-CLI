@@ -99,7 +99,6 @@ mod tests {
             HistoryAdapter::ClaudeCode,
             HistoryAdapter::Codex,
             HistoryAdapter::Copilot,
-            HistoryAdapter::Cursor,
             HistoryAdapter::DeepSeekHarness,
             HistoryAdapter::Devin,
             HistoryAdapter::Factory,
@@ -144,7 +143,7 @@ mod tests {
             Some(HistoryAdapter::DeepSeekHarness)
         );
         assert_eq!(
-            parser_kind(HistoryAdapter::Cursor, Path::new("notes.md")),
+            parser_kind(HistoryAdapter::Copilot, Path::new("notes.md")),
             None
         );
         assert_eq!(

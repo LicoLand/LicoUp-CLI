@@ -6,8 +6,8 @@ use std::time::Duration;
 /// Temporary official Antigravity CLI lane.
 ///
 /// Prompt and native conversation identity travel in launch arguments
-/// (`--print=<prompt>`, `--conversation=<id>`), matching Cursor's argv privacy
-/// exception. Session identity is recovered from the official Agent Hooks
+/// (`--print=<prompt>`, `--conversation=<id>`).
+/// Session identity is recovered from the official Agent Hooks
 /// contract (`conversationId` on stdin / `ANTIGRAVITY_CONVERSATION_ID`).
 pub const RUNTIME_PROTOCOL: &str = "antigravity-cli-argv-hook-v1";
 pub const DRIVER_ID: &str = "antigravity-cli";
