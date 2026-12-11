@@ -239,3 +239,41 @@ fn client_update_live_apply_that_aborts_releases_the_barrier_it_took() {
         AdmissionDecision::Idle
     );
 }
+
+#[test]
+fn busy_and_closed_apply_refuse_before_opening_archive() {
+    for closed in [false, true] {
+        let f = UpdateFixture::new();
+        let root = data_root(&f);
+        let params = live_apply_params(&f, &root);
+        fs::remove_file(f.staging.join("artifact.bin")).unwrap();
+        if closed {
+            WorkAdmission::open(&root)
+                .begin_maintenance(MaintenanceOperation::ClientReplacement)
+                .unwrap();
+        } else {
+            ConversationStore::open(&root)
+                .unwrap()
+                .prepare_runtime_dispatch(
+                    "fixture",
+                    "synthetic",
+                    "synthetic",
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+        }
+        let refusal = apply(&params).unwrap();
+        assert_eq!(
+            refusal["errorCode"],
+            if closed {
+                ADMISSION_CLOSED
+            } else {
+                ADMISSION_BLOCKED
+            }
+        );
+        assert_eq!(refusal["executed"], false);
+    }
+}

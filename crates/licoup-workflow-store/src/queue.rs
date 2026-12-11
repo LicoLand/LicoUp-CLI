@@ -85,6 +85,10 @@ impl DurableQueue {
         timestamp_unix_ms: i64,
         bounds: QueueBounds,
     ) -> std::result::Result<QueuedItem, QueueStoreError> {
+        let _arrival = self
+            .store
+            .admit_arrival()
+            .map_err(QueueStoreError::storage)?;
         self.store.with_connection_typed(
             |connection| -> std::result::Result<QueuedItem, QueueStoreError> {
                 let transaction = connection

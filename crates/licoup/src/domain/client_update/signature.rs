@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, anyhow, ensure};
 use base64::{Engine as _, engine::general_purpose};
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde_json::Value;
 
 use super::canonical::canonical_unsigned_bytes;
@@ -16,6 +16,10 @@ pub(super) fn verify_manifest_role_signatures(
     ensure!(
         offline_root_key_id != online_signing_key_id,
         "client update offline root and online signing keys must be distinct"
+    );
+    ensure!(
+        public_keys.get(offline_root_key_id) != public_keys.get(online_signing_key_id),
+        "client update signing roles require independent keys"
     );
     let verified = verify_all_signatures(manifest, public_keys)?;
     ensure!(
@@ -95,7 +99,7 @@ fn verify_all_signatures(
         let key = public_keys
             .get(key_id)
             .ok_or_else(|| anyhow!("client update signature key is unknown"))?;
-        key.verify(&payload, &Signature::from_bytes(&array))
+        key.verify_strict(&payload, &Signature::from_bytes(&array))
             .map_err(|_| anyhow!("client update signed document verification failed"))?;
     }
     Ok(verified)

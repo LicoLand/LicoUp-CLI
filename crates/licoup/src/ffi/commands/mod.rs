@@ -914,16 +914,48 @@ const fn optional_text_option(name: &'static str) -> OptionSpec {
     }
 }
 
-const UPDATE_CHECK_ROUTE_OPTIONS: &[OptionSpec] = &[
+const SELF_UPDATE_OPTIONS: &[OptionSpec] = &[
+    OptionSpec {
+        arity: OptionArity::Boolean,
+        ..optional_text_option("check")
+    },
+    OptionSpec {
+        arity: OptionArity::Boolean,
+        ..optional_text_option("force")
+    },
+    optional_text_option("repo"),
+    optional_text_option("manifest-path"),
+];
+
+const UPDATE_STATUS_ROUTE_OPTIONS: &[OptionSpec] = &[
     optional_text_option("target-release-track"),
     optional_text_option("manifest-path"),
-    optional_text_option("public-keys-path"),
     optional_text_option("revocation-path"),
     optional_text_option("source-path"),
     optional_text_option("source"),
     optional_text_option("repo"),
     optional_text_option("staging-root"),
     optional_text_option("state-root"),
+    optional_text_option("data-root"),
+    optional_text_option("execute"),
+    optional_text_option("install-root"),
+    optional_text_option("gui-pid"),
+    optional_text_option("wait-for-script"),
+];
+
+const UPDATE_CHECK_ROUTE_OPTIONS: &[OptionSpec] = &[
+    optional_text_option("target-release-track"),
+    optional_text_option("manifest-path"),
+    optional_text_option("revocation-path"),
+    optional_text_option("source-path"),
+    optional_text_option("source"),
+    optional_text_option("repo"),
+    optional_text_option("staging-root"),
+    optional_text_option("state-root"),
+    OptionSpec {
+        arity: OptionArity::Boolean,
+        ..optional_text_option("force")
+    },
     optional_text_option("execute"),
     optional_text_option("install-root"),
     optional_text_option("gui-pid"),
@@ -941,7 +973,6 @@ const RESOURCE_SCAN_OPTIONS: &[OptionSpec] = &[
 
 const UPDATE_ROUTE_OPTIONS: &[OptionSpec] = &[
     optional_text_option("manifest-path"),
-    optional_text_option("public-keys-path"),
     optional_text_option("revocation-path"),
     optional_text_option("source-path"),
     optional_text_option("source"),
@@ -956,7 +987,6 @@ const UPDATE_ROUTE_OPTIONS: &[OptionSpec] = &[
 
 const UPDATE_APPLY_ROUTE_OPTIONS: &[OptionSpec] = &[
     optional_text_option("manifest-path"),
-    optional_text_option("public-keys-path"),
     optional_text_option("revocation-path"),
     optional_text_option("source-path"),
     optional_text_option("source"),
@@ -2488,10 +2518,21 @@ fn build_command_table() -> CommandTable {
     });
     table.register_command(CommandSpec {
         source_module: "client_update.rs",
+        handler_name: "handle_self_update",
+        path: &["self-update"],
+        required_positionals: &[],
+        options: SELF_UPDATE_OPTIONS,
+        constraints: &[],
+        cardinality: CommandCardinality::Options,
+        handler: client_update::handle_self_update,
+        help: "Check or install a signed standalone CLI release",
+    });
+    table.register_command(CommandSpec {
+        source_module: "client_update.rs",
         handler_name: "handle_update",
         path: &["update", "status"],
         required_positionals: &[],
-        options: UPDATE_CHECK_ROUTE_OPTIONS,
+        options: UPDATE_STATUS_ROUTE_OPTIONS,
         constraints: UPDATE_ROUTE_CONSTRAINTS,
         cardinality: CommandCardinality::Options,
         handler: client_update::handle_update,
@@ -2524,7 +2565,7 @@ fn build_command_table() -> CommandTable {
         handler_name: "handle_update",
         path: &["update", "verify"],
         required_positionals: &[],
-        options: UPDATE_ROUTE_OPTIONS,
+        options: UPDATE_APPLY_ROUTE_OPTIONS,
         constraints: UPDATE_ROUTE_CONSTRAINTS,
         cardinality: CommandCardinality::Options,
         handler: client_update::handle_update,

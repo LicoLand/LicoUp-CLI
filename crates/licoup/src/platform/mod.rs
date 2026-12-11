@@ -58,6 +58,8 @@ pub mod runtime_adapters;
 pub mod secret_store;
 pub mod subagent_mcp_ensure;
 pub mod telegram_channel_service;
+#[cfg(windows)]
+pub mod windows_update_security;
 
 pub use acp_session_transport::resolve_interaction_approval as resolve_native_agent_interaction_approval;
 pub use native_agent_interaction::resolve as resolve_native_agent_interaction;

@@ -37,7 +37,7 @@ pub(super) struct UpdateFixture {
 impl UpdateFixture {
     pub(super) fn new() -> Self {
         let root = std::env::temp_dir().join(format!("licoup-update-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
+        licoup_foundation::platform::file_security::ensure_private_dir(&root).unwrap();
         let source = root.join("artifact.bin");
         fs::write(&source, b"signed-update-artifact").unwrap();
         Self {

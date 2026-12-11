@@ -201,3 +201,40 @@ fn trailing_json_flag_is_normalized_before_admission() {
         );
     }
 }
+
+#[test]
+fn update_worker_replies_once_to_empty_id_and_never_to_notification() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    for failure in [false, true] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let frames = super::super::serve_stdio_rpc_inner(
+            input(&[
+                json!({"jsonrpc":"2.0","id":"","method":"update.status","params":{}}),
+                json!({"jsonrpc":"2.0","method":"update.status","params":{}}),
+            ]),
+            Vec::new(),
+            |_, _| panic!("expected worker"),
+            None,
+            None,
+            false,
+            Workers {
+                handles: Vec::new(),
+                execute: Arc::new(move |cmd| {
+                    assert_eq!(cmd.path(), ["update", "status"]);
+                    count.fetch_add(1, Ordering::SeqCst);
+                    if failure {
+                        anyhow::bail!("synthetic refusal");
+                    }
+                    Ok(CliExecution::Json(json!({"ok":true})))
+                }),
+            },
+        )
+        .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        let reply: Value = serde_json::from_slice(&frames).unwrap();
+        assert_eq!(reply.get("id"), Some(&json!("")));
+        assert_eq!(reply.get("error").is_some(), failure);
+        assert_eq!(reply.get("result").is_some(), !failure);
+    }
+}

@@ -56,8 +56,15 @@ pub(super) fn check_github(params: &Value) -> Result<Value> {
     // A new observation replaces the previous check, including when it fails.
     // Cached manifests alone cannot authorize download, verify, or apply.
     super::receipt::bind_check_result(params, &json!({"updateAvailable": false}))?;
-    let cached = read_cached_release(params)?;
-    if let Some(cached) = cached.as_ref()
+    let force = super::params::bool_param(params, "force")?;
+    if force {
+        let path = cache_manifest_path(params)?;
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => bail!("client update github cache could not be invalidated"),
+        }
+    } else if let Some(cached) = read_cached_release(params)?
         && is_fresh(cached.checked_at)
     {
         let checked = verify_with_document(params, &cached.manifest)?;
@@ -507,12 +514,13 @@ fn cache_root(params: &Value) -> Result<PathBuf> {
 }
 
 fn cache_manifest_path(params: &Value) -> Result<PathBuf> {
-    Ok(cache_root(params)?.join("manifest.json"))
+    let root = cache_root(params)?;
+    licoup_foundation::platform::file_security::validate_private_path_ancestors(&root)?;
+    Ok(root.join("manifest.json"))
 }
 
 fn write_cache(params: &Value, manifest: &Value, tag: &str, release_url: &str) -> Result<()> {
     let root = cache_root(params)?;
-    fs::create_dir_all(&root).context("failed to create client update github cache root")?;
     let now = now_epoch_seconds();
     let entry = json!({
         "checkedAtEpochSeconds": now,
@@ -522,18 +530,19 @@ fn write_cache(params: &Value, manifest: &Value, tag: &str, release_url: &str) -
     let entry_text = serde_json::to_string(&entry).context("failed to serialize github cache")?;
     let manifest_text =
         serde_json::to_string(manifest).context("failed to serialize cached manifest")?;
-    let temporary = root.join(format!(".cache-{now}"));
-    fs::write(&temporary, format!("{entry_text}\n{manifest_text}\n"))
-        .context("failed to write client update github cache")?;
-    fs::rename(&temporary, cache_manifest_path(params)?)
-        .context("failed to finalize client update github cache")
+    licoup_foundation::platform::file_security::atomic_write_private_text(
+        &root.join("manifest.json"),
+        &format!("{entry_text}\n{manifest_text}\n"),
+    )
+    .context("failed to write client update github cache")
 }
 
 fn read_cached_release(params: &Value) -> Result<Option<CachedRelease>> {
     let path = cache_manifest_path(params)?;
-    let metadata = match fs::metadata(&path) {
+    let metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
-        Err(_) => return Ok(None),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => bail!("client update github cache is unreadable"),
     };
     ensure!(
         metadata.is_file() && metadata.len() <= MAX_UPDATE_METADATA_BYTES * 2,

@@ -170,3 +170,43 @@ The same option is admitted through `cli.execute`; otherwise the updater uses
 `LICOUP_CLIENT_PID`, then its parent. A candidate claims its receipt on normal
 startup only after replacement; a rejected candidate leaves restoration to
 the launcher.
+
+## Signed updates
+
+`update.status`, `update.check`, `update.download`, `update.verify`, and `update.apply`
+mirror `licoup update <action> --json`. Use camelCase CLI option names in RPC
+params. Status and verify accept an optional absolute `dataRoot`; live apply
+requires it. Without a track override the target is stable. `update.check`
+accepts `force: true` (`--force`) to discard the GitHub release cache.
+
+`cli.selfUpdate` mirrors `licoup self-update [--check] [--force] [--repo owner/name]
+[--manifest-path FILE] --json`.
+Both operate on the running standalone `licoup`, never a desktop-managed
+bundle (`ok: false`, `error.code: desktop_managed`). `check` validates the signed
+metadata and advances the local anti-replay checkpoint without downloading or
+installing an executable. `force` requests fresh upstream metadata; it never
+overrides signatures, expiry, sequence, version precedence, or release track.
+An installed stable version cannot select a prerelease. A prerelease can move
+to a newer prerelease or a newer stable version. Windows supports `--check`;
+standalone live install returns `ok: false`, `error.code:
+self_update_install_unsupported` before any fetch or install and must be done
+manually. An omitted RPC id is a notification; an empty string is a request id
+and receives one reply.
+
+The default source is the latest `LicoLand/LicoUp-CLI` release's
+`licoup-update-manifest.json`. This is a required release asset, generated
+from the final archives using the [release signer](../README.md#release-archives).
+The manifest contains `schemaVersion:
+"licoup-cli-update-1"`, a positive integer `sequence`, RFC3339 `expiresAt`,
+semver `version`, `artifacts`, and `signatures`. Each artifact has `targetId`
+(Rust triple), `fileName` (`licoup-<version>-<targetId>.tar.gz`), byte `size`,
+and hex `sha256`. Archives live in the `v<version>` release, or beside an
+explicit local manifest. The supported tar members are the regular `licoup`
+(`licoup.exe` on Windows) and optional packager `contract.json`.
+
+Both trusted roles sign sorted-key compact UTF-8 JSON excluding the top-level
+`signatures` field. Entries carry `keyId`, `algorithm: "Ed25519"` and base64
+`signature`. Only the keys compiled into the CLI are trusted. Requests cannot override them or redirect the installation’s replay checkpoint. The trusted keys document names `offlineRootKeyId`
+and `onlineSigningKeyId` and maps IDs to base64 public keys in `keys`. The two
+roles must use different key material. Reusing a sequence is allowed only for
+the same signed content, so install after check remains possible. The installation owns its lock and checkpoint in `.licoup-self-update` next to the executable; check therefore also needs write access there. The installed executable’s version is read under the installation lock.

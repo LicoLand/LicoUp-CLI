@@ -10,20 +10,20 @@ use crate::domain::client_update::params::staging_root;
 
 pub(super) fn prepare_staging_root(params: &Value) -> Result<PathBuf> {
     let requested = staging_root(params)?;
+    let requested = if requested.is_absolute() {
+        requested
+    } else {
+        std::env::current_dir()?.join(requested)
+    };
+    super::super::workspace::validate_root_location(&requested)?;
     if requested.exists() {
         ensure!(
             !fs::symlink_metadata(&requested)?.file_type().is_symlink(),
             "client update staging root must not be a symbolic link"
         );
     }
-    fs::create_dir_all(&requested).context("failed to create client update staging root")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut permissions = fs::metadata(&requested)?.permissions();
-        permissions.set_mode(0o700);
-        fs::set_permissions(&requested, permissions)?;
-    }
+    licoup_foundation::platform::file_security::ensure_private_dir(&requested)
+        .context("failed to secure client update staging root")?;
     let canonical = fs::canonicalize(&requested)
         .context("failed to canonicalize client update staging root")?;
     ensure!(

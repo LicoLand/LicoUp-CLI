@@ -9,12 +9,15 @@ import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const targets = {
-  'darwin:arm64': 'aarch64-apple-darwin',
-  'linux:arm64': 'aarch64-unknown-linux-gnu',
-  'linux:x64': 'x86_64-unknown-linux-gnu',
-  'win32:x64': 'x86_64-pc-windows-msvc',
-};
+const targetCatalogPath = path.join(root, 'crates/licoup/resources/cli-release-targets.json');
+
+function loadReleaseTargets() {
+  const doc = JSON.parse(readFileSync(targetCatalogPath, 'utf8'));
+  if (doc.schemaVersion !== 'licoup-cli-release-targets-1' || !Array.isArray(doc.targets)) {
+    throw new Error('invalid CLI release target catalog');
+  }
+  return doc.targets;
+}
 
 function releaseBuildEnv() {
   const env = { ...process.env };
@@ -104,12 +107,19 @@ function member(name, bytes, mode) {
 function main() {
   const { values } = parseArgs({ options: {
     binary: { type: 'string' }, target: { type: 'string' }, 'out-dir': { type: 'string' },
+    'desktop-only': { type: 'boolean' },
   } });
-  const target = values.target ?? targets[`${process.platform}:${process.arch}`];
-  if (!Object.values(targets).includes(target)) throw new Error('unsupported desktop CLI release target');
+  const releaseTargets = loadReleaseTargets();
+  const entry = values.target
+    ? releaseTargets.find((item) => item.targetId === values.target)
+    : releaseTargets.find((item) => item.nodePlatform === process.platform && item.nodeArch === process.arch);
+  if (!entry || (values['desktop-only'] && !entry.desktopBundled)) {
+    throw new Error('unsupported CLI release target');
+  }
+  const target = entry.targetId;
   const { productVersion: cliVersion } = JSON.parse(readFileSync(path.join(root, 'tools/cli-version.json'), 'utf8'));
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(cliVersion)) throw new Error('invalid CLI release version');
-  const name = target.includes('-windows-') ? 'licoup.exe' : 'licoup';
+  const name = entry.executableName;
   const bytes = readFileSync(values.binary ?? buildBinary(target));
   if (!bytes.length) throw new Error('empty CLI release binary');
   if (!values.binary) assertNoHostPaths(bytes);

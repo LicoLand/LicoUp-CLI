@@ -39,13 +39,16 @@ pub(super) fn verify_platform_update_authenticity(plan: &ApplyPlan) -> Result<bo
         .context("macOS update bundle identifier is missing")?;
     ensure_regular_app_directory(&plan.target_path, "installed")?;
     let staged_app = checked_app_directory(&plan.expanded_dir, app_dir)?;
-    verify_macos_update_authenticity_with_runner(
-        &plan.target_path,
-        &staged_app,
-        expected_bundle_id,
-        run_system_command,
-    )?;
+    verify_bundle_pair(&plan.target_path, &staged_app, expected_bundle_id)?;
     Ok(true)
+}
+
+pub(in crate::domain::client_update) fn verify_bundle_pair(
+    current: &Path,
+    candidate: &Path,
+    bundle: &str,
+) -> Result<()> {
+    verify_macos_update_authenticity_with_runner(current, candidate, bundle, run_system_command)
 }
 
 fn ensure_regular_app_directory(path: &Path, label: &str) -> Result<()> {
@@ -153,13 +156,6 @@ where
         "client update candidate signing team does not match the installed application"
     );
 
-    require_command_success(
-        run(
-            "/usr/bin/xcrun",
-            &["stapler", "validate", &staged].map(str::to_string),
-        )?,
-        "candidate notarization ticket",
-    )?;
     require_command_success(
         run(
             "/usr/sbin/spctl",

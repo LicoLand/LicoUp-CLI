@@ -47,6 +47,15 @@ fn main() -> Result<()> {
         .target(env_logger::Target::Stderr)
         .init();
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if args.as_slice() == [licoup_agent_antigravity::hook::CLI_SUBCOMMAND] {
+        return Ok(licoup_agent_antigravity::hook::main()?);
+    }
+    #[cfg(target_os = "macos")]
+    if let [op, root, attempt] = args.as_slice()
+        && op == "internal-update-launcher"
+    {
+        return licoup::domain::client_update::launcher_action(root.as_ref(), attempt);
+    }
     if args.as_slice() == ["--version"] {
         println!("licoup {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
@@ -78,7 +87,9 @@ fn main() -> Result<()> {
         // data lease here would prevent it from draining an exclusive barrier.
         || host_stop_control
         || args.first().map(String::as_str) == Some("backup");
-    let stateless_info_command = args.is_empty()
+    let self_update = args.first().is_some_and(|cmd| cmd == "self-update");
+    let stateless_info_command = self_update
+        || args.is_empty()
         || matches!(args.as_slice(), [cmd] if matches!(cmd.as_str(), "help" | "--help" | "-h" | "commands"))
         || matches!(args.as_slice(), [cmd, flag] if matches!(cmd.as_str(), "help" | "--help" | "-h" | "commands") && flag == "--json");
     let _data_home_access = if exclusive_data_home_process || stateless_info_command {
@@ -93,7 +104,7 @@ fn main() -> Result<()> {
     // The domain asks environment ports instead of inspecting the host itself.
     // This process installs the answers it can truthfully give; a port whose
     // installation fails stays fail-closed rather than fabricating a fact.
-    if let Err(error) = licoup::install_environment_ports() {
+    if !self_update && let Err(error) = licoup::install_environment_ports() {
         eprintln!("licoup environment ports remain unavailable: {error}");
     }
     if args.as_slice() == ["serve", "--stdio"] {
@@ -146,7 +157,12 @@ fn main() -> Result<()> {
             print_json(&json!(licoup::ffi::commands::cli_command_help()))
         }
         licoup::ffi::commands::CliExecution::Usage => print_usage(),
-        licoup::ffi::commands::CliExecution::Json(value) => print_json(&value),
+        licoup::ffi::commands::CliExecution::Json(value) => {
+            print_json(&value);
+            if self_update && value["ok"] == false {
+                std::process::exit(1);
+            }
+        }
         licoup::ffi::commands::CliExecution::Streamed => {}
     }
     Ok(())

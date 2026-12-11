@@ -1,77 +1,90 @@
-//! Script-driven forward-only live apply for macOS, Windows and Linux.
-//!
-//! The Rust core owns extraction and verification; the generated native
-//! script (executed by /bin/sh or powershell.exe) performs the exit-wait,
-//! atomic replacement, registration and relaunch using only
-//! OS-bundled tools. The script runs detached so it survives the CLI exit;
-//! the GUI exits itself after receiving the applied response.
+//! Verification precedes dispatch to the native macOS launcher or portable update script.
 
 pub(in crate::domain::client_update) mod macos_integrity;
 pub(super) mod plan;
 pub(super) mod script;
+#[cfg(not(target_os = "macos"))]
 mod spawn;
 
 use std::{fs, path::Path};
 
-use anyhow::{Context, Result, anyhow, ensure};
+#[cfg(not(target_os = "macos"))]
+use anyhow::{Context, anyhow};
+use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
 use super::{
-    archive::extract_signed_archive,
-    constants::CLIENT_UPDATE_MODE,
-    model::VerifiedUpdateSelection,
-    tree::{checked_app_directory, remove_generated_directory},
+    archive::extract_signed_archive, constants::CLIENT_UPDATE_MODE, model::VerifiedUpdateSelection,
+    tree::checked_app_directory,
 };
 use plan::ApplyPlan;
-use script::{
-    ScriptAction, apply_script, validate_bundle_id_arg, validate_script_args, validate_script_paths,
-};
+use script::{ScriptAction, validate_bundle_id_arg, validate_script_paths};
+#[cfg(not(target_os = "macos"))]
+use script::{apply_script, validate_script_args};
+#[cfg(not(target_os = "macos"))]
 use spawn::spawn_apply_script;
 
 pub(super) fn apply_live(
     selection: &VerifiedUpdateSelection,
-    staged_path: &Path,
+    staged: fs::File,
     params: &Value,
 ) -> Result<Value> {
-    let mut plan = build_plan(selection, staged_path, params, ScriptAction::Apply)?;
-    remove_generated_directory(&plan.expanded_dir)?;
-    fs::create_dir_all(&plan.expanded_dir)
-        .context("failed to create client update extraction root")?;
-    extract_signed_archive(selection, staged_path, &plan.expanded_dir)?;
+    let data_root = super::params::live_data_root(params)?;
+    let workspace = super::workspace::attempt(&data_root)?;
+    let plan = build_plan(selection, workspace.path(), params, ScriptAction::Apply)?;
+    fs::create_dir(&plan.expanded_dir)?;
+    extract_signed_archive(selection, staged, &plan.expanded_dir)?;
     validate_expanded_layout(&plan)?;
     let platform_authenticity_verified =
         macos_integrity::verify_platform_update_authenticity(&plan)?;
-    let data_root = super::params::live_data_root(params)?;
-    use super::handoff::{BACKUP, HANDOFF, prepare};
-    let handoff_path = data_root.join(HANDOFF);
-    let backup_path = data_root.join(BACKUP);
-    match fs::create_dir(&backup_path) {
-        Ok(()) => {}
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-            ensure!(
-                fs::symlink_metadata(&backup_path)?.is_dir()
-                    && fs::read_dir(&backup_path)?.next().is_none(),
-                "client update backup is not an empty directory"
-            );
-        }
-        Err(err) => return Err(err).context("client update backup directory failed"),
+    #[cfg(target_os = "macos")]
+    {
+        super::mac_swap::dispatch(&data_root, &plan, selection.receipt(), workspace)?;
     }
-    let ticket = prepare(&data_root, selection.receipt())?;
-    plan.ticket_path = Some(ticket.clone());
-    plan.handoff_path = Some(handoff_path.clone());
-    plan.backup_path = Some(backup_path);
-    let dispatch =
-        validate_plan_args(&plan, ScriptAction::Apply).and_then(|()| dispatch_script(&plan));
-    if let Err(error) = dispatch {
-        // Dispatch failed before ownership could pass to the candidate. The
-        // current binary remains authoritative and may clear this pre-handoff
-        // claim; after successful dispatch only forward repair is allowed.
-        let _lock = super::handoff::lock(&data_root)?;
-        if licoup_foundation::platform::file_security::remove_private_state_marker(&ticket)? {
-            licoup_foundation::platform::file_security::remove_private_state_marker(&handoff_path)
-                .context("failed to clear the pre-dispatch client update handoff")?;
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut plan = plan;
+        use super::handoff::{BACKUP, HANDOFF, prepare};
+        let handoff_path = data_root.join(HANDOFF);
+        let backup_path = data_root.join(BACKUP);
+        match fs::create_dir(&backup_path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                ensure!(
+                    fs::symlink_metadata(&backup_path)?.is_dir()
+                        && fs::read_dir(&backup_path)?.next().is_none(),
+                    "client update backup is not an empty directory"
+                );
+            }
+            Err(err) => return Err(err).context("client update backup directory failed"),
         }
-        return Err(error);
+        let mut receipt = selection.receipt();
+        receipt["workspace"] = workspace
+            .path()
+            .file_name()
+            .and_then(|s| s.to_str())
+            .context("invalid update workspace")?
+            .into();
+        let ticket = prepare(&data_root, receipt)?;
+        plan.ticket_path = Some(ticket.clone());
+        plan.handoff_path = Some(handoff_path.clone());
+        plan.backup_path = Some(backup_path);
+        let dispatch =
+            validate_plan_args(&plan, ScriptAction::Apply).and_then(|()| dispatch_script(&plan));
+        if let Err(error) = dispatch {
+            // Dispatch failed before ownership could pass to the candidate. The
+            // current binary remains authoritative and may clear this pre-handoff
+            // claim; after successful dispatch only forward repair is allowed.
+            let _lock = super::handoff::lock(&data_root)?;
+            if licoup_foundation::platform::file_security::remove_private_state_marker(&ticket)? {
+                licoup_foundation::platform::file_security::remove_private_state_marker(
+                    &handoff_path,
+                )
+                .context("failed to clear the pre-dispatch client update handoff")?;
+            }
+            return Err(error);
+        }
+        let _ = workspace.keep();
     }
     Ok(json!({
         "ok": true,
@@ -108,6 +121,14 @@ fn build_plan(
     action: ScriptAction,
 ) -> Result<ApplyPlan> {
     let plan = plan::build_apply_plan(selection, staged_path, params, action)?;
+    let target = fs::canonicalize(&plan.target_path)?;
+    let work = fs::canonicalize(staged_path)?;
+    ensure!(
+        !work.starts_with(&target) && !target.starts_with(&work),
+        "update workspace overlaps installation"
+    );
+    #[cfg(not(target_os = "macos"))]
+    super::workspace::trusted_directory(&plan.install_root)?;
     let path_args = [
         plan.install_root.to_string_lossy().to_string(),
         plan.expanded_dir.to_string_lossy().to_string(),
@@ -120,6 +141,7 @@ fn build_plan(
     Ok(plan)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn validate_plan_args(plan: &ApplyPlan, action: ScriptAction) -> Result<()> {
     let argv = script_argv(plan, action)?;
     let argv_refs: Vec<&str> = argv.iter().map(String::as_str).collect();
@@ -148,6 +170,7 @@ fn validate_plan_args(plan: &ApplyPlan, action: ScriptAction) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "macos"))]
 fn dispatch_script(plan: &ApplyPlan) -> Result<()> {
     let template = apply_script(plan.action);
     let script_parent = plan
@@ -188,31 +211,13 @@ fn validate_expanded_layout(plan: &ApplyPlan) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "macos"))]
 fn script_argv(plan: &ApplyPlan, action: ScriptAction) -> Result<Vec<String>> {
-    let mut args = Vec::new();
-    if std::env::consts::OS == "macos" {
-        args.push(
-            plan.app_dir
-                .clone()
-                .ok_or_else(|| anyhow!("macOS apply plan is missing the app directory"))?,
-        );
-        args.push(plan.install_root.to_string_lossy().to_string());
-        if action == ScriptAction::Apply {
-            args.push(plan.expanded_dir.to_string_lossy().to_string());
-        }
-        args.push(plan.gui_pid.clone());
-        args.push(
-            plan.bundle_id
-                .clone()
-                .ok_or_else(|| anyhow!("macOS apply plan is missing the bundle id"))?,
-        );
-    } else {
-        args.push(plan.install_root.to_string_lossy().to_string());
-        if action == ScriptAction::Apply {
-            args.push(plan.expanded_dir.to_string_lossy().to_string());
-        }
-        args.push(plan.gui_pid.clone());
-    }
+    let mut args = vec![
+        plan.install_root.to_string_lossy().into_owned(),
+        plan.expanded_dir.to_string_lossy().into_owned(),
+        plan.gui_pid.clone(),
+    ];
     if action == ScriptAction::Apply {
         args.push(
             plan.backup_path

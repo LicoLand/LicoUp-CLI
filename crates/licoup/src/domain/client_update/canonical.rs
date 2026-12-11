@@ -1,7 +1,7 @@
 use std::{
     fmt::Write as _,
     fs,
-    io::{BufReader, Read},
+    io::{self, Read},
     path::Path,
 };
 
@@ -52,7 +52,7 @@ pub(super) fn unsigned_document(document: &Value) -> Value {
     clone
 }
 
-pub(super) fn canonical_unsigned_bytes(document: &Value) -> Vec<u8> {
+pub fn canonical_unsigned_bytes(document: &Value) -> Vec<u8> {
     stable_stringify(&unsigned_document(document)).into_bytes()
 }
 
@@ -64,9 +64,17 @@ pub(super) fn canonical_unsigned_sha256(document: &Value) -> String {
     sha256_hex(&canonical_unsigned_bytes(document))
 }
 
-pub(super) fn sha256_file_exact(path: &Path, expected_size: u64) -> Result<String> {
+pub fn sha256_file_exact(path: &Path, expected_size: u64) -> Result<String> {
     let file =
         fs::File::open(path).with_context(|| "failed to open staged client update artifact")?;
+    hash_file_to(&file, expected_size, io::sink())
+}
+
+pub(super) fn hash_file_to(
+    mut file: &fs::File,
+    expected_size: u64,
+    mut output: impl io::Write,
+) -> Result<String> {
     let metadata = file
         .metadata()
         .context("failed to inspect staged client update artifact")?;
@@ -74,12 +82,11 @@ pub(super) fn sha256_file_exact(path: &Path, expected_size: u64) -> Result<Strin
         metadata.is_file() && metadata.len() == expected_size,
         "client update artifact size does not match signed metadata"
     );
-    let mut reader = BufReader::with_capacity(UPDATE_COPY_BUFFER_BYTES, file);
     let mut digest = Sha256::new();
     let mut buffer = [0_u8; UPDATE_COPY_BUFFER_BYTES];
     let mut total = 0_u64;
     loop {
-        let read = reader
+        let read = file
             .read(&mut buffer)
             .context("failed to read staged client update artifact")?;
         if read == 0 {
@@ -93,6 +100,7 @@ pub(super) fn sha256_file_exact(path: &Path, expected_size: u64) -> Result<Strin
             "client update artifact exceeds signed size"
         );
         digest.update(&buffer[..read]);
+        output.write_all(&buffer[..read])?;
     }
     ensure!(
         total == expected_size,

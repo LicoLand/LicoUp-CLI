@@ -121,16 +121,40 @@ pub(super) fn stage_selected_artifact(
     Ok(StagedArtifact { resumed })
 }
 
-pub(super) fn verified_staged_artifact(
+pub(super) fn verified_staged_snapshot(
     params: &Value,
     artifact: &VerifiedArtifact,
-) -> Result<std::path::PathBuf> {
+) -> Result<fs::File> {
+    use std::io::Seek;
+    // An open staging handle pins the inode, not its contents. Extract only
+    // from a private snapshot of the bytes that actually entered the hash.
+    let mut snapshot = tempfile::tempfile()?;
+    verify_staged_artifact_to(params, artifact, &mut snapshot)?;
+    snapshot.rewind()?;
+    Ok(snapshot)
+}
+
+pub(super) fn verify_staged_artifact_to(
+    params: &Value,
+    artifact: &VerifiedArtifact,
+    output: impl std::io::Write,
+) -> Result<PathBuf> {
     reject_artifact_overrides(params)?;
     let root = prepare_staging_root(params)?;
     let path = safe_staged_path(&root, &artifact.file_name)?;
     validate_staged_regular_file(&root, &path)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options
+        .open(&path)
+        .context("failed to open staged client update artifact")?;
     ensure!(
-        sha256_file_exact(&path, artifact.size)? == artifact.sha256,
+        super::canonical::hash_file_to(&file, artifact.size, output)? == artifact.sha256,
         "client update staged artifact digest does not match signed metadata"
     );
     Ok(path)

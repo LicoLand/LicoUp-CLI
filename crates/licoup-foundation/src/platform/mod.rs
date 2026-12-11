@@ -3,6 +3,7 @@ pub mod ansi_stripper;
 pub mod data_home_access;
 pub mod debug;
 pub mod file_security;
+pub mod maintenance;
 pub mod native_agent_interaction;
 pub mod paths;
 pub mod process_supervisor;

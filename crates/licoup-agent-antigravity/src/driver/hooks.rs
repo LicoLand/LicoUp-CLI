@@ -5,13 +5,8 @@
 //! in `~/.gemini/config/hooks.json`, whose only job is to record which native
 //! conversation the turn just ran.
 //!
-//! The hook command is the Antigravity adapter package's own program,
-//! `lico-agent-antigravity receipt`. The bridge used to generate a `/bin/sh`
-//! script beside the config and pipe the vendor payload into `python3`; that put
-//! two interpreters between the vendor client and LicoUp, and a machine without
-//! `python3` silently lost the conversation identity. The package program is a
-//! native executable that reads the payload itself, so the hook path needs no
-//! interpreter and no generated script at all.
+//! A shipped CLI invokes its own native receipt subcommand. Standalone adapter
+//! hosts can still use the package's `lico-agent-antigravity receipt` entry.
 //!
 //! What the bridge still owns is the *installation*: resolving the packaged
 //! program, writing the command into the user's hooks configuration without
@@ -181,7 +176,12 @@ pub(super) fn hook_command() -> Result<String, ProtocolFailure> {
 }
 
 fn hook_command_for(path: &Path) -> String {
-    format!("{} {RECEIPT_SUBCOMMAND}", shell_quote(path))
+    let subcommand = if path.file_stem().is_some_and(|name| name == "licoup") {
+        crate::hook::CLI_SUBCOMMAND
+    } else {
+        RECEIPT_SUBCOMMAND
+    };
+    format!("{} {subcommand}", shell_quote(path))
 }
 
 /// The packaged program, resolved beside the running client.
@@ -193,6 +193,9 @@ fn hook_command_for(path: &Path) -> String {
 fn package_program_path() -> Option<PathBuf> {
     let name = format!("{PACKAGE_PROGRAM}{}", std::env::consts::EXE_SUFFIX);
     let executable = std::env::current_exe().ok()?;
+    if executable.file_stem().is_some_and(|name| name == "licoup") {
+        return Some(executable);
+    }
     let mut candidates = Vec::new();
     if let Some(directory) =
         licoup_foundation::platform::paths::packaged_binary_directory(&executable)

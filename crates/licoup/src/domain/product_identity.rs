@@ -1,10 +1,15 @@
 use anyhow::{Context, Result, anyhow, bail};
 use semver::Version;
 use serde::{Deserialize, Serialize};
-use std::{fs, io::ErrorKind, path::Path, sync::OnceLock};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 
 fn embedded_track() -> &'static str {
-    option_env!("LICO_CLIENT_RELEASE_TRACK").unwrap_or("nightly")
+    option_env!("LICO_CLIENT_RELEASE_TRACK").unwrap_or("stable")
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -41,8 +46,8 @@ fn running_identity() -> Result<&'static Identity> {
                 return Ok(identity);
             }
             identity(
-                option_env!("LICO_CLIENT_PRODUCT_VERSION").unwrap_or("0.0.1-alpha"),
-                Some(embedded_track()),
+                option_env!("LICO_CLIENT_PRODUCT_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
+                option_env!("LICO_CLIENT_RELEASE_TRACK"),
             )
         })
         .as_ref()
@@ -71,15 +76,43 @@ fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
+fn portable_package_manifests(exe: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    exe.ancestors()
+        .skip(1)
+        .take(2)
+        .map(|root| root.join("package-metadata/licoup/packaging-modules.json"))
+}
+
+pub(super) fn desktop_managed_cli(exe: &Path) -> Result<bool> {
+    let exe = fs::canonicalize(exe).context("CLI installation unavailable")?;
+    if exe.ancestors().any(|p| {
+        p.file_name().is_some_and(|s| s == "Contents")
+            && p.parent()
+                .and_then(Path::extension)
+                .is_some_and(|s| s.eq_ignore_ascii_case("app"))
+    }) {
+        return Ok(true);
+    }
+    for dir in exe.ancestors().skip(1).take(2) {
+        let package = dir.join("package-metadata");
+        match fs::symlink_metadata(&package) {
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            // Even a damaged or partial desktop package is not a standalone installation.
+            _ => return Ok(true),
+        }
+    }
+    Ok(false)
+}
+
 fn packaged_identity(exe: &Path) -> Result<Option<Identity>> {
-    let Some(dir) = exe.parent() else {
-        return Ok(None);
-    };
     #[cfg(target_os = "macos")]
     {
         let outer = licoup_foundation::platform::paths::desktop_bundle_for_cli(exe)
             .map(|bundle| bundle.join("Contents"));
-        let own = dir.parent().filter(|_| dir.ends_with("Contents/MacOS"));
+        let own = exe
+            .parent()
+            .filter(|dir| dir.ends_with("Contents/MacOS"))
+            .and_then(Path::parent);
         for contents in outer.as_deref().into_iter().chain(own) {
             let path = contents.join("Info.plist");
             let Some(mut bytes) = read_if_present(&path)? else {
@@ -96,10 +129,8 @@ fn packaged_identity(exe: &Path) -> Result<Option<Identity>> {
             return plist_identity(std::str::from_utf8(&bytes)?).map(Some);
         }
     }
-    for root in Some(dir).into_iter().chain(dir.parent()) {
-        if let Some(bytes) =
-            read_if_present(&root.join("package-metadata/licoup/packaging-modules.json"))?
-        {
+    for manifest in portable_package_manifests(exe) {
+        if let Some(bytes) = read_if_present(&manifest)? {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]
             struct Metadata {
@@ -171,6 +202,21 @@ fn plist_identity(mut xml: &str) -> Result<Identity> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unbundled_identity_uses_package_version_and_release_track() {
+        let version =
+            option_env!("LICO_CLIENT_PRODUCT_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+        assert_eq!(running_product_version().unwrap(), version);
+        assert_eq!(
+            identity("0.3.4", None).unwrap().1.as_str(),
+            embedded_track()
+        );
+        assert_eq!(
+            identity("1.2.3-dev", None).unwrap().1,
+            ReleaseTrack::Nightly
+        );
+    }
 
     #[test]
     fn reads_top_level_plist_identity() {

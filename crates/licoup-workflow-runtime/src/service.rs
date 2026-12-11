@@ -4296,6 +4296,23 @@ mod tests {
         assert_eq!(inspect["result"]["terminal"]["status"], "completed");
         assert!(inspect["result"].get("entrySessionId").is_none());
 
+        let marker = root.join(licoup_foundation::platform::maintenance::RECORD);
+        licoup_foundation::platform::file_security::atomic_write_private_text(&marker, "{}")
+            .unwrap();
+        let mut blocked = request();
+        blocked["idempotencyKey"] = json!("another-assistant-run");
+        let refusal = service.execute(blocked);
+        assert!(match refusal {
+            Ok(value) => value["ok"] == false,
+            Err(error) => error.to_string().contains("maintenance_in_progress"),
+        });
+        assert!(
+            licoup_workflow_store::read_unfinished_local_work(&root)
+                .unwrap()
+                .is_idle()
+        );
+        licoup_foundation::platform::file_security::remove_private_state_marker(&marker).unwrap();
+
         let replay = service.execute(request()).unwrap();
         assert_eq!(replay["ok"], true, "{replay}");
         assert_eq!(replay["result"]["runId"].as_str().unwrap(), run_id.as_str());

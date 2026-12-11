@@ -163,6 +163,8 @@ rand_core.workspace = true
 regex.workspace = true
 zeroize.workspace = true
 tar.workspace = true
+tempfile.workspace = true
+same-file = "1"
 flate2.workspace = true
 zip.workspace = true
 acop-usage-source = { workspace = true }
@@ -185,8 +187,11 @@ security-framework-sys = { version = "2.17.0", features = ["OSX_10_15"] }
 dbus-secret-service = { version = "4.1.0", features = ["crypto-rust"] }
 
 [target.'cfg(windows)'.dependencies]
+widestring = "1"
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
+  "Win32_Security_Authorization",
+  "Win32_System_SystemServices",
   "Win32_Storage_FileSystem",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Threading",
@@ -219,6 +224,15 @@ licoup-foundation = { workspace = true, features = ["test-support"] }
 zstd.workspace = true
 criterion = "0.5"
 rand_chacha = "0.3"
+
+[[example]]
+name = "build-interop-verifier"
+path = "../../tools/scripts/build-interop-verifier.rs"
+
+[[example]]
+name = "sign-cli-release"
+path = "../../tools/scripts/sign-cli-release.rs"
+test = true
 
 [[bench]]
 name = "native_backend"

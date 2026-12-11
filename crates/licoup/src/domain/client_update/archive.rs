@@ -15,10 +15,9 @@ const MAX_EXPANDED_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
 pub(super) fn extract_signed_archive(
     selection: &VerifiedUpdateSelection,
-    staged_path: &Path,
+    file: fs::File,
     extraction_root: &Path,
 ) -> Result<()> {
-    let file = fs::File::open(staged_path).context("failed to open signed update archive")?;
     let expanded_limit = selection
         .artifact
         .size

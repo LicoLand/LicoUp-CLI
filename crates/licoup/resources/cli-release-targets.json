@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "licoup-cli-release-targets-1",
+  "targets": [
+    {
+      "targetId": "aarch64-apple-darwin",
+      "rustOs": "macos",
+      "rustArch": "aarch64",
+      "rustEnv": "",
+      "nodePlatform": "darwin",
+      "nodeArch": "arm64",
+      "executableName": "licoup",
+      "desktopBundled": true
+    },
+    {
+      "targetId": "x86_64-apple-darwin",
+      "rustOs": "macos",
+      "rustArch": "x86_64",
+      "rustEnv": "",
+      "nodePlatform": "darwin",
+      "nodeArch": "x64",
+      "executableName": "licoup",
+      "desktopBundled": false
+    },
+    {
+      "targetId": "aarch64-unknown-linux-gnu",
+      "rustOs": "linux",
+      "rustArch": "aarch64",
+      "rustEnv": "gnu",
+      "nodePlatform": "linux",
+      "nodeArch": "arm64",
+      "executableName": "licoup",
+      "desktopBundled": true
+    },
+    {
+      "targetId": "x86_64-unknown-linux-gnu",
+      "rustOs": "linux",
+      "rustArch": "x86_64",
+      "rustEnv": "gnu",
+      "nodePlatform": "linux",
+      "nodeArch": "x64",
+      "executableName": "licoup",
+      "desktopBundled": true
+    },
+    {
+      "targetId": "x86_64-pc-windows-msvc",
+      "rustOs": "windows",
+      "rustArch": "x86_64",
+      "rustEnv": "msvc",
+      "nodePlatform": "win32",
+      "nodeArch": "x64",
+      "executableName": "licoup.exe",
+      "desktopBundled": true
+    },
+    {
+      "targetId": "aarch64-pc-windows-msvc",
+      "rustOs": "windows",
+      "rustArch": "aarch64",
+      "rustEnv": "msvc",
+      "nodePlatform": "win32",
+      "nodeArch": "arm64",
+      "executableName": "licoup.exe",
+      "desktopBundled": false
+    }
+  ]
+}

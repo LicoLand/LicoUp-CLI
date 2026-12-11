@@ -14,17 +14,23 @@ use super::super::{
 };
 use super::script::ScriptAction;
 
-pub(super) struct ApplyPlan {
+pub(in crate::domain::client_update) struct ApplyPlan {
+    #[cfg(not(target_os = "macos"))]
     pub action: ScriptAction,
     pub install_root: PathBuf,
     pub app_dir: Option<String>,
     pub bundle_id: Option<String>,
     pub target_path: PathBuf,
     pub expanded_dir: PathBuf,
+    #[cfg(not(target_os = "macos"))]
     pub script_path: PathBuf,
+    #[cfg(not(target_os = "macos"))]
     pub log_path: PathBuf,
+    #[cfg(not(target_os = "macos"))]
     pub handoff_path: Option<PathBuf>,
+    #[cfg(not(target_os = "macos"))]
     pub backup_path: Option<PathBuf>,
+    #[cfg(not(target_os = "macos"))]
     pub ticket_path: Option<PathBuf>,
     pub gui_pid: String,
     pub wait: bool,
@@ -32,14 +38,10 @@ pub(super) struct ApplyPlan {
 
 pub(super) fn build_apply_plan(
     selection: &VerifiedUpdateSelection,
-    staged_path: &Path,
+    workspace: &Path,
     params: &Value,
-    action: ScriptAction,
+    _action: ScriptAction,
 ) -> Result<ApplyPlan> {
-    let staging_root = staged_path
-        .parent()
-        .context("client update staged artifact root is invalid")?;
-    let binding = binding_suffix(selection)?;
     let strategy = selection.artifact.installer_strategy.as_str();
     let (install_root, app_dir, bundle_id) = match (std::env::consts::OS, strategy) {
         ("macos", "app-bundle-replacement") => {
@@ -74,34 +76,26 @@ pub(super) fn build_apply_plan(
     };
     ensure_guarded_target(&target_path)?;
     Ok(ApplyPlan {
-        action,
+        #[cfg(not(target_os = "macos"))]
+        action: _action,
         install_root,
         app_dir,
         bundle_id,
         target_path,
-        expanded_dir: staging_root.join(format!(".expanded-{binding}")),
-        script_path: staging_root.join(".scripts").join(format!(
-            "apply-{binding}.{}",
-            super::script::script_extension()
-        )),
-        log_path: staging_root.join(format!("apply-{binding}.log")),
+        expanded_dir: workspace.join("expanded"),
+        #[cfg(not(target_os = "macos"))]
+        script_path: workspace.join(format!("apply.{}", super::script::script_extension())),
+        #[cfg(not(target_os = "macos"))]
+        log_path: workspace.join("launcher.log"),
+        #[cfg(not(target_os = "macos"))]
         handoff_path: None,
+        #[cfg(not(target_os = "macos"))]
         backup_path: None,
+        #[cfg(not(target_os = "macos"))]
         ticket_path: None,
         gui_pid: resolved_gui_pid(params)?,
         wait: bool_param(params, "waitForScript")?,
     })
-}
-
-pub(super) fn binding_suffix(selection: &VerifiedUpdateSelection) -> Result<String> {
-    let receipt = selection.receipt();
-    let receipt_id = receipt["receiptId"]
-        .as_str()
-        .context("client update artifact receiptId is missing")?;
-    receipt_id
-        .strip_prefix("sha256:")
-        .map(ToOwned::to_owned)
-        .context("client update artifact receiptId is invalid")
 }
 
 fn install_root_override(params: &Value) -> Result<Option<PathBuf>> {

@@ -17,6 +17,8 @@ mod metadata;
 mod native_runner;
 // Linux can verify update metadata, but does not yet consume every
 // platform-specific artifact descriptor field.
+#[cfg(target_os = "macos")]
+mod mac_swap;
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 mod model;
 mod params;
@@ -24,12 +26,16 @@ mod receipt;
 mod release;
 mod revocation;
 mod selection;
+pub mod self_update;
 mod signature;
 mod staging;
 mod status;
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 mod tree;
 mod verify;
+mod workspace;
+#[cfg(target_os = "macos")]
+pub use mac_swap::launcher_action;
 
 pub use apply::apply;
 pub use check::check;

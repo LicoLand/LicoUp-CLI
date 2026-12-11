@@ -1,25 +1,30 @@
-use super::super::params::{allowed_transition, product_version, target_release_track};
+use super::super::params::{product_version, select_track, target_release_track};
 use super::support::*;
 use crate::domain::product_identity::ReleaseTrack;
 
 #[test]
 fn client_update_release_track_transition_matrix_is_closed() {
-    assert!(allowed_transition(
-        ReleaseTrack::Nightly,
-        ReleaseTrack::Nightly
-    ));
-    assert!(allowed_transition(
-        ReleaseTrack::Nightly,
-        ReleaseTrack::Stable
-    ));
-    assert!(allowed_transition(
-        ReleaseTrack::Stable,
-        ReleaseTrack::Stable
-    ));
-    assert!(!allowed_transition(
-        ReleaseTrack::Stable,
-        ReleaseTrack::Nightly
-    ));
+    for running in [ReleaseTrack::Nightly, ReleaseTrack::Stable] {
+        assert_eq!(
+            select_track(&json!({}), running).unwrap(),
+            ReleaseTrack::Stable
+        );
+        for key in [
+            "targetReleaseTrack",
+            "target-release-track",
+            "boundTargetReleaseTrack",
+        ] {
+            assert_eq!(
+                select_track(&json!({key:"stable"}), running).unwrap(),
+                ReleaseTrack::Stable
+            );
+            let selected = select_track(&json!({key:"nightly"}), running);
+            match running {
+                ReleaseTrack::Nightly => assert_eq!(selected.unwrap(), ReleaseTrack::Nightly),
+                ReleaseTrack::Stable => assert!(selected.is_err()),
+            }
+        }
+    }
 }
 
 #[test]

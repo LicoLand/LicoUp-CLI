@@ -69,6 +69,7 @@ pub const CURRENT_SCHEMA_VERSION: &str = "19";
 
 #[derive(Clone, Debug)]
 pub struct ConversationStore {
+    data_root: Option<PathBuf>,
     pool: Arc<ConversationPool>,
 }
 
@@ -517,6 +518,13 @@ pub struct ConversationRuntimeScope {
 }
 
 impl ConversationStore {
+    fn admit_arrival(&self) -> anyhow::Result<Option<std::fs::File>> {
+        self.data_root
+            .as_deref()
+            .map(licoup_foundation::platform::maintenance::admit_arrival)
+            .transpose()
+    }
+
     pub fn open(portable_root: &Path) -> StoreResult<Self> {
         let root = portable_root.join("client-state").join("conversations");
         let db_path = root.join(DATABASE_FILE);
@@ -524,6 +532,7 @@ impl ConversationStore {
         path_security::ensure_private_dir(&portable_root.join("client-state"))?;
         path_security::ensure_private_dir(&root)?;
         let store = Self {
+            data_root: Some(portable_root.to_path_buf()),
             pool: ConversationPool::new(db_path),
         };
         // Initialization is idempotent for every prior state: a current store
@@ -547,6 +556,7 @@ impl ConversationStore {
         path_security::ensure_private_dir(&portable_root.join("client-state"))?;
         path_security::ensure_private_dir(&root)?;
         let store = Self {
+            data_root: Some(portable_root.to_path_buf()),
             pool: ConversationPool::new(db_path),
         };
         store.with_connection(|connection| initialize_schema(connection))?;
@@ -559,6 +569,7 @@ impl ConversationStore {
         let path =
             std::env::temp_dir().join(format!("lico-conversation-{}.sqlite3", Uuid::new_v4()));
         let store = Self {
+            data_root: None,
             pool: ConversationPool::new(path),
         };
         store.with_connection(|connection| initialize_schema(connection))?;
@@ -641,6 +652,7 @@ impl ConversationStore {
         causation_id: Option<&str>,
         requested_dispatch_id: Option<&str>,
     ) -> StoreResult<ConversationRuntimeScope> {
+        let _arrival = self.admit_arrival()?;
         validate_identifier(agent_id, "runtime_agent_id")?;
         validate_required_text(text, "runtime_user_text")?;
         if conversation_id.is_some() != membership_id.is_some() {
@@ -2524,6 +2536,7 @@ impl ConversationStore {
         membership_ids: &[String],
         attachments: &[ImageAttachment],
     ) -> StoreResult<(ConversationEvent, Vec<DirectTurn>)> {
+        let _arrival = self.admit_arrival()?;
         validate_identifier(conversation_id, "conversation_id")?;
         if attachments.is_empty() {
             validate_required_text(content, "message_content")?;
@@ -2855,6 +2868,7 @@ impl ConversationStore {
         source_event_id: &str,
         membership_ids: &[String],
     ) -> StoreResult<Vec<DirectTurn>> {
+        let _arrival = self.admit_arrival()?;
         if membership_ids.len() > 100 {
             return Err(anyhow!("mention_limit_exceeded"));
         }
@@ -3215,6 +3229,7 @@ impl ConversationStore {
         operation: &str,
         session_mode: DispatchSessionMode,
     ) -> StoreResult<ConversationDispatch> {
+        let _arrival = self.admit_arrival()?;
         validate_identifier(conversation_id, "conversation_id")?;
         validate_identifier(membership_id, "membership_id")?;
         validate_required_text(operation, "dispatch_operation")?;

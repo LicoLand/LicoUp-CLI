@@ -535,7 +535,13 @@ pub(super) fn serve_host() -> Result<()> {
         return Ok(());
     };
     let name = licoup::platform::conversation_host_transport::endpoint_name()?;
-    let listener = match ListenerOptions::new()
+    let options = || -> io::Result<ListenerOptions<'static>> {
+        #[cfg(windows)]
+        return licoup::platform::windows_update_security::listener_options();
+        #[cfg(unix)]
+        Ok(ListenerOptions::new())
+    };
+    let listener = match options()?
         .name(name)
         .nonblocking(ListenerNonblockingMode::Accept)
         .try_overwrite(false)
@@ -555,7 +561,7 @@ pub(super) fn serve_host() -> Result<()> {
             if endpoint_accepts_connections_within(STALE_HOST_WAIT) {
                 return Err(error).context("conversation host listener already active");
             }
-            ListenerOptions::new()
+            options()?
                 .name(licoup::platform::conversation_host_transport::endpoint_name()?)
                 .nonblocking(ListenerNonblockingMode::Accept)
                 .try_overwrite(true)
@@ -738,6 +744,12 @@ fn serve_listener(
         }
         match listener.accept() {
             Ok(stream) => {
+                #[cfg(unix)]
+                if licoup::platform::conversation_host_transport::authenticate_peer(&stream)
+                    .is_err()
+                {
+                    continue;
+                }
                 // macOS may propagate O_NONBLOCK from the listener despite
                 // ListenerNonblockingMode::Accept. Each accepted RPC session
                 // is served by its own thread and must block between frames.

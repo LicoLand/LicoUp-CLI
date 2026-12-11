@@ -169,19 +169,51 @@ pub fn endpoint_name_for_root(root: &Path) -> Result<interprocess::local_socket:
 
 pub fn connect() -> io::Result<Stream> {
     let name = endpoint_name().map_err(io::Error::other)?;
-    Stream::connect(name)
+    let stream = Stream::connect(name)?;
+    #[cfg(unix)]
+    authenticate_peer(&stream)?;
+    Ok(stream)
 }
 
 /// Connect only when the host has already published its private endpoint.
 /// Unlike `connect`, this read-only lookup never creates a directory or token.
 pub fn connect_existing() -> io::Result<Stream> {
     let name = existing_endpoint_name().map_err(io::Error::other)?;
-    Stream::connect(name)
+    let stream = Stream::connect(name)?;
+    #[cfg(unix)]
+    authenticate_peer(&stream)?;
+    Ok(stream)
+}
+
+#[cfg(unix)]
+pub fn authenticate_peer(stream: &Stream) -> io::Result<()> {
+    use interprocess::local_socket::traits::StreamCommon as _;
+    authorize_uid(
+        stream.peer_creds()?.euid(),
+        nix::unistd::Uid::effective().as_raw(),
+    )
+}
+
+#[cfg(unix)]
+fn authorize_uid(peer: Option<libc::uid_t>, owner: libc::uid_t) -> io::Result<()> {
+    if peer == Some(owner) {
+        Ok(())
+    } else {
+        Err(io::ErrorKind::PermissionDenied.into())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn host_refuses_foreign_or_unavailable_kernel_peer_credentials() {
+        assert!(authorize_uid(Some(123), 123).is_ok());
+        assert!(authorize_uid(Some(124), 123).is_err());
+        assert!(authorize_uid(None, 123).is_err());
+    }
 
     #[test]
     fn endpoint_is_stable_and_private_to_the_portable_root() {

@@ -20,7 +20,7 @@ use crate::state_machines::update_handoff;
 
 /// Record schema written by this owner.
 pub(super) const BARRIER_SCHEMA: &str = "v0.0.1:maintenance-admission-1";
-const BARRIER_RECORD: &str = "client-state/maintenance-admission.json";
+use licoup_foundation::platform::maintenance::RECORD as BARRIER_RECORD;
 const MAX_BARRIER_BYTES: usize = 16 * 1024;
 
 /// The close-admission barrier a maintenance switch holds.

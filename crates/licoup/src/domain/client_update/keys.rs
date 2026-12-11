@@ -1,12 +1,21 @@
-use std::{collections::BTreeMap, fs};
+use std::collections::BTreeMap;
+#[cfg(test)]
+use std::fs;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine as _, engine::general_purpose};
 use ed25519_dalek::VerifyingKey;
 use serde_json::{Map, Value};
 
+#[cfg(test)]
 use super::{constants::MAX_UPDATE_METADATA_BYTES, params::json_text};
 
+#[cfg(not(test))]
+pub(super) fn load_public_keys(_params: &Value) -> Result<BTreeMap<String, VerifyingKey>> {
+    parse_public_keys_document(&super::github_source::bundled_public_keys_document()?)
+}
+
+#[cfg(test)]
 pub(super) fn load_public_keys(params: &Value) -> Result<BTreeMap<String, VerifyingKey>> {
     let document = if let Some(path) =
         json_text(params, &["publicKeysPath", "public-keys-path", "keysPath"])
@@ -30,7 +39,9 @@ pub(super) fn load_public_keys(params: &Value) -> Result<BTreeMap<String, Verify
     parse_public_keys_document(&document)
 }
 
-fn parse_public_keys_document(document: &Value) -> Result<BTreeMap<String, VerifyingKey>> {
+pub(super) fn parse_public_keys_document(
+    document: &Value,
+) -> Result<BTreeMap<String, VerifyingKey>> {
     let root = document
         .as_object()
         .ok_or_else(|| anyhow!("client update public keys document must be an object"))?;

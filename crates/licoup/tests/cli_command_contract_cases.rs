@@ -26,7 +26,7 @@ const MAX_CLI_ARGUMENT_BYTES: usize = 2 * 1024 * 1024;
 // re-derived from `build_command_table` whenever a route lands. The
 // cross-device entry's five routes and the project family's routes are part of
 // the registry and were missing from this authority before them.
-const AUTHORITATIVE_ROUTE_COUNT: usize = 185;
+const AUTHORITATIVE_ROUTE_COUNT: usize = 186;
 /// The  catalog also carries the three process-mode lanes the binary
 /// serves before command admission (, ,
 /// ).
@@ -1602,7 +1602,7 @@ fn stdio_boot_claims_installed_candidate_before_first_resource_scan() {
     let backup = root.join(".licoup-update-backup");
     fs::create_dir(&backup).unwrap();
     fs::write(backup.join("old"), b"old").unwrap();
-    let receipt = json!({"version":"0.0.1-alpha", "targetReleaseTrack":"nightly", "receiptId": format!("sha256:{}", "a".repeat(64))});
+    let receipt = json!({"version":licoup::domain::product_identity::running_product_version().unwrap(), "targetReleaseTrack":licoup::domain::product_identity::ReleaseTrack::running().unwrap().as_str(), "receiptId": format!("sha256:{}", "a".repeat(64))});
     fs::write(&handoff, receipt.to_string()).unwrap();
     let mut args = strings([
         "resource-usage",
@@ -2291,6 +2291,13 @@ fn route_authorities() -> Vec<RouteAuthority> {
         "resource_usage.rs",
         "handle_resource_usage_scan",
         &["resource-usage scan"],
+        Options,
+    );
+    add_authority_routes(
+        &mut routes,
+        "client_update.rs",
+        "handle_self_update",
+        &["self-update"],
         Options,
     );
     add_authority_routes(
@@ -3258,10 +3265,44 @@ fn options_for_route(path: &str) -> Vec<OptionAuthority> {
             },
         ],
         "mcp http preview" | "mcp http execute" => &[value_option("stdin-json", Json, true)],
-        "update status" | "update check" => &[
+        "self-update" => &[
+            boolean_option("check"),
+            boolean_option("force"),
+            value_option("repo", Text, false),
+            value_option("manifest-path", Text, false),
+        ],
+        "update status" => &[
             value_option("target-release-track", Text, false),
             value_option("manifest-path", Text, false),
-            value_option("public-keys-path", Text, false),
+            value_option("revocation-path", Text, false),
+            value_option("source-path", Text, false),
+            value_option("source", Text, false),
+            value_option("repo", Text, false),
+            value_option("staging-root", Text, false),
+            value_option("state-root", Text, false),
+            value_option("data-root", Text, false),
+            value_option("execute", Text, false),
+            value_option("install-root", Text, false),
+            value_option("gui-pid", Text, false),
+            value_option("wait-for-script", Text, false),
+        ],
+        "update check" => &[
+            value_option("target-release-track", Text, false),
+            value_option("manifest-path", Text, false),
+            value_option("revocation-path", Text, false),
+            value_option("source-path", Text, false),
+            value_option("source", Text, false),
+            value_option("repo", Text, false),
+            value_option("staging-root", Text, false),
+            value_option("state-root", Text, false),
+            boolean_option("force"),
+            value_option("execute", Text, false),
+            value_option("install-root", Text, false),
+            value_option("gui-pid", Text, false),
+            value_option("wait-for-script", Text, false),
+        ],
+        "update download" => &[
+            value_option("manifest-path", Text, false),
             value_option("revocation-path", Text, false),
             value_option("source-path", Text, false),
             value_option("source", Text, false),
@@ -3273,23 +3314,8 @@ fn options_for_route(path: &str) -> Vec<OptionAuthority> {
             value_option("gui-pid", Text, false),
             value_option("wait-for-script", Text, false),
         ],
-        "update download" | "update verify" => &[
+        "update apply" | "update verify" => &[
             value_option("manifest-path", Text, false),
-            value_option("public-keys-path", Text, false),
-            value_option("revocation-path", Text, false),
-            value_option("source-path", Text, false),
-            value_option("source", Text, false),
-            value_option("repo", Text, false),
-            value_option("staging-root", Text, false),
-            value_option("state-root", Text, false),
-            value_option("execute", Text, false),
-            value_option("install-root", Text, false),
-            value_option("gui-pid", Text, false),
-            value_option("wait-for-script", Text, false),
-        ],
-        "update apply" => &[
-            value_option("manifest-path", Text, false),
-            value_option("public-keys-path", Text, false),
             value_option("revocation-path", Text, false),
             value_option("source-path", Text, false),
             value_option("source", Text, false),

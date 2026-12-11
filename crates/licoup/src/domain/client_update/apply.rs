@@ -55,17 +55,22 @@ pub const ADMISSION_UNAVAILABLE: &str = "client_update_admission_unavailable";
 
 pub fn apply(params: &Value) -> Result<Value> {
     reject_artifact_overrides(params)?;
-    let (selection, staged_path) = verify_staged_selection(params)?;
     let execute = bool_param(params, "execute")?;
     if !execute {
-        return Ok(planned(&selection));
+        return Ok(planned(&verify_staged_selection(params)?));
     }
     let data_root = live_data_root(params)?;
+    super::workspace::validate_root_location(&data_root)?;
+    let selection = super::selection::require_available_selection(params)?;
+    if let Some((code, answer)) = preflight_refusal(&data_root) {
+        return Ok(refusal(&selection, code, answer));
+    }
+    let staged = super::staging::verified_staged_snapshot(params, &selection.artifact)?;
     let (owner, barrier) = match admit_replacement(&data_root) {
         Replacement::Held { owner, barrier } => (owner, barrier),
         Replacement::Refused { code, answer } => return Ok(refusal(&selection, code, answer)),
     };
-    match super::native_runner::apply_live(&selection, &staged_path, params) {
+    match super::native_runner::apply_live(&selection, staged, params) {
         Ok(applied) => Ok(applied),
         // Dispatch failed before ownership could pass to the candidate, so this
         // process still owns the switch and releases the barrier it took. A
@@ -82,6 +87,32 @@ pub fn apply(params: &Value) -> Result<Value> {
             }
             Err(error)
         }
+    }
+}
+
+fn preflight_refusal(root: &Path) -> Option<(&'static str, Value)> {
+    use crate::domain::work_admission::AdmissionDecision;
+    let admission = match super::handoff::pending(root) {
+        Ok(true) => {
+            return Some((
+                ADMISSION_CLOSED,
+                json!({"decision":"closed","blockers":[],"truncated":false}),
+            ));
+        }
+        Ok(false) => WorkAdmission::open(root).admission(),
+        Err(e) => Err(e),
+    };
+    match admission {
+        Ok(a) if a.decision == AdmissionDecision::Idle => None,
+        Ok(a) if a.decision == AdmissionDecision::Closed => Some((
+            ADMISSION_CLOSED,
+            json!({"decision":"closed","blockers":[],"truncated":false}),
+        )),
+        Ok(a) => Some((
+            ADMISSION_BLOCKED,
+            json!({"decision":"blocked","blockers":a.blockers,"truncated":a.truncated}),
+        )),
+        Err(_) => Some((ADMISSION_UNAVAILABLE, Value::Null)),
     }
 }
 

@@ -6,6 +6,7 @@
 //! is exercised against the shapes production produces.
 
 use super::support::*;
+use crate::domain::product_identity::{ReleaseTrack, running_product_version};
 use licoup_conversation::{ConversationStore, DispatchState};
 use licoup_foundation::platform::paths::set_portable_data_dir_override;
 
@@ -60,6 +61,20 @@ fn client_update_status_reports_idle_only_while_the_host_owns_no_unfinished_work
     let fixture = UpdateFixture::new();
     let host = HostDataRoot::new(fixture.root.join("data"));
 
+    use crate::domain::work_admission::{AdmissionDecision, WorkAdmission};
+    licoup_workflow_store::StrategyStore::open(&host.root).unwrap();
+    assert!(
+        licoup_workflow_store::read_unfinished_local_work(&host.root)
+            .unwrap()
+            .is_idle()
+    );
+    assert_eq!(
+        WorkAdmission::open(&host.root)
+            .admission()
+            .unwrap()
+            .decision,
+        AdmissionDecision::Idle
+    );
     let idle = status_of(&fixture);
     assert_eq!(idle["phase"], "idle");
     assert_eq!(idle["productionReady"], true);
@@ -117,6 +132,15 @@ fn client_update_verify_projects_live_host_maintenance_admission() {
     assert_redacted(&verified_idle, &fixture.root);
 
     let (store, dispatch_id, event_id) = host.admit_unfinished_dispatch();
+    let mut alternate = params.clone();
+    alternate["dataRoot"] = json!(fixture.root.join("other"));
+    for result in [verify(&alternate).unwrap(), status(&alternate).unwrap()] {
+        assert_eq!(result["admission"]["decision"], "idle");
+        assert_redacted(&result, &fixture.root);
+    }
+    alternate["dataRoot"] = json!("relative");
+    assert!(status(&alternate).is_err());
+    assert!(verify(&alternate).is_err());
     let verified_blocked = verify(&params).unwrap();
     assert_eq!(verified_blocked["phase"], "verified");
     assert_eq!(verified_blocked["productionReady"], false);
@@ -148,6 +172,17 @@ fn client_update_status_reports_a_held_barrier_as_locked() {
             other => panic!("expected the barrier, got {other:?}"),
         };
     assert_eq!(barrier.state, "claimed");
+    let root = fixture.root.join("data");
+    let store = ConversationStore::open(&root).unwrap();
+    let error = store
+        .prepare_runtime_dispatch("synthetic", "session", "test", None, None, None, None)
+        .unwrap_err();
+    assert_eq!(error.to_string(), "maintenance_in_progress");
+    let workflow = licoup_workflow_store::StrategyStore::open(&root).unwrap();
+    let error = workflow
+        .start_run("revision", json!({}), "key", None, None)
+        .unwrap_err();
+    assert_eq!(error.to_string(), "maintenance_in_progress");
 
     let closed = status_of(&fixture);
     assert_eq!(closed["phase"], "blocked");
@@ -186,7 +221,11 @@ fn pending_handoff(fixture: &UpdateFixture, version: &str, track: &str) -> HostD
 #[test]
 fn candidate_startup_retires_backup_receipt_and_replacement_barrier() {
     let fixture = UpdateFixture::new();
-    let host = pending_handoff(&fixture, "0.0.1-alpha", "nightly");
+    let host = pending_handoff(
+        &fixture,
+        running_product_version().unwrap(),
+        ReleaseTrack::running().unwrap().as_str(),
+    );
     fs::write(host.root.join(".licoup-update-backup/old-install"), b"old").unwrap();
     for _ in 0..2 {
         super::super::reconcile_startup_handoff(&host.root).unwrap();
@@ -207,9 +246,9 @@ fn candidate_startup_retires_backup_receipt_and_replacement_barrier() {
 
 #[test]
 fn pre_swap_status_neither_rejects_nor_claims_even_if_identity_matches() {
-    for version in ["0.0.1-alpha", "1.0.0"] {
+    for version in [running_product_version().unwrap(), "999.0.0"] {
         let fixture = UpdateFixture::new();
-        let host = pending_handoff(&fixture, version, "nightly");
+        let host = pending_handoff(&fixture, version, ReleaseTrack::running().unwrap().as_str());
         assert_eq!(status_of(&fixture)["admission"]["decision"], "closed");
         assert!(host.root.join(".licoup-update-handoff").is_file());
         assert!(!host.root.join(".licoup-update-handoff.rejected").exists());
@@ -218,7 +257,7 @@ fn pre_swap_status_neither_rejects_nor_claims_even_if_identity_matches() {
 
 #[test]
 fn rejected_candidate_waits_for_actual_restoration_before_releasing_barrier() {
-    for (version, track) in [("1.0.0", "nightly"), ("0.0.1-alpha", "stable")] {
+    for (version, track) in [("999.0.0", "nightly"), ("999.0.0", "stable")] {
         let fixture = UpdateFixture::new();
         let host = pending_handoff(&fixture, version, track);
         let backup = host.root.join(".licoup-update-backup");
@@ -250,7 +289,11 @@ fn rejected_candidate_waits_for_actual_restoration_before_releasing_barrier() {
 #[test]
 fn a_candidate_losing_the_rollback_race_cannot_discard_the_backup() {
     let fixture = UpdateFixture::new();
-    let host = pending_handoff(&fixture, "0.0.1-alpha", "nightly");
+    let host = pending_handoff(
+        &fixture,
+        running_product_version().unwrap(),
+        ReleaseTrack::running().unwrap().as_str(),
+    );
     let old = host.root.join(".licoup-update-backup/old-install");
     fs::write(&old, b"old").unwrap();
     let receipt: Value =

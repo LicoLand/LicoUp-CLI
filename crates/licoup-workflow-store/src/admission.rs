@@ -145,71 +145,54 @@ impl StrategyStore {
 /// because this reader cannot migrate it.
 pub fn read_unfinished_local_work(portable_root: &Path) -> Result<UnfinishedWorkflowWork> {
     let path = StrategyStore::database_path(portable_root);
-    if !path.is_file() {
+    preflight_existing_store(&path)?;
+    if !path.try_exists()? {
         return Ok(UnfinishedWorkflowWork::empty());
     }
-    preflight_existing_store(&path)?;
-    let connection = Connection::open_with_flags(
+    let mut connection = Connection::open_with_flags(
         &path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
-    for table in [
-        "strategy_runs",
-        "strategy_commands",
-        "workflow_queue",
-        "workflow_invocations",
-        "workflow_pause_requests",
-        "workflow_graph_state",
-    ] {
-        let exists: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
-            [table],
-            |row| row.get(0),
-        )?;
-        ensure!(exists, "workflow_schema_migration_required");
-    }
-    unfinished_local_work(&connection)
-}
-
-fn unfinished_local_work(connection: &Connection) -> Result<UnfinishedWorkflowWork> {
-    let sql = format!(
-        "SELECT kind, graph_id, identity, state FROM (
-           SELECT '{run}' AS kind, run_id AS graph_id, run_id AS identity,
-                  'unfinished' AS state
-             FROM strategy_runs
-            WHERE COALESCE(terminal, 0)=0
-           UNION ALL
-           SELECT '{queue}', '', item_id, status
-             FROM workflow_queue
-            WHERE status IN ('pending','claimed')
-           UNION ALL
-           SELECT '{effect}', run_id, command_id, status
-             FROM strategy_commands
-            WHERE status IN ('claimed','running','cancel-requested','in-doubt')
-           UNION ALL
-           SELECT '{invocation}', graph_id, node_id||'#'||invocation_id, 'unsettled'
-             FROM workflow_invocations
-            WHERE settled=0
-           UNION ALL
-           SELECT '{pause}', graph_id, target, 'pause-requested'
-             FROM workflow_pause_requests
-            WHERE active=1
-           UNION ALL
-           SELECT '{barrier}', graph_id, 'graph', 'barrier-active'
-             FROM workflow_graph_state
-            WHERE barrier_active=1
-         )
-         ORDER BY kind, graph_id, identity
-         LIMIT {limit}",
-        run = WorkflowWorkKind::Run.as_str(),
-        queue = WorkflowWorkKind::QueueItem.as_str(),
-        effect = WorkflowWorkKind::Effect.as_str(),
-        invocation = WorkflowWorkKind::Invocation.as_str(),
-        pause = WorkflowWorkKind::PauseRequest.as_str(),
-        barrier = WorkflowWorkKind::GraphBarrier.as_str(),
-        limit = MAX_UNFINISHED_WORKFLOW_WORK + 1,
+    let transaction = connection.transaction()?;
+    let tables = transaction.prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('strategy_runs','strategy_commands','workflow_queue','workflow_invocations','workflow_pause_requests','workflow_graph_state')"
+    )?.query_map([], |row|row.get::<_, String>(0))?.collect::<rusqlite::Result<std::collections::BTreeSet<_>>>()?;
+    ensure!(
+        tables.contains("strategy_runs") && tables.contains("strategy_commands"),
+        "workflow_schema_migration_required"
     );
-    let mut statement = connection.prepare(&sql)?;
+    let mut arms = vec![
+        "SELECT 'workflow-run' AS kind, run_id AS graph_id, run_id AS identity, 'unfinished' AS state FROM strategy_runs WHERE COALESCE(terminal,0)=0",
+        "SELECT 'workflow-effect', run_id, command_id, status FROM strategy_commands WHERE status IN ('claimed','running','cancel-requested','in-doubt')",
+    ];
+    for (table, sql) in [
+        (
+            "workflow_queue",
+            "SELECT 'workflow-queue-item', '', item_id, status FROM workflow_queue WHERE status IN ('pending','claimed')",
+        ),
+        (
+            "workflow_invocations",
+            "SELECT 'workflow-invocation', graph_id, node_id||'#'||invocation_id, 'unsettled' FROM workflow_invocations WHERE settled=0",
+        ),
+        (
+            "workflow_pause_requests",
+            "SELECT 'workflow-pause-request', graph_id, target, 'pause-requested' FROM workflow_pause_requests WHERE active=1",
+        ),
+        (
+            "workflow_graph_state",
+            "SELECT 'workflow-graph-barrier', graph_id, 'graph', 'barrier-active' FROM workflow_graph_state WHERE barrier_active=1",
+        ),
+    ] {
+        if tables.contains(table) {
+            arms.push(sql);
+        }
+    }
+    let sql = format!(
+        "SELECT * FROM ({}) ORDER BY kind, graph_id, identity LIMIT {}",
+        arms.join(" UNION ALL "),
+        MAX_UNFINISHED_WORKFLOW_WORK + 1
+    );
+    let mut statement = transaction.prepare(&sql)?;
     let rows = statement
         .query_map([], |row| {
             Ok((

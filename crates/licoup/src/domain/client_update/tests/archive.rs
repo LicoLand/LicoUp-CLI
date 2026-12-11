@@ -47,7 +47,12 @@ fn client_update_zip_extraction_expands_files_within_the_extraction_root() {
     let selection = selection_for(&archive_path, "client-update.zip");
     let extraction = root.join("expanded");
     fs::create_dir_all(&extraction).unwrap();
-    extract_signed_archive(&selection, &archive_path, &extraction).unwrap();
+    extract_signed_archive(
+        &selection,
+        fs::File::open(&archive_path).unwrap(),
+        &extraction,
+    )
+    .unwrap();
     assert_eq!(
         fs::read(extraction.join("LicoUp.app/Contents/Info.plist")).unwrap(),
         b"staged"
@@ -67,9 +72,13 @@ fn client_update_zip_extraction_rejects_traversal_entries() {
     let selection = selection_for(&archive_path, "client-update.zip");
     let extraction = root.join("expanded");
     fs::create_dir_all(&extraction).unwrap();
-    let error = extract_signed_archive(&selection, &archive_path, &extraction)
-        .unwrap_err()
-        .to_string();
+    let error = extract_signed_archive(
+        &selection,
+        fs::File::open(&archive_path).unwrap(),
+        &extraction,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(
         error.contains("relative and normalized")
             || error.contains("escapes")
@@ -98,7 +107,12 @@ fn client_update_zip_extraction_accepts_only_contained_relative_symbolic_links()
     let selection = selection_for(&archive_path, "client-update.zip");
     let extraction = root.join("expanded");
     fs::create_dir_all(&extraction).unwrap();
-    extract_signed_archive(&selection, &archive_path, &extraction).unwrap();
+    extract_signed_archive(
+        &selection,
+        fs::File::open(&archive_path).unwrap(),
+        &extraction,
+    )
+    .unwrap();
     assert_eq!(
         fs::read(extraction.join("LicoUp.app/Versions/Current/resource")).unwrap(),
         b"safe"
@@ -120,9 +134,13 @@ fn client_update_zip_extraction_rejects_escaping_symbolic_link_entries() {
     let selection = selection_for(&archive_path, "client-update.zip");
     let extraction = root.join("expanded");
     fs::create_dir_all(&extraction).unwrap();
-    let error = extract_signed_archive(&selection, &archive_path, &extraction)
-        .unwrap_err()
-        .to_string();
+    let error = extract_signed_archive(
+        &selection,
+        fs::File::open(&archive_path).unwrap(),
+        &extraction,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("relative and normalized") || error.contains("escapes"));
     fs::remove_dir_all(&root).unwrap();
 }
@@ -153,7 +171,12 @@ fn client_update_zip_extraction_preserves_executable_permissions_and_strips_unsa
     let selection = selection_for(&archive_path, "client-update.zip");
     let extraction = root.join("expanded");
     fs::create_dir_all(&extraction).unwrap();
-    extract_signed_archive(&selection, &archive_path, &extraction).unwrap();
+    extract_signed_archive(
+        &selection,
+        fs::File::open(&archive_path).unwrap(),
+        &extraction,
+    )
+    .unwrap();
     let exec_mode = fs::metadata(extraction.join("LicoUp.app/Contents/MacOS/LicoUp"))
         .unwrap()
         .permissions()

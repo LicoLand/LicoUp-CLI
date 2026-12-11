@@ -1,7 +1,7 @@
 # LicoUp CLI
 
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
-[![Version: 0.3.3](https://img.shields.io/badge/version-0.3.3-e9bc4c?style=flat-square)](https://github.com/LicoLand/LicoUp-CLI/releases/latest)
+[![Version: 0.3.4](https://img.shields.io/badge/version-0.3.4-e9bc4c?style=flat-square)](https://github.com/LicoLand/LicoUp-CLI/releases/latest)
 [![Rust: 1.95.0](https://img.shields.io/badge/rust-1.95.0-3a2d84?style=flat-square)](rust-toolchain.toml)
 
 LicoUp CLI is the standalone command-line client and native Rust engine behind the `licoup` program and its process entry points. It owns the Rust workspace for LicoUp: the client kernel, local state and conversation stores, agent adapters, model catalog and quota inspection, gateways, workflow and collaboration runtimes, and publishable crates.
@@ -13,8 +13,8 @@ The Flutter desktop client lives in [LicoUp](https://github.com/LicoLand/LicoUp)
 Download the latest release archive and its `.sha256` digest from [GitHub Releases](https://github.com/LicoLand/LicoUp-CLI/releases/latest), verify the checksum, and place `licoup` on your `PATH`:
 
 ```sh
-shasum -a 256 -c licoup-0.3.3-aarch64-apple-darwin.tar.gz.sha256
-tar -xzf licoup-0.3.3-aarch64-apple-darwin.tar.gz licoup
+shasum -a 256 -c licoup-0.3.4-aarch64-apple-darwin.tar.gz.sha256
+tar -xzf licoup-0.3.4-aarch64-apple-darwin.tar.gz licoup
 ```
 
 If you already installed LicoUp Desktop on macOS, you can also expose the bundled `licoup` CLI directly from **Settings** inside the desktop app.
@@ -70,7 +70,88 @@ cargo test --workspace
 - `licoup` (`licoup.exe` on Windows)
 - `contract.json` (`cliVersion` and `target`)
 
+For standalone updates, **every `v<version>` release must also publish
+`licoup-update-manifest.json`**, alongside every archive it lists and the
+companion `.sha256` files. After collecting the final per-target archives,
+run the release-only signer on the authority's protected signing host:
+
+```sh
+cargo run --locked -p licoup --example sign-cli-release -- \
+  "$VERSION" "$SEQUENCE" "$EXPIRES_AT" "$ASSET_DIR" \
+  "$OFFLINE_SEED_FILE" "$ONLINE_SEED_FILE" "$ASSET_DIR"/licoup-"$VERSION"-*.tar.gz
+```
+
+Use a new positive sequence for each changed manifest (including expiry
+renewals) and a future RFC3339 expiry. Inputs are paths to two independently
+supplied raw 32-byte Ed25519 seed files, **not** the secrets themselves. Keep
+the files out of the source tree and release assets; restrict them to the
+signer account (mode `0600` on Unix). The signer verifies the result against
+the same embedded public role keys as the CLI before publishing the manifest
+in `ASSET_DIR`. An archive checksum alone does not authorize an update.
+
+Windows standalone `self-update --check` is supported; **live install is not
+supported on Windows yet**. Install the Windows release manually. Stable
+standalone installs never select a prerelease, including from a local manifest.
+
 Published macOS releases target `aarch64-apple-darwin` and are pinned by version and SHA-256 digest in [LicoUp Desktop](https://github.com/LicoLand/LicoUp).
+
+### Desktop release interop tests (never ship)
+
+From the CLI worktree, build a verifier for one isolated fixture:
+
+```sh
+umask 077
+cargo run --locked -p licoup --example build-interop-verifier
+```
+
+The last stdout line is JSON: `verifier` and `signers` are absolute paths to
+`licoup-interop-test-only` and `interop-test-signers.json` in a fresh
+`build/interop-test-only-*/` directory. The build uses a private scratch
+checkout and Cargo target directory with the locked dependencies cached
+locally. Only two freshly generated **public** Ed25519 keys are compiled
+into this copy. Never install or distribute the verifier, log its seeds, or
+upload either file as a release asset. Keep the pair together for one test
+run; another build generates different keys.
+
+The signer file has `testOnly: true`, `offlineRootKeyId` and
+`onlineSigningKeyId`. Look up each role as `keys[keyId]`: `seedBase64` is its
+raw 32-byte private seed and `publicKey` its raw 32-byte public key, both
+standard base64. Set the desktop manifest's `releaseTrackPolicy` IDs from
+this file. For example, a Node fixture can import either signer with:
+
+```js
+const { seedBase64, publicKey } = signers.keys[signers.offlineRootKeyId];
+const b64url = s => Buffer.from(s, 'base64').toString('base64url');
+const key = createPrivateKey({ format: 'jwk', key: {
+  kty: 'OKP', crv: 'Ed25519', d: b64url(seedBase64), x: b64url(publicKey),
+} }); // createPrivateKey from node:crypto
+```
+
+Sign the same canonical UTF-8 payload with each role (compact JSON with
+recursively sorted object keys, omitting the top-level `signatures`).
+Entries carry `keyId`, `algorithm: "Ed25519"` and standard-base64 `signature`.
+Use the **desktop** manifest schema, not the standalone CLI release manifest.
+
+Copy the verifier to `$APP/Contents/MacOS/licoup` in a disposable `.app`.
+Set `CFBundleShortVersionString` and `LicoReleaseTrack` as strings in its
+`Contents/Info.plist`. With fresh private `HOME`, `LICOUP_HOME` and a
+writable per-case `STATE` directory, invoke the **copied** executable:
+
+```sh
+"$APP/Contents/MacOS/licoup" update check --source local \
+  --manifest-path "$MANIFEST" --state-root "$STATE" \
+  --target-release-track "$TRACK" --json
+```
+
+If the signed policy requires revocations, also pass `--revocation-path FILE`
+with a matching offline-signed list. Omitted target track means **stable**:
+stable → nightly is forbidden; nightly → stable and nightly → nightly are
+allowed. For `updateAvailable: true`, use an eligible newer version and a
+matching artifact (`macos-arm64` on Apple Silicon); stable manifests cannot
+contain prereleases. Desktop check can write `active-artifact-receipt.json`
+under `STATE`; it does not use the standalone install checkpoint. No
+`--public-keys-path` flag is needed or supported. As a negative control,
+change an artifact digest after signing, without re-signing.
 
 ## License
 

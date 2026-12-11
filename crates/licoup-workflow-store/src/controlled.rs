@@ -99,6 +99,7 @@ impl DurableControlledStore {
     }
 
     pub fn mark_pause_negotiating(&self, graph_id: &str, target: &str) -> Result<()> {
+        let _arrival = self.store.admit_arrival()?;
         validate_id(graph_id)?;
         validate_id(target)?;
         self.store.with_connection(|connection| -> Result<()> {
@@ -147,6 +148,11 @@ impl DurableControlledStore {
     }
 
     pub fn set_graph_barrier(&self, graph_id: &str, active: bool) -> Result<()> {
+        let _arrival = if active {
+            self.store.admit_arrival()?
+        } else {
+            None
+        };
         validate_id(graph_id)?;
         self.store.with_connection(|connection| -> Result<()> {
             connection.execute(
@@ -347,6 +353,7 @@ impl ControlledStore for DurableControlledStore {
         expected_control_revision: Option<u64>,
         fences: &AdmissionFences,
     ) -> Result<(), AdmissionConflict> {
+        let _arrival = self.store.admit_arrival().map_err(storage_conflict)?;
         self.store.with_connection_typed(
             |connection| -> std::result::Result<(), AdmissionConflict> {
                 let transaction = connection

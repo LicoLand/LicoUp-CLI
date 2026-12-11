@@ -31,12 +31,16 @@ fn ticket_path(root: &Path, attempt: uuid::Uuid) -> PathBuf {
     root.join(format!(".licoup-update-ticket-{attempt}"))
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 pub(super) fn prepare(root: &Path, mut receipt: Value) -> Result<PathBuf> {
     let attempt = uuid::Uuid::new_v4();
     let ticket = ticket_path(root, attempt);
     receipt["attemptId"] = attempt.to_string().into();
-    let claimed = serde_json::json!({ "state":"claimed", "receiptId": receipt["receiptId"],
+    let mut claimed = serde_json::json!({ "state":"claimed", "receiptId": receipt["receiptId"],
         "version":receipt["version"], "targetReleaseTrack":receipt["targetReleaseTrack"] });
+    if let Some(workspace) = receipt.get("workspace") {
+        claimed["workspace"] = workspace.clone();
+    }
     atomic_write_private_text_bounded(&ticket, &claimed.to_string(), RECEIPT_LIMIT)?;
     if let Err(err) =
         atomic_write_private_text_bounded(&root.join(HANDOFF), &receipt.to_string(), RECEIPT_LIMIT)
@@ -74,6 +78,7 @@ pub fn reconcile_startup_handoff(root: &Path) -> Result<()> {
     if !pending(root)? {
         return Ok(());
     }
+    super::workspace::trusted_directory(root)?;
     let _lock = lock(root)?;
     reconcile(root, running_product_version()?, ReleaseTrack::running()?)
 }
@@ -100,9 +105,10 @@ fn reconcile(root: &Path, version: &str, track: ReleaseTrack) -> Result<()> {
         // A rollback atomically renames the handoff to .rejected *after*
         // restoring the installation. No marker is not evidence of rollback:
         // another apply might just have acquired its barrier.
-        if read_existing_private_text_bounded(&rejected, RECEIPT_LIMIT)?.is_some()
+        if let Some(raw) = read_existing_private_text_bounded(&rejected, RECEIPT_LIMIT)?
             && !backup_populated(&backup)?
         {
+            super::workspace::cleanup(root, &serde_json::from_str(&raw)?)?;
             super::tree::remove_generated_directory(&backup)?;
             retire_replacement(root)?;
             remove_private_state_marker(&rejected)?;
@@ -121,6 +127,10 @@ fn reconcile(root: &Path, version: &str, track: ReleaseTrack) -> Result<()> {
             ),
         "invalid client update handoff receipt"
     );
+    #[cfg(target_os = "macos")]
+    if receipt.get("macSwap").is_some() {
+        return super::mac_swap::recover(root, &receipt, version, track);
+    }
     if receipt["state"] != "claimed" {
         if !backup_populated(&backup)? {
             return Ok(());
@@ -149,13 +159,14 @@ fn reconcile(root: &Path, version: &str, track: ReleaseTrack) -> Result<()> {
         }
     }
     super::tree::remove_generated_directory(&backup)?;
+    super::workspace::cleanup(root, &receipt)?;
     remove_private_state_marker(&rejected)?;
     retire_replacement(root)?;
     remove_private_state_marker(&handoff)?;
     Ok(())
 }
 
-fn retire_replacement(root: &Path) -> Result<()> {
+pub(super) fn retire_replacement(root: &Path) -> Result<()> {
     let owner = WorkAdmission::open(root);
     if owner
         .barrier()?

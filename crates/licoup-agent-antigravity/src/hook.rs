@@ -34,7 +34,9 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
+use serde_json::json;
+
+pub const CLI_SUBCOMMAND: &str = "internal-antigravity-receipt";
 
 /// The environment variable a launching driver exports for one turn.
 pub const RECEIPT_ENV: &str = "LICO_ANTIGRAVITY_SESSION_RECEIPT";
@@ -131,15 +133,11 @@ pub fn record_with_environment(
             },
         },
     };
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    // The temporary file is a sibling, so the rename is within one filesystem
-    // and therefore atomic. It is created owner-only before anything is written
-    // into it, so the identity is never briefly world-readable.
-    let temporary = path.with_extension("json.hook-tmp");
-    write_private(&temporary, &json!({ "conversationId": conversation_id }))?;
-    fs::rename(&temporary, path)?;
+    licoup_foundation::platform::file_security::atomic_write_private_text(
+        path,
+        &json!({ "conversationId": conversation_id }).to_string(),
+    )
+    .map_err(|_| io::Error::other("receipt could not be written"))?;
     Ok(if kept_existing {
         HookOutcome::KeptExisting
     } else {
@@ -158,32 +156,19 @@ fn vendor_environment_identity() -> Option<String> {
 /// The identity an existing receipt already recorded, when this run recovered
 /// none of its own.
 fn existing_receipt_identity(path: &Path) -> Option<String> {
-    let text = fs::read_to_string(path).ok()?;
+    if !fs::symlink_metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    fs::File::open(path)
+        .ok()?
+        .take(65537)
+        .read_to_string(&mut text)
+        .ok()?;
+    if text.len() > 65536 {
+        return None;
+    }
     crate::parser::parse_hook_receipt(&text)
-}
-
-/// Write one receipt document owner-only, replacing any file at the path.
-fn write_private(path: &Path, document: &Value) -> io::Result<()> {
-    let encoded = serde_json::to_vec(document).map_err(io::Error::other)?;
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    file.write_all(&encoded)?;
-    file.write_all(b"\n")?;
-    file.sync_all()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // `mode` applies only when the file is created; an existing temporary
-        // file keeps its own mode, so it is narrowed explicitly as well.
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(())
 }
 
 /// The hook program: read one payload from stdin, record the receipt, answer the
@@ -196,11 +181,19 @@ fn write_private(path: &Path, document: &Value) -> io::Result<()> {
 /// must not fail the user's turn.
 pub fn main() -> io::Result<()> {
     let mut payload = String::new();
-    let _ = io::stdin().read_to_string(&mut payload);
+    const LIMIT: u64 = 1024 * 1024;
+    if io::stdin()
+        .take(LIMIT + 1)
+        .read_to_string(&mut payload)
+        .is_err()
+        || payload.len() as u64 > LIMIT
+    {
+        payload.clear();
+    }
     let outcome = match run(&payload) {
         Ok(outcome) => outcome,
-        Err(error) => {
-            eprintln!("lico-agent-antigravity hook: receipt not written: {error}");
+        Err(_) => {
+            eprintln!("Antigravity hook receipt not written");
             HookOutcome::NoIdentity
         }
     };

@@ -3,6 +3,23 @@
 use super::{AdmittedCommand, CliExecution, admitted_params};
 use anyhow::Result;
 
+pub(super) fn handle_self_update(command: AdmittedCommand) -> Result<CliExecution> {
+    let params = admitted_params(
+        &[
+            ("repo", command.option_text("repo")),
+            ("manifestPath", command.option_text("manifest-path")),
+        ],
+        &[],
+        &[
+            ("check", command.option_flag("check")),
+            ("force", command.option_flag("force")),
+        ],
+    );
+    Ok(CliExecution::Json(
+        crate::domain::client_update::self_update::run(&params)?,
+    ))
+}
+
 pub(super) fn handle_update(command: AdmittedCommand) -> Result<CliExecution> {
     let action = match command.path() {
         ["update", action] => *action,
@@ -17,26 +34,20 @@ pub(super) fn handle_update(command: AdmittedCommand) -> Result<CliExecution> {
                 command.option_text("target-release-track"),
             ),
             ("manifestPath", command.option_text("manifest-path")),
-            ("publicKeysPath", command.option_text("public-keys-path")),
             ("revocationPath", command.option_text("revocation-path")),
             ("sourcePath", command.option_text("source-path")),
             ("source", command.option_text("source")),
             ("repo", command.option_text("repo")),
             ("stagingRoot", command.option_text("staging-root")),
             ("stateRoot", command.option_text("state-root")),
-            (
-                "dataRoot",
-                (action == "apply")
-                    .then(|| command.option_text("data-root"))
-                    .flatten(),
-            ),
+            ("dataRoot", command.option_text("data-root")),
             ("execute", command.option_text("execute")),
             ("installRoot", command.option_text("install-root")),
             ("guiPid", command.option_text("gui-pid")),
             ("waitForScript", command.option_text("wait-for-script")),
         ],
         &[],
-        &[],
+        &[("force", command.option_flag("force"))],
     );
     let route = ["update".to_string(), action.to_string()];
     Ok(CliExecution::Json(crate::domain::client_update::dispatch(
@@ -86,12 +97,17 @@ mod tests {
             _ => panic!("update status must be JSON"),
         };
         assert_eq!(output["ok"], true);
-        assert_eq!(output["runningReleaseTrack"], "nightly");
+        assert_eq!(
+            output["runningReleaseTrack"],
+            crate::domain::product_identity::ReleaseTrack::running()
+                .unwrap()
+                .as_str()
+        );
     }
 
     #[test]
-    fn update_data_root_is_admitted_only_for_apply() {
-        for action in ["status", "check", "download", "verify"] {
+    fn update_data_root_is_not_admitted_for_check_or_download() {
+        for action in ["check", "download"] {
             let result = execute_cli(vec![
                 "update".into(),
                 action.into(),

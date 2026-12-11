@@ -263,6 +263,16 @@ fn client_update_github_check_distinguishes_unavailable_metadata_from_no_new_rel
         ("nightly", "nightly", "unavailable"),
         ("v0.0.0", "nightly", "unavailable"),
     ] {
+        if track == "nightly"
+            && crate::domain::product_identity::ReleaseTrack::running().unwrap()
+                == crate::domain::product_identity::ReleaseTrack::Stable
+        {
+            assert!(
+                super::super::params::target_release_track(&json!({"targetReleaseTrack":track}))
+                    .is_err()
+            );
+            continue;
+        }
         let fixture = UpdateFixture::new();
         let state_root = fixture.root.join("state");
         let server = serve(|_| {
@@ -416,7 +426,6 @@ fn client_update_github_no_update_observation_invalidates_previous_artifact_rece
     super::super::github_source::check_github(&params).unwrap();
     server.finish();
     assert!(state_root.join("active-artifact-receipt.json").exists());
-    expire_cache(&state_root);
     let server = serve(|_| {
         vec![FixtureRoute {
             path: "/repos/LicoLand/LicoUp/releases/latest".to_string(),
@@ -425,7 +434,8 @@ fn client_update_github_no_update_observation_invalidates_previous_artifact_rece
             ),
         }]
     });
-    let params = github_params(&server, &fixture, &state_root);
+    let mut params = github_params(&server, &fixture, &state_root);
+    params["force"] = json!(true);
     let checked = super::super::github_source::check_github(&params).unwrap();
     assert_eq!(checked["phase"], "upToDate");
     assert!(!state_root.join("active-artifact-receipt.json").exists());

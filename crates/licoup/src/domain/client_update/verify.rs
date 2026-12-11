@@ -1,16 +1,15 @@
-use std::path::PathBuf;
-
 use anyhow::Result;
 use serde_json::{Value, json};
 
 use super::{
     constants::CLIENT_UPDATE_MODE, model::VerifiedUpdateSelection,
-    selection::require_available_selection, staging::verified_staged_artifact,
+    selection::require_available_selection, staging::verify_staged_artifact_to,
 };
 
 pub fn verify(params: &Value) -> Result<Value> {
-    let (selection, _) = verify_staged_selection(params)?;
-    let (_, production_ready, admission) = super::status::maintenance_admission();
+    let root = super::params::optional_data_root(params)?;
+    let selection = verify_staged_selection(params)?;
+    let (_, production_ready, admission) = super::status::maintenance_admission(root);
     Ok(json!({
         "ok": true,
         "mode": CLIENT_UPDATE_MODE,
@@ -32,10 +31,8 @@ pub fn verify(params: &Value) -> Result<Value> {
     }))
 }
 
-pub(super) fn verify_staged_selection(
-    params: &Value,
-) -> Result<(VerifiedUpdateSelection, PathBuf)> {
+pub(super) fn verify_staged_selection(params: &Value) -> Result<VerifiedUpdateSelection> {
     let selection = require_available_selection(params)?;
-    let path = verified_staged_artifact(params, &selection.artifact)?;
-    Ok((selection, path))
+    verify_staged_artifact_to(params, &selection.artifact, std::io::sink())?;
+    Ok(selection)
 }

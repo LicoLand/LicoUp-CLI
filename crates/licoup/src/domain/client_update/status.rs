@@ -27,7 +27,8 @@ pub fn status(params: &Value) -> Result<Value> {
             }
         }
     }
-    let (phase, production_ready, admission) = maintenance_admission();
+    let (phase, production_ready, admission) =
+        maintenance_admission(super::params::optional_data_root(params)?);
     Ok(json!({
         "ok": true,
         "mode": CLIENT_UPDATE_MODE,
@@ -66,9 +67,15 @@ pub fn status(params: &Value) -> Result<Value> {
 /// is the same fail-closed default the client already applies to a host that did
 /// not answer. Blockers are the bounded facts the decision owner publishes —
 /// owner, kind, scope, identity and stored state — never paths or payloads.
-pub(super) fn maintenance_admission() -> (&'static str, bool, Value) {
-    let admission =
-        licoup_foundation::platform::paths::portable_data_dir_read_only().and_then(|data_root| {
+pub(super) fn maintenance_admission(
+    root: Option<std::path::PathBuf>,
+) -> (&'static str, bool, Value) {
+    let admission = root
+        .map_or_else(
+            licoup_foundation::platform::paths::portable_data_dir_read_only,
+            Ok,
+        )
+        .and_then(|data_root| {
             super::reconcile_startup_handoff(&data_root)?;
             WorkAdmission::open(data_root).admission()
         });

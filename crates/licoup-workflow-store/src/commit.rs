@@ -299,6 +299,40 @@ mod tests {
     }
 
     #[test]
+    fn held_maintenance_refuses_assistant_admission_pause_and_graph_barrier() {
+        use licoup_foundation::platform::{file_security as secure, maintenance};
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        secure::ensure_private_dir(&root).unwrap();
+        let store = StrategyStore::open(&root).unwrap();
+        let controlled = crate::DurableControlledStore::from_store(store.clone());
+        secure::atomic_write_private_text(&root.join(maintenance::RECORD), "{}").unwrap();
+        let error = store
+            .admit_assistant_run(
+                "revision",
+                "semantics",
+                &assistant_workflow(),
+                &[],
+                json!({}),
+                "key",
+                "conversation:test",
+                "membership:test",
+                json!({}),
+            )
+            .unwrap_err();
+        for err in [
+            error,
+            controlled
+                .mark_pause_negotiating("graph", "node")
+                .unwrap_err(),
+            controlled.set_graph_barrier("graph", true).unwrap_err(),
+        ] {
+            assert_eq!(err.to_string(), "maintenance_in_progress");
+        }
+        assert!(crate::read_unfinished_local_work(&root).unwrap().is_idle());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn observer_runs_after_commit_and_pending_intents_reconcile() {
         let store = StrategyStore::open_in_memory().unwrap();
         let (run, _) = store

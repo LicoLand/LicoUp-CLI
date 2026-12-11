@@ -174,6 +174,46 @@ pub(crate) fn parse_stdio_rpc_request(
                 portable_data_dir: None,
             }
         }
+        "cli.selfUpdate" | "update.status" | "update.check" | "update.download"
+        | "update.verify" | "update.apply" => {
+            let mut args = match method_str.strip_prefix("update.") {
+                Some(action) => vec!["update".to_string(), action.to_string()],
+                None => vec!["self-update".to_string()],
+            };
+            for (key, value) in params.as_object().expect("validated object") {
+                let name = match key.as_str() {
+                    "check" | "force" => {
+                        let enabled = value
+                            .as_bool()
+                            .ok_or_else(|| err_with_id(&id, INVALID_PARAMS, "Invalid params"))?;
+                        if enabled {
+                            args.push(format!("--{key}"));
+                        }
+                        continue;
+                    }
+                    "repo" | "source" | "execute" => key.as_str(),
+                    "manifestPath" => "manifest-path",
+                    "stateRoot" => "state-root",
+                    "dataRoot" => "data-root",
+                    "stagingRoot" => "staging-root",
+                    "revocationPath" => "revocation-path",
+                    "sourcePath" => "source-path",
+                    "installRoot" => "install-root",
+                    "guiPid" => "gui-pid",
+                    "targetReleaseTrack" => "target-release-track",
+                    "waitForScript" => "wait-for-script",
+                    _ => return Err(err_with_id(&id, INVALID_PARAMS, "Invalid params")),
+                };
+                let value = match (name, value) {
+                    ("execute" | "wait-for-script", Value::Bool(v)) => v.to_string(),
+                    ("gui-pid", Value::Number(v)) if v.is_u64() => v.to_string(),
+                    (_, Value::String(v)) if !v.starts_with("--") => v.clone(),
+                    _ => return Err(err_with_id(&id, INVALID_PARAMS, "Invalid params")),
+                };
+                args.extend([format!("--{name}"), value]);
+            }
+            StdioRpcMethod::UpdateCommand { args }
+        }
         "targets.scan" => StdioRpcMethod::TargetsScan { params },
         "targets.add" => StdioRpcMethod::TargetsAdd { params },
         "gateway.credentials.create" => StdioRpcMethod::GatewayCredentialsCreate { params },

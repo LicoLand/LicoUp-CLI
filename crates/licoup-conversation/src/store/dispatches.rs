@@ -52,6 +52,7 @@ impl ConversationStore {
         target_membership_id: &str,
         parent_dispatch_id: Option<&str>,
     ) -> StoreResult<SubagentDispatchClaim> {
+        let _arrival = self.admit_arrival()?;
         validate_identifier(conversation_id, "conversation_id")?;
         validate_identifier(caller_membership_id, "caller_membership_id")?;
         validate_identifier(target_membership_id, "target_membership_id")?;

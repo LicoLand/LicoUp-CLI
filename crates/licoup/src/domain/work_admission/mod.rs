@@ -79,46 +79,9 @@
 //! machine, so release retires the record instead of inventing another state,
 //! and the next switch starts from a fresh `pending`.
 //!
-//! # What the barrier enforces, and what is still wired around it
-//!
-//! Held means two things today: no second maintenance operation may start, and
-//! the decision stays [`AdmissionDecision::Closed`] until an explicit release,
-//! across a restart. It does **not** yet refuse work *arrival*. The paths that
-//! admit new local work — Conversation dispatch and turn creation, Subagent
-//! claims, Adaptive Flywheel queue admission — do not read the barrier, so work
-//! admitted in the window between the idle read and the barrier write starts
-//! while a switch is being prepared. That window belongs to the work-arrival
-//! owners: the barrier is a record in the host data root, and the canonical
-//! Conversation store cannot reach into this crate to read it, so the check is
-//! an answer the composition supplies to whoever admits work. Until it lands, a
-//! switch must be started while the host is quiet, and the durable `claimed`
-//! record is what keeps an interrupted switch visible instead of silently
-//! reopening admission.
-//!
-//! # Wiring the gates (follow-up step)
-//!
-//! The gate calls are deliberately not wired here. They are:
-//!
-//! * `crates/licoup/src/domain/client_update/apply.rs:39` — before
-//!   `native_runner::apply_live` performs the first write that replaces
-//!   installed state:
-//!   `WorkAdmission::open(portable_data_dir()?).begin_maintenance(MaintenanceOperation::ClientReplacement)?`
-//!   and `WorkAdmission::open(data_root).release_admission()` on abort and on
-//!   completion.
-//! * `crates/licoup/src/platform/extension_packages/install.rs` — at the
-//!   existing activation admission (`PackageStore::admit_activation_for_client`,
-//!   `:606`) and before `PackageStore::install` publishes staged bytes
-//!   (`:328`): `hold_package_activation_admission(data_root)?` and
-//!   `release_maintenance_admission(data_root)?` on abort and on completion.
-//!   These two layer-neutral entries exist because the store is bound to an
-//!   explicit root (`PackageStore::open(root)`, constructed by
-//!   `platform::extension_host::runtime`) while the barrier lives in the host
-//!   data root: the composition that knows the root installs the answer, exactly
-//!   as `install_subagent_claim_stop` installs the stop control's domain answer.
-//! * Work arrival — the Conversation dispatch, turn, claim and Adaptive Flywheel
-//!   queue entries — must refuse or defer while `WorkAdmission::barrier` reports
-//!   a held record. This is the remaining half of "work arriving at the boundary
-//!   is rejected or deferred"; it is not part of this decision owner.
+//! Work arrivals take the shared side of the data-root lock through their
+//! commit. Maintenance holds its exclusive side from the idle read through
+//! publication of the durable close-admission marker.
 
 mod barrier;
 #[cfg(test)]
@@ -317,12 +280,12 @@ impl WorkAdmission {
     /// receives [`MaintenanceAdmission::Held`] owns the only maintenance claim
     /// on this data root: no other caller can act on an idle decision, and an
     /// interrupted switch stays visible to the next reader as `Closed`. Work
-    /// *arrival* does not consult the barrier yet — see the module note on what
-    /// the barrier enforces and what is still wired around it.
+    /// arrivals can proceed again once the switch owner retires the barrier.
     pub fn begin_maintenance(
         &self,
         operation: MaintenanceOperation,
     ) -> Result<MaintenanceAdmission> {
+        let _lock = licoup_foundation::platform::maintenance::maintenance_lock(&self.data_root)?;
         if let Some(barrier) = self.barrier()? {
             return Ok(MaintenanceAdmission::AlreadyClosed(barrier));
         }
@@ -343,6 +306,7 @@ impl WorkAdmission {
     /// already retired it, and an explicit release must stay idempotent so a
     /// failure path cannot leave admission closed by accident.
     pub fn release_admission(&self) -> Result<()> {
+        let _lock = licoup_foundation::platform::maintenance::maintenance_lock(&self.data_root)?;
         if self.barrier()?.is_none() {
             return Ok(());
         }

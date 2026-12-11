@@ -59,3 +59,24 @@ fn client_update_rejects_signed_file_name_and_url_mismatch() {
             .contains("must match its signed url")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn applying_consumes_the_verified_bytes_even_if_the_staged_file_changes() {
+    use std::io::Read;
+    let fixture = UpdateFixture::new();
+    let params = fixture.checked_params(fixture.manifest());
+    download(&params).unwrap();
+    let selection = super::super::selection::require_available_selection(&params).unwrap();
+    let mut staged =
+        super::super::staging::verified_staged_snapshot(&params, &selection.artifact).unwrap();
+    let path = fixture.staging.join("artifact.bin");
+    fs::write(&path, b"overwritten").unwrap();
+    let replacement = fixture.staging.join("replacement");
+    fs::write(&replacement, b"different").unwrap();
+    fs::rename(replacement, &path).unwrap();
+    let mut bytes = Vec::new();
+    staged.read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, fs::read(&fixture.source).unwrap());
+    assert!(apply(&params).is_err());
+}

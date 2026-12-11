@@ -377,6 +377,19 @@ where
                         json!({"cancelled": cancelled}),
                     )?;
                 }
+                StdioRpcMethod::UpdateCommand { args } => {
+                    dispatch_admitted_cli(
+                        AdmittedCliResponse {
+                            writer: &writer,
+                            lane: request.lane,
+                            json_id: &json_id,
+                        },
+                        &mut blocking_commands,
+                        args,
+                        None,
+                        "invalid_params",
+                    )?;
+                }
                 StdioRpcMethod::TargetsScan { params } => {
                     let args = targets_scan_args(&params);
                     dispatch_admitted_cli(
@@ -384,8 +397,6 @@ where
                             writer: &writer,
                             lane: request.lane,
                             json_id: &json_id,
-                            request_id: &request.id,
-                            workflow_id: &request.workflow_id,
                         },
                         &mut blocking_commands,
                         args,
@@ -400,8 +411,6 @@ where
                             writer: &writer,
                             lane: request.lane,
                             json_id: &json_id,
-                            request_id: &request.id,
-                            workflow_id: &request.workflow_id,
                         },
                         &mut blocking_commands,
                         args,
@@ -422,8 +431,6 @@ where
                             writer: &writer,
                             lane: request.lane,
                             json_id: &json_id,
-                            request_id: &request.id,
-                            workflow_id: &request.workflow_id,
                         },
                         &mut blocking_commands,
                         args,
@@ -455,8 +462,6 @@ where
                             writer: &writer,
                             lane: request.lane,
                             json_id: &json_id,
-                            request_id: &request.id,
-                            workflow_id: &request.workflow_id,
                         },
                         &mut blocking_commands,
                         args,
@@ -1212,8 +1217,6 @@ struct AdmittedCliResponse<'a, W: Write + Send + 'static> {
     writer: &'a Arc<StdioRpcWriter<W>>,
     lane: StdioRpcFrameLane,
     json_id: &'a Option<Value>,
-    request_id: &'a str,
-    workflow_id: &'a str,
 }
 
 fn dispatch_admitted_cli<W: Write + Send + 'static>(
@@ -1227,18 +1230,11 @@ fn dispatch_admitted_cli<W: Write + Send + 'static>(
         writer,
         lane,
         json_id,
-        request_id,
-        workflow_id,
     } = response;
     let admitted = match blocking_commands::admit(&args) {
         Ok(command) => command,
         Err(_) => {
-            write_stdio_rpc_error_shared(
-                writer.lane_target(lane),
-                Some(request_id),
-                Some(workflow_id),
-                failure_code,
-            )?;
+            write_json_failure(writer, lane, json_id, failure_code)?;
             return Ok(());
         }
     };
@@ -1246,19 +1242,13 @@ fn dispatch_admitted_cli<W: Write + Send + 'static>(
         if blocking_commands
             .spawn_json(
                 Arc::clone(writer),
-                request_id.to_string(),
-                workflow_id.to_string(),
+                json_id.clone(),
                 command,
                 portable_data_dir,
             )
             .is_err()
         {
-            write_stdio_rpc_error_shared(
-                writer.lane_target(lane),
-                Some(request_id),
-                Some(workflow_id),
-                failure_code,
-            )?;
+            write_json_failure(writer, lane, json_id, failure_code)?;
         }
         return Ok(());
     }
@@ -1267,13 +1257,26 @@ fn dispatch_admitted_cli<W: Write + Send + 'static>(
             write_json_success(writer, lane, json_id, value)?;
         }
         _ => {
-            write_stdio_rpc_error_shared(
-                writer.lane_target(lane),
-                Some(request_id),
-                Some(workflow_id),
-                failure_code,
-            )?;
+            write_json_failure(writer, lane, json_id, failure_code)?;
         }
+    }
+    Ok(())
+}
+
+fn write_json_failure<W: Write>(
+    writer: &Arc<StdioRpcWriter<W>>,
+    lane: StdioRpcFrameLane,
+    json_id: &Option<Value>,
+    code: &str,
+) -> io::Result<()> {
+    if let Some(id) = json_id {
+        write_rpc_error(
+            writer.lane_target(lane),
+            id,
+            APPLICATION_ERROR,
+            "application error",
+            Some(json!({"code":code})),
+        )?;
     }
     Ok(())
 }

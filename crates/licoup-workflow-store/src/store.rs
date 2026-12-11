@@ -23,11 +23,19 @@ const DATABASE_FILE: &str = "strategies.sqlite3";
 
 #[derive(Clone, Debug)]
 pub struct StrategyStore {
+    data_root: Option<PathBuf>,
     db_path: PathBuf,
     package_revisions_root: Option<PathBuf>,
 }
 
 impl StrategyStore {
+    pub(crate) fn admit_arrival(&self) -> anyhow::Result<Option<std::fs::File>> {
+        self.data_root
+            .as_deref()
+            .map(licoup_foundation::platform::maintenance::admit_arrival)
+            .transpose()
+    }
+
     pub fn open(portable_root: &Path) -> Result<Self> {
         let root = portable_root.join("client-state").join("adaptive-flywheel");
         let db_path = root.join(DATABASE_FILE);
@@ -38,6 +46,7 @@ impl StrategyStore {
         licoup_foundation::platform::file_security::ensure_private_dir(&root)?;
         let existed = db_path.exists();
         let store = Self {
+            data_root: Some(portable_root.to_path_buf()),
             db_path,
             package_revisions_root: Some(root.join("strategy-packages").join("revisions")),
         };
@@ -63,6 +72,7 @@ impl StrategyStore {
         )?;
         licoup_foundation::platform::file_security::ensure_private_dir(&root)?;
         let store = Self {
+            data_root: Some(portable_root.to_path_buf()),
             db_path: root.join(DATABASE_FILE),
             package_revisions_root: Some(root.join("strategy-packages").join("revisions")),
         };
@@ -76,6 +86,7 @@ impl StrategyStore {
         let path =
             std::env::temp_dir().join(format!("lico-adaptive-flywheel-{}.sqlite3", Uuid::new_v4()));
         let store = Self {
+            data_root: None,
             db_path: path,
             package_revisions_root: None,
         };
@@ -654,6 +665,7 @@ impl StrategyStore {
         assistant_membership_id: Option<&str>,
         route_receipt: Option<Value>,
     ) -> Result<RunSnapshot> {
+        let _arrival = self.admit_arrival()?;
         validate_opaque_id(idempotency_key, "strategy_idempotency_key_invalid")?;
         if let Some(conversation_id) = conversation_id {
             validate_opaque_id(conversation_id, "strategy_conversation_id_invalid")?;
@@ -769,6 +781,7 @@ impl StrategyStore {
         assistant_membership_id: &str,
         route_receipt: Value,
     ) -> Result<(RunSnapshot, bool)> {
+        let _arrival = self.admit_arrival()?;
         validate_opaque_id(idempotency_key, "strategy_idempotency_key_invalid")?;
         validate_opaque_id(conversation_id, "strategy_conversation_id_invalid")?;
         validate_opaque_id(assistant_membership_id, "strategy_membership_id_invalid")?;

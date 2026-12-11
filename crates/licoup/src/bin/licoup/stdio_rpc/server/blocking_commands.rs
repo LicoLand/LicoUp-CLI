@@ -14,6 +14,11 @@ pub(super) fn admit(args: &[String]) -> Result<Option<AdmittedCommand>> {
             if family == "agent-hub" && operation == "catalog")
         || matches!(args, [family, scope, operation, ..]
             if family == "llm-gateway" && scope == "credentials" && operation == "migrate");
+    let candidate = candidate
+        || matches!(
+            args.first().map(String::as_str),
+            Some("update" | "self-update")
+        );
     if !candidate {
         return Ok(None);
     }
@@ -21,7 +26,11 @@ pub(super) fn admit(args: &[String]) -> Result<Option<AdmittedCommand>> {
     let command = admit_cli_command(normalized)?;
     Ok(matches!(
         command.path(),
-        ["targets", "scan"]
+        [
+            "update",
+            "status" | "check" | "download" | "verify" | "apply"
+        ] | ["self-update"]
+            | ["targets", "scan"]
             | ["resource-usage", "scan"]
             | ["agent-usage", "scan"]
             | ["agent-usage", "report"]
@@ -63,8 +72,7 @@ impl Workers {
     pub(super) fn spawn_json<W: Write + Send + 'static>(
         &mut self,
         writer: Arc<StdioRpcWriter<W>>,
-        request_id: String,
-        workflow_id: String,
+        json_id: Option<Value>,
         command: AdmittedCommand,
         portable_data_dir: Option<PathBuf>,
     ) -> io::Result<()> {
@@ -79,13 +87,7 @@ impl Workers {
                     let _guard = PortableDataDirOverrideGuard::set(portable_data_dir);
                     execute(command)
                 }));
-                let _ = write_json_result(
-                    &writer,
-                    StdioRpcFrameLane::Stream,
-                    &request_id,
-                    &workflow_id,
-                    result,
-                );
+                let _ = write_json_result(&writer, StdioRpcFrameLane::Stream, &json_id, result);
             })?;
         self.handles.push(worker);
         Ok(())
@@ -172,42 +174,21 @@ mod tests;
 
 /// Write one command execution in the dedicated-method shape: the success
 /// value is the result itself. Error mapping matches `write_result` exactly.
-pub(super) fn write_json_result<W: Write>(
+fn write_json_result<W: Write>(
     writer: &Arc<StdioRpcWriter<W>>,
     lane: StdioRpcFrameLane,
-    request_id: &str,
-    workflow_id: &str,
+    id: &Option<Value>,
     execution: std::thread::Result<Result<CliExecution>>,
-) -> Result<()> {
-    let target = writer.lane_target(lane);
+) -> io::Result<()> {
     match execution {
-        Ok(Ok(CliExecution::Json(value))) => {
-            write_stdio_rpc_success_shared(target, request_id, workflow_id, value)?
+        Ok(Ok(CliExecution::Json(value))) => super::write_json_success(writer, lane, id, value),
+        Ok(Ok(CliExecution::Usage)) => super::write_json_failure(writer, lane, id, "command_usage"),
+        Ok(Ok(CliExecution::Streamed)) => {
+            super::write_json_failure(writer, lane, id, "streaming_command_unsupported")
         }
-        Ok(Ok(CliExecution::Usage)) => write_stdio_rpc_error_shared(
-            target,
-            Some(request_id),
-            Some(workflow_id),
-            "command_usage",
-        )?,
-        Ok(Ok(CliExecution::Streamed)) => write_stdio_rpc_error_shared(
-            target,
-            Some(request_id),
-            Some(workflow_id),
-            "streaming_command_unsupported",
-        )?,
-        Ok(Err(error)) => write_stdio_rpc_client_error_shared(
-            target,
-            Some(request_id),
-            Some(workflow_id),
-            &stdio_rpc_command_error(&error),
-        )?,
-        Err(_) => write_stdio_rpc_error_shared(
-            target,
-            Some(request_id),
-            Some(workflow_id),
-            "command_panicked",
-        )?,
+        Ok(Err(e)) => {
+            super::write_json_client_error(writer, lane, id, &stdio_rpc_command_error(&e))
+        }
+        Err(_) => super::write_json_failure(writer, lane, id, "command_panicked"),
     }
-    Ok(())
 }

@@ -25,11 +25,14 @@ pub(super) fn json_text(params: &Value, keys: &[&str]) -> Option<String> {
 }
 
 pub(super) fn target_release_track(params: &Value) -> Result<ReleaseTrack> {
+    select_track(params, ReleaseTrack::running()?)
+}
+
+pub(super) fn select_track(params: &Value, running: ReleaseTrack) -> Result<ReleaseTrack> {
     ensure!(
         params.get("channel").is_none(),
         "client update channel is unsupported"
     );
-    let running = ReleaseTrack::running()?;
     let requested = json_text(params, &["targetReleaseTrack", "target-release-track"]);
     let bound = json_text(params, &["boundTargetReleaseTrack"]);
     ensure!(
@@ -37,7 +40,7 @@ pub(super) fn target_release_track(params: &Value) -> Result<ReleaseTrack> {
         "client update target release track is ambiguous"
     );
     let target = match requested.or(bound).as_deref() {
-        None => running,
+        None => ReleaseTrack::Stable,
         Some("nightly") => ReleaseTrack::Nightly,
         Some("stable") => ReleaseTrack::Stable,
         Some(_) => bail!("client update target release track is invalid"),
@@ -61,14 +64,30 @@ pub(super) fn state_root(params: &Value) -> PathBuf {
 /// this caller names, never about whatever directory the process happens to run
 /// in, and the barrier the switch takes is written under it.
 pub(super) fn live_data_root(params: &Value) -> Result<PathBuf> {
-    let root = json_text(params, &["dataRoot", "data-root"])
-        .map(PathBuf::from)
-        .ok_or_else(|| anyhow!("client update data root is required for live apply"))?;
+    optional_data_root(params)?
+        .ok_or_else(|| anyhow!("client update data root is required for live apply"))
+}
+
+pub(super) fn optional_data_root(params: &Value) -> Result<Option<PathBuf>> {
+    let Some(value) = params.get("dataRoot").or_else(|| params.get("data-root")) else {
+        return Ok(None);
+    };
+    let root = PathBuf::from(
+        value
+            .as_str()
+            .ok_or_else(|| anyhow!("client update data root must be absolute"))?,
+    );
     ensure!(
         root.is_absolute(),
         "client update data root must be absolute"
     );
-    Ok(root)
+    licoup_foundation::platform::file_security::validate_private_path_ancestors(&root)?;
+    match std::fs::symlink_metadata(&root) {
+        Ok(meta) => ensure!(meta.is_dir(), "invalid client update data root"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => bail!("client update data root unavailable"),
+    }
+    Ok(Some(root))
 }
 
 pub(super) const fn allowed_transition(running: ReleaseTrack, target: ReleaseTrack) -> bool {

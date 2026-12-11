@@ -60,6 +60,9 @@ pub(crate) enum StdioRpcMethod {
     DataHomeCleanup {
         params: Value,
     },
+    UpdateCommand {
+        args: Vec<String>,
+    },
     TargetsScan {
         params: Value,
     },
