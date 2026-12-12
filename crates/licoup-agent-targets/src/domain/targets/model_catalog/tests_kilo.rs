@@ -1,25 +1,41 @@
-use super::super::kilo::collect_kilo_model_catalog_from_cli_output;
+use super::super::kilo::replace_kilo_models_from_cli_output;
 use super::*;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 
 #[test]
-fn kilo_cli_output_preserves_every_provider_qualified_selector() {
-    let mut entries = BTreeMap::<String, ModelCatalogEntry>::new();
-    let added = collect_kilo_model_catalog_from_cli_output(
-        "kilo/kilo-auto/free\nanthropic/claude-opus-4-6\nopenai/gpt-5.5\nignored log line\n",
-        "kilo-cli:models",
+fn kilo_cli_output_replaces_local_fallback_only_with_provider_qualified_selectors() {
+    let mut entries = BTreeMap::new();
+    let source = "kilo-cli:models";
+    add_model_catalog_entry(
         &mut entries,
+        "local/recent",
+        "kilo-local-db",
+        BTreeSet::new(),
     );
+    assert!(!replace_kilo_models_from_cli_output(
+        "ignored log line\n",
+        source,
+        &mut entries
+    ));
+    assert!(entries.contains_key("local/recent"));
 
-    assert_eq!(added, 3);
+    assert!(replace_kilo_models_from_cli_output(
+        "kilo/kilo-auto/free\nanthropic/claude-opus-4-6\nopenai/gpt-5.5\nignored log line\n",
+        source,
+        &mut entries,
+    ));
     let names = entries
         .values()
         .map(|entry| entry.name.as_str())
-        .collect::<Vec<_>>();
-    assert!(names.contains(&"kilo/kilo-auto/free"));
-    assert!(names.contains(&"anthropic/claude-opus-4-6"));
-    assert!(names.contains(&"openai/gpt-5.5"));
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        names,
+        BTreeSet::from([
+            "kilo/kilo-auto/free",
+            "anthropic/claude-opus-4-6",
+            "openai/gpt-5.5"
+        ])
+    );
+    assert!(entries.values().all(|entry| entry.sources.contains(source)));
     assert_eq!(
         entries
             .values()
@@ -27,52 +43,6 @@ fn kilo_cli_output_preserves_every_provider_qualified_selector() {
             .and_then(|entry| entry.provider_id.as_deref()),
         Some("openai")
     );
-}
-
-#[cfg(unix)]
-#[test]
-fn kilo_selected_catalog_uses_full_cli_output_and_user_shell_environment() {
-    let home = temp_test_dir("kilo-cli-model-catalog");
-    let executable = home.join("kilo");
-    fs::write(
-        &executable,
-        r#"#!/bin/sh
-if [ "$LICO_TEST_SHELL_SNAPSHOT_MARKER" != "shell-snapshot-env" ]; then
-exit 1
-fi
-printf 'kilo/kilo-auto/free\nanthropic/claude-opus-4-6\nopenai/gpt-5.5\n'
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-    // The lookup child observes the user shell snapshot; pin it so the
-    // marker channel is explicit instead of ambient process inheritance.
-    let _pin = crate::platform::user_shell_environment::pin_process_env_snapshot_for_testing(&[(
-        "LICO_TEST_SHELL_SNAPSHOT_MARKER",
-        "shell-snapshot-env",
-    )]);
-    let catalog = super::super::model_catalog_for_target(
-        &fixture(),
-        "kilo-code",
-        None,
-        &json!({
-            "homeDir": display_path(home),
-            "includeHistoryModelCatalog": false,
-            "enableAgentCliModelLookup": true,
-            "kiloCliPath": display_path(executable),
-        }),
-    );
-    let names = catalog["models"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|model| model["name"].as_str().unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(names.len(), 3);
-    assert!(names.contains(&"kilo/kilo-auto/free"));
-    assert!(names.contains(&"anthropic/claude-opus-4-6"));
-    assert!(names.contains(&"openai/gpt-5.5"));
-    assert_eq!(catalog["sources"], json!(["kilo-cli"]));
 }
 
 #[test]

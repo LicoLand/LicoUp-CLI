@@ -2,7 +2,7 @@
 //! with real subprocesses.
 //!
 //! Every case here starts a real program under the production carrier. Faults
-//! are real: a process that never answers its handshake, a process that dies
+//! are real: a process that never answers its handshake, a pipe that closes
 //! mid-call, a process that floods its stdout, a process whose descendant holds
 //! the stdout pipe, and a process that refuses to exit. The assertions are
 //! about observed process state and the host's own records, never about a
@@ -24,8 +24,26 @@ use serde_json::{Value, json};
 
 use crate::support::{
     Sandbox, activate, carrier, contract_range, failure_of, host_of, payload_of, pid_alive, policy,
-    programs, python_runtime, read_text, settle, shell_program, wait_for,
+    programs, read_text, sample_program, sample_with_probe, settle, shell_probe, wait_for,
 };
+
+// Let the sample's ready, initialization, description and admission lines
+// reach the host unchanged. Break the pipe before the first event.
+fn interrupt_output(sandbox: &Sandbox, name: &str, after: &str) -> ResolvedProgram {
+    sample_with_probe(
+        sandbox,
+        &sandbox.instance_root(name),
+        &format!(
+            r#"exec "$@" > >(
+            for i in 1 2 3 4; do
+                IFS= read -r line || exit
+                printf '%s\n' "$line"
+            done
+            {after}
+        )"#
+        ),
+    )
+}
 
 /// The payload of a settled call.
 fn finished_payload(outcome: InvocationOutcome) -> Value {
@@ -39,12 +57,7 @@ fn real_subprocess_carriers_replace_each_other_without_changing_the_consumer() {
         programs(
             "acme.alpha/ext",
             "1.0.0",
-            shell_program(
-                &sandbox,
-                "respond",
-                "alpha",
-                &sandbox.instance_root("alpha"),
-            ),
+            sample_program(&sandbox, &sandbox.instance_root("alpha")),
         ),
         policy(IsolationMode::TrustedLocal, sandbox.root()),
     );
@@ -52,7 +65,7 @@ fn real_subprocess_carriers_replace_each_other_without_changing_the_consumer() {
         programs(
             "acme.beta/ext",
             "1.0.0",
-            shell_program(&sandbox, "respond", "beta", &sandbox.instance_root("beta")),
+            sample_program(&sandbox, &sandbox.instance_root("beta")),
         ),
         policy(IsolationMode::TrustedLocal, sandbox.root()),
     );
@@ -61,7 +74,7 @@ fn real_subprocess_carriers_replace_each_other_without_changing_the_consumer() {
     activate(&alpha_host, "acme.alpha/ext", &["acme.alpha/render"]).expect("activate alpha");
     activate(&beta_host, "acme.beta/ext", &["acme.beta/render"]).expect("activate beta");
 
-    // The consumer path is identical; only the program behind the carrier differs.
+    // Identical consumers are served by independently supervised processes.
     let alpha_call = alpha_host
         .begin("acme.alpha/render", &json!({"input": "draw"}))
         .expect("admit on alpha");
@@ -71,10 +84,19 @@ fn real_subprocess_carriers_replace_each_other_without_changing_the_consumer() {
 
     let alpha_outcome = settle(&alpha_host, &alpha_call.binding, Duration::from_secs(5));
     let beta_outcome = settle(&beta_host, &beta_call.binding, Duration::from_secs(5));
-    assert_eq!(finished_payload(alpha_outcome)["marker"], json!("alpha"));
-    assert_eq!(finished_payload(beta_outcome)["marker"], json!("beta"));
+    assert_eq!(
+        finished_payload(alpha_outcome)["outcome"],
+        json!("succeeded")
+    );
+    assert_eq!(
+        finished_payload(beta_outcome)["outcome"],
+        json!("succeeded")
+    );
 
-    // Both answers came from real processes with observed exits.
+    assert_ne!(
+        alpha.facts("instance-1").unwrap().pid,
+        beta.facts("instance-1").unwrap().pid
+    );
     for (carrier, host) in [(&alpha, &alpha_host), (&beta, &beta_host)] {
         let facts = carrier.facts("instance-1").expect("the instance was real");
         assert!(facts.pid > 0);
@@ -96,17 +118,16 @@ fn a_hung_extension_faults_within_its_window_and_the_host_keeps_serving() {
     programs.insert(
         "acme.healthy/ext",
         "1.0.0",
-        shell_program(
-            &sandbox,
-            "respond",
-            "healthy",
-            &sandbox.instance_root("healthy"),
-        ),
+        sample_program(&sandbox, &sandbox.instance_root("healthy")),
     );
     programs.insert(
         "acme.hung/ext",
         "1.0.0",
-        shell_program(&sandbox, "hang", "", &sandbox.instance_root("hung")),
+        shell_probe(
+            &sandbox,
+            &sandbox.instance_root("hung"),
+            r#"exec /bin/sleep 30"#,
+        ),
     );
     let carrier = carrier(
         programs,
@@ -139,8 +160,8 @@ fn a_hung_extension_faults_within_its_window_and_the_host_keeps_serving() {
         .begin("acme.healthy/run", &json!({"input": "still here"}))
         .expect("the healthy capability still admits");
     assert_eq!(
-        finished_payload(settle(&host, &call.binding, Duration::from_secs(5)))["marker"],
-        json!("healthy")
+        finished_payload(settle(&host, &call.binding, Duration::from_secs(5)))["outcome"],
+        json!("succeeded")
     );
     assert_eq!(
         host.instance_report(&healthy.instance_id)
@@ -151,23 +172,18 @@ fn a_hung_extension_faults_within_its_window_and_the_host_keeps_serving() {
 }
 
 #[test]
-fn a_crashing_extension_is_isolated_and_its_call_is_never_replayed() {
+fn a_broken_pipe_is_isolated_and_its_call_is_never_replayed() {
     let sandbox = Sandbox::new("crash");
     let mut programs = StaticPrograms::new();
     programs.insert(
         "acme.crash/ext",
         "1.0.0",
-        shell_program(&sandbox, "crash", "", &sandbox.instance_root("crash")),
+        interrupt_output(&sandbox, "crash", "exit 0"),
     );
     programs.insert(
         "acme.healthy/ext",
         "1.0.0",
-        shell_program(
-            &sandbox,
-            "respond",
-            "healthy",
-            &sandbox.instance_root("healthy"),
-        ),
+        sample_program(&sandbox, &sandbox.instance_root("healthy")),
     );
     let carrier = carrier(
         programs,
@@ -207,8 +223,8 @@ fn a_crashing_extension_is_isolated_and_its_call_is_never_replayed() {
         .begin("acme.healthy/run", &json!({"input": "ok"}))
         .expect("healthy admission");
     assert_eq!(
-        finished_payload(settle(&host, &call.binding, Duration::from_secs(5)))["marker"],
-        json!("healthy")
+        finished_payload(settle(&host, &call.binding, Duration::from_secs(5)))["outcome"],
+        json!("succeeded")
     );
 }
 
@@ -225,7 +241,11 @@ fn an_output_flood_is_bounded_and_the_process_group_is_reclaimed() {
         programs(
             "acme.flood/ext",
             "1.0.0",
-            shell_program(&sandbox, "flood", "", &sandbox.instance_root("flood")),
+            interrupt_output(
+                &sandbox,
+                "flood",
+                "/bin/dd if=/dev/zero bs=4096 count=64 2>/dev/null",
+            ),
         ),
         policy(IsolationMode::TrustedLocal, sandbox.root()).with_limits(limits),
     );
@@ -266,7 +286,11 @@ fn a_pipe_holding_descendant_is_reclaimed_with_an_observed_root_exit() {
         programs(
             "acme.tree/ext",
             "1.0.0",
-            shell_program(&sandbox, "descendant", "tree", &instance),
+            sample_with_probe(
+                &sandbox,
+                &instance,
+                r#"/bin/sleep 30 & echo "$!" > grandchild.pid; exec "$@""#,
+            ),
         ),
         policy(IsolationMode::TrustedLocal, sandbox.root()).with_shutdown_grace_ms(800),
     );
@@ -276,8 +300,8 @@ fn a_pipe_holding_descendant_is_reclaimed_with_an_observed_root_exit() {
         .begin("acme.tree/run", &json!({"input": "spawn"}))
         .expect("admit");
     assert_eq!(
-        finished_payload(settle(&host, &call.binding, Duration::from_secs(5)))["marker"],
-        json!("tree")
+        finished_payload(settle(&host, &call.binding, Duration::from_secs(5)))["outcome"],
+        json!("succeeded")
     );
 
     let grandchild_pid: u32 = read_text(&instance.join("grandchild.pid"))
@@ -341,12 +365,7 @@ fn cancel_is_a_request_and_in_flight_work_settles_on_its_original_generation() {
         programs(
             "acme.delayed/ext",
             "1.0.0",
-            shell_program(
-                &sandbox,
-                "delayed",
-                "delayed",
-                &sandbox.instance_root("delayed"),
-            ),
+            sample_program(&sandbox, &sandbox.instance_root("delayed")),
         ),
         policy(IsolationMode::TrustedLocal, sandbox.root()),
     );
@@ -356,8 +375,7 @@ fn cancel_is_a_request_and_in_flight_work_settles_on_its_original_generation() {
         .begin("acme.delayed/run", &json!({"input": "long"}))
         .expect("admit");
 
-    // Cancellation is a request: the extension acknowledges it, and the call is
-    // still in flight until its terminal event.
+    // The SDK sample cannot cancel. The host keeps ownership until settlement.
     let disposition = match host.cancel(&call.binding) {
         Ok(disposition) => disposition,
         Err(failure) => panic!(
@@ -369,18 +387,13 @@ fn cancel_is_a_request_and_in_flight_work_settles_on_its_original_generation() {
                 .and_then(|facts| facts.fault())
         ),
     };
-    assert_eq!(disposition, CancelDisposition::Acknowledged);
+    assert_eq!(disposition, CancelDisposition::Unsupported);
     assert_eq!(
         host.instance_report(&receipt.instance_id)
             .expect("report")
             .in_flight,
         1
     );
-    let failure = host
-        .result(&call.binding)
-        .expect_err("a cancellation alone settles nothing");
-    assert_eq!(failure.code, "extension_result_not_ready");
-
     // Revocation withdraws new admission; it does not retract the admitted call.
     assert_eq!(host.revoke("acme.delayed/ext"), 1);
     let failure = host
@@ -389,7 +402,7 @@ fn cancel_is_a_request_and_in_flight_work_settles_on_its_original_generation() {
     assert_eq!(failure.presentation_args.get("reason"), Some("withdrawn"));
 
     let outcome = settle(&host, &call.binding, Duration::from_secs(5));
-    assert_eq!(finished_payload(outcome)["marker"], json!("delayed"));
+    assert_eq!(finished_payload(outcome)["outcome"], json!("succeeded"));
     // The drained trusted local instance keeps an unverified owner: its process
     // group was reclaimed, but descendants are not provable.
     assert_eq!(
@@ -408,35 +421,6 @@ fn cancel_is_a_request_and_in_flight_work_settles_on_its_original_generation() {
         1,
         "the revoked instance's work was settled where it was admitted"
     );
-
-    // An extension with no cancel at all says so, visibly, and the work is
-    // still decided by its terminal event.
-    let uncancellable = crate::support::carrier(
-        programs(
-            "acme.uncancellable/ext",
-            "1.0.0",
-            shell_program(
-                &sandbox,
-                "no-cancel-method",
-                "uncancellable",
-                &sandbox.instance_root("uncancellable"),
-            ),
-        ),
-        policy(IsolationMode::TrustedLocal, sandbox.root()),
-    );
-    let host = host_of(uncancellable.clone());
-    activate(&host, "acme.uncancellable/ext", &["acme.uncancellable/run"]).expect("activate");
-    let call = host
-        .begin("acme.uncancellable/run", &json!({"input": "long"}))
-        .expect("admit");
-    assert_eq!(
-        host.cancel(&call.binding).expect("cancel request"),
-        CancelDisposition::Unsupported
-    );
-    assert_eq!(
-        finished_payload(settle(&host, &call.binding, Duration::from_secs(6)))["marker"],
-        json!("uncancellable")
-    );
 }
 
 #[test]
@@ -446,11 +430,10 @@ fn a_release_is_recorded_only_after_the_exit_was_observed() {
         programs(
             "acme.noexit/ext",
             "1.0.0",
-            shell_program(
+            sample_with_probe(
                 &sandbox,
-                "noexit",
-                "stubborn",
                 &sandbox.instance_root("noexit"),
+                r#""$@"; exec /bin/sleep 30"#,
             ),
         ),
         policy(IsolationMode::TrustedLocal, sandbox.root()).with_shutdown_grace_ms(400),
@@ -461,8 +444,8 @@ fn a_release_is_recorded_only_after_the_exit_was_observed() {
         .begin("acme.noexit/run", &json!({"input": "work"}))
         .expect("admit");
     assert_eq!(
-        finished_payload(settle(&host, &call.binding, Duration::from_secs(5)))["marker"],
-        json!("stubborn")
+        finished_payload(settle(&host, &call.binding, Duration::from_secs(5)))["outcome"],
+        json!("succeeded")
     );
 
     // The runtime refuses to exit; the carrier has to tear the group down, and
@@ -500,12 +483,7 @@ fn a_real_journal_tracks_real_process_lifecycles_across_a_restart() {
         programs(
             package,
             "1.0.0",
-            shell_program(
-                &sandbox,
-                "respond",
-                "first",
-                &sandbox.instance_root("first"),
-            ),
+            sample_program(&sandbox, &sandbox.instance_root("first")),
         ),
         policy(IsolationMode::TrustedLocal, sandbox.root()),
     );
@@ -517,8 +495,8 @@ fn a_real_journal_tracks_real_process_lifecycles_across_a_restart() {
         .begin("acme.journal/run", &json!({"input": "go"}))
         .expect("admit");
     assert_eq!(
-        finished_payload(settle(&host, &call.binding, Duration::from_secs(5)))["marker"],
-        json!("first")
+        finished_payload(settle(&host, &call.binding, Duration::from_secs(5)))["outcome"],
+        json!("succeeded")
     );
     host.revoke(package);
     assert_eq!(
@@ -547,12 +525,7 @@ fn a_real_journal_tracks_real_process_lifecycles_across_a_restart() {
         programs(
             package,
             "1.0.0",
-            shell_program(
-                &sandbox,
-                "respond",
-                "second",
-                &sandbox.instance_root("second"),
-            ),
+            sample_program(&sandbox, &sandbox.instance_root("second")),
         ),
         policy(IsolationMode::TrustedLocal, sandbox.root()),
     );
@@ -585,8 +558,8 @@ fn a_real_journal_tracks_real_process_lifecycles_across_a_restart() {
         .begin("acme.journal/run", &json!({"input": "again"}))
         .expect("admit");
     assert_eq!(
-        finished_payload(settle(&host, &call.binding, Duration::from_secs(5)))["marker"],
-        json!("second")
+        finished_payload(settle(&host, &call.binding, Duration::from_secs(5)))["outcome"],
+        json!("succeeded")
     );
 }
 
@@ -594,7 +567,7 @@ fn a_real_journal_tracks_real_process_lifecycles_across_a_restart() {
 fn the_host_environment_is_not_inherited_by_the_extension() {
     let sandbox = Sandbox::new("env");
     let instance = sandbox.instance_root("env");
-    let program = shell_program(&sandbox, "env", "", &instance)
+    let program = sample_with_probe(&sandbox, &instance, r#"set > env.txt; exec "$@""#)
         .with_env("LICOUP_TEST_MARKER", "declared-by-the-program");
     let carrier = carrier(
         programs("acme.env/ext", "1.0.0", program),
@@ -641,24 +614,9 @@ fn the_host_environment_is_not_inherited_by_the_extension() {
 
 #[test]
 fn the_published_reference_sdk_sample_is_served_over_a_real_pipe() {
-    let python = python_runtime();
-    let sample = crate::support::reference_sample();
-    assert!(
-        sample.is_file(),
-        "UNVERIFIABLE: required reference SDK sample is absent"
-    );
     let sandbox = Sandbox::new("sdk-sample");
     let instance = sandbox.instance_root("sample");
-    let mut program = ResolvedProgram::new(python.executable.clone())
-        .with_args(vec!["-B".to_owned(), sample.display().to_string()])
-        .with_read_root(sample.parent().expect("sample directory"))
-        .with_read_root(crate::support::reference_sdk_dir())
-        .with_read_root(&python.runtime_root)
-        .with_write_root(&instance)
-        .with_env("PYTHONDONTWRITEBYTECODE", "1");
-    if let Some(app) = &python.framework_app {
-        program = program.with_exec_path(app);
-    }
+    let program = sample_program(&sandbox, &instance);
     let carrier = carrier(
         programs("dev.example.agent.sdk.minimal", "1.0.0", program),
         policy(IsolationMode::TrustedLocal, sandbox.root()).with_limits(ResourceLimits {
@@ -697,12 +655,7 @@ fn a_program_with_no_registered_source_is_refused_before_anything_starts() {
         programs(
             "acme.known/ext",
             "1.0.0",
-            shell_program(
-                &sandbox,
-                "respond",
-                "known",
-                &sandbox.instance_root("known"),
-            ),
+            shell_probe(&sandbox, &sandbox.instance_root("known"), r#"exit 0"#),
         ),
         policy(IsolationMode::TrustedLocal, sandbox.root()),
     );

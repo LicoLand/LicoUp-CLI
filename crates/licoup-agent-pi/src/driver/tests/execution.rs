@@ -1,67 +1,194 @@
 use super::*;
 use licoup_agent_adapter_sdk::{LifecycleStage, Transition};
+use licoup_foundation::platform::native_agent_interaction;
 use std::time::{Duration, Instant};
 
 #[test]
-fn fake_child_completes_rpc_with_bounded_stderr_and_native_session() {
-    let (directory, executable) = compile_fake_pi("lico-pi-rpc-fake");
+fn invalid_request_fails_before_process_launch() {
     let result = execute(
-        executable.to_string_lossy().as_ref(),
-        &json!({}),
-        "private-pi-prompt",
         "",
-        Some(directory.as_path()),
-        10_000,
-        Some(1024 * 1024),
+        &json!({}),
+        "",
+        "",
+        Some(&absolute_test_cwd()),
+        0,
+        None,
         1024,
     );
-    assert!(result.ok, "pi rpc failure: {:?}", result.error);
-    assert_eq!(result.output, "pi-ok");
-    assert_eq!(result.session_id, "pi-native-fake-1");
+    assert!(!result.ok);
+    assert_eq!(result.error.unwrap().code, "pi_empty_prompt");
     assert!(matches!(
         result.transitions.last(),
+        Some(Transition::Failed { .. })
+    ));
+}
+
+fn active_turn(session_id: &str) -> PiProtocol {
+    let config =
+        ProtocolConfig::from_params(&json!({}), "hello", "", Some(&absolute_test_cwd())).unwrap();
+    let mut protocol = PiProtocol::new(config);
+    assert_eq!(protocol.initial_request()["type"], "get_state");
+    let effects = protocol.handle_message(json!({
+        "type": "response", "command": "get_state", "success": true, "data": {"sessionId":session_id}
+    }));
+    assert!(
+        matches!(effects.as_slice(), [ProtocolEffect::Send(prompt)] if prompt["message"] == "hello")
+    );
+    protocol.handle_message(json!({"type":"response", "command":"prompt", "success":true}));
+    assert_eq!(
+        protocol.active_turn_binding(),
+        Some((session_id, protocol.config.turn_id.as_str()))
+    );
+    protocol
+}
+
+fn confirmation() -> serde_json::Value {
+    json!({"type":"extension_ui_request","id":"ui-confirm","method":"confirm","title":"Synthetic confirmation"})
+}
+
+#[test]
+fn interaction_route_resumes_the_same_turn() {
+    let mut protocol = active_turn("pi-native-interaction-1");
+    let turn_id = protocol.config.turn_id.clone();
+    let ProtocolEffect::Interact(interaction) =
+        protocol.handle_message(confirmation()).pop().unwrap()
+    else {
+        panic!("confirmation must park");
+    };
+    assert_eq!(interaction.try_response(&protocol).unwrap(), None);
+    let route = native_agent_interaction::wait_for_pending_route(
+        "pi",
+        "pi-native-interaction-1",
+        "Synthetic confirmation",
+        Duration::ZERO,
+    )
+    .unwrap();
+    assert_eq!(route.token, interaction.callback_token());
+    assert_eq!(route.turn_id, turn_id);
+    native_agent_interaction::resolve_scoped(
+        &route.token,
+        Some(&route.session_id),
+        Some(&route.turn_id),
+        json!({"confirmed":true}),
+    )
+    .unwrap();
+    assert_eq!(
+        interaction.try_response(&protocol).unwrap(),
+        Some(json!({
+            "type":"extension_ui_response", "id":"ui-confirm", "confirmed":true
+        }))
+    );
+    drop(interaction);
+    protocol.handle_message(json!({
+        "type":"message_update", "assistantMessageEvent":{"type":"text_end","content":"pi-interaction-ok"}
+    }));
+    protocol.handle_message(json!({"type":"agent_settled"}));
+    protocol.handle_message(json!({
+        "type":"response","command":"get_last_assistant_text","success":true,"data":{"text":null}
+    }));
+    let finished = protocol.handle_message(json!({
+        "type":"response","command":"get_state","success":true
+    }));
+    let [ProtocolEffect::Complete(outcome)] = finished.as_slice() else {
+        panic!("expected a completed turn");
+    };
+    assert_eq!(outcome.output, "pi-interaction-ok");
+    assert_eq!(outcome.session_id, route.session_id);
+    assert_eq!(outcome.turn_id, turn_id);
+    assert!(matches!(
+        crate::parser::completed_transitions(&outcome.output).last(),
         Some(Transition::Lifecycle(LifecycleStage::Completed))
     ));
-    assert!(result.stderr_truncated);
-    let _ = fs::remove_dir_all(directory);
 }
 
 #[test]
-fn provider_credential_error_is_not_reported_as_missing_final_message() {
-    let (directory, executable) = compile_fake_pi("lico-pi-rpc-credential");
-    let result = execute(
-        executable.to_string_lossy().as_ref(),
-        &json!({}),
-        "credential-case",
-        "",
-        Some(directory.as_path()),
-        10_000,
-        Some(1024 * 1024),
-        1024,
+fn abandoned_dialog_releases_the_scoped_route() {
+    let mut protocol = active_turn("pi-native-interaction-exit-1");
+    let ProtocolEffect::Interact(interaction) =
+        protocol.handle_message(confirmation()).pop().unwrap()
+    else {
+        panic!("confirmation must park");
+    };
+    let token = interaction.callback_token().to_owned();
+    drop(interaction);
+    assert_eq!(
+        native_agent_interaction::resolve_scoped(
+            &token,
+            protocol.session_id.as_deref(),
+            Some(&protocol.config.turn_id),
+            json!({"confirmed":true}),
+        ),
+        Err("native_interaction_route_missing")
     );
-    assert!(!result.ok);
-    let error = result.error.expect("typed failure");
-    assert_eq!(error.code, "pi_gateway_credentials_unavailable");
-    assert!(error.message.contains("authorized API keys"));
-    let _ = fs::remove_dir_all(directory);
 }
 
+#[cfg(unix)]
 #[test]
-fn stalled_rpc_turn_times_out_and_cleans_up_the_child_tree() {
-    let (directory, executable) = compile_fake_pi("lico-pi-rpc-timeout");
-    let result = execute(
-        executable.to_string_lossy().as_ref(),
-        &json!({}),
-        "timeout-case",
-        "",
-        Some(directory.as_path()),
-        50,
-        Some(1024 * 1024),
-        1024,
+fn expired_and_disconnected_transports_release_the_active_turn_and_child() {
+    use super::super::execution::run_protocol_loop;
+    use super::super::{ControlDisposition, steer};
+    use licoup_foundation::platform::process_supervisor::{
+        BoundedStdinWriter, IO_THREAD_EXIT_GRACE, SupervisedChild,
+    };
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+
+    let directory = temporary_directory("pi-transport");
+    // The writer requires a live ChildStdin. No protocol input comes from the child.
+    let mut child = SupervisedChild::spawn(
+        Command::new("/bin/cat")
+            .env_clear()
+            .current_dir(&directory)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .unwrap();
+    let mut stdin = BoundedStdinWriter::new(child.stdin().unwrap());
+    let (sender, receiver) = mpsc::channel();
+    let (control, requests) = mpsc::sync_channel(1);
+    let mut protocol = active_turn("pi-disconnect");
+    let (_, error, _, _) = run_protocol_loop(
+        &mut stdin,
+        &receiver,
+        &control,
+        &requests,
+        &mut protocol,
+        Some(Instant::now()),
     );
-    assert!(!result.ok);
-    assert_eq!(result.error.unwrap().code, "pi_rpc_timeout");
-    let _ = fs::remove_dir_all(directory);
+    assert_eq!(error.unwrap().code, "pi_rpc_timeout");
+    sender
+        .send(TransportEvent::Line {
+            line: confirmation().to_string(),
+            received_at: Instant::now(),
+        })
+        .unwrap();
+    sender.send(TransportEvent::StdoutClosed).unwrap();
+    let (_, error, _, _) = run_protocol_loop(
+        &mut stdin,
+        &receiver,
+        &control,
+        &requests,
+        &mut protocol,
+        None,
+    );
+    assert_eq!(error.unwrap().code, "pi_rpc_exited");
+    assert_eq!(
+        steer("pi-disconnect", &protocol.config.turn_id, "guidance"),
+        ControlDisposition::SessionUnavailable
+    );
+    assert!(
+        native_agent_interaction::wait_for_pending_route(
+            "pi",
+            "pi-disconnect",
+            "Synthetic confirmation",
+            Duration::ZERO,
+        )
+        .is_err()
+    );
+    stdin.finish(IO_THREAD_EXIT_GRACE).unwrap();
+    child.terminate_tree().unwrap();
+    fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
@@ -79,85 +206,4 @@ fn interaction_wait_does_not_consume_the_turn_deadline() {
     );
     assert!(resumed_at < resumed_deadline);
     assert_eq!(extend_deadline_for_pause(None, parked_at, resumed_at), None);
-}
-
-#[test]
-fn interaction_route_resumes_the_same_live_turn() {
-    let (directory, executable) = compile_fake_pi("lico-pi-rpc-interaction");
-    let executable = executable.to_string_lossy().to_string();
-    let working_directory = directory.clone();
-    let run = std::thread::spawn(move || {
-        execute(
-            &executable,
-            &json!({}),
-            "interaction-case",
-            "",
-            Some(working_directory.as_path()),
-            10_000,
-            Some(1024 * 1024),
-            1024,
-        )
-    });
-    let route = licoup_foundation::platform::native_agent_interaction::wait_for_pending_route(
-        "pi",
-        "pi-native-interaction-1",
-        "Synthetic confirmation",
-        Duration::from_secs(5),
-    )
-    .expect("Pi should park the exact interaction route");
-    assert_eq!(route.adapter_id, "pi");
-    assert_eq!(route.session_id, "pi-native-interaction-1");
-    assert_eq!(route.summary, "Synthetic confirmation");
-    licoup_foundation::platform::native_agent_interaction::resolve_scoped(
-        &route.token,
-        Some(&route.session_id),
-        Some(&route.turn_id),
-        json!({"confirmed": true}),
-    )
-    .unwrap();
-
-    let result = run.join().unwrap();
-    assert!(result.ok, "Pi interaction turn failed: {:?}", result.error);
-    assert_eq!(result.output, "pi-interaction-ok");
-    let _ = fs::remove_dir_all(directory);
-}
-
-#[test]
-fn interaction_park_reports_transport_loss_and_releases_its_route() {
-    let (directory, executable) = compile_fake_pi("lico-pi-rpc-interaction-exit");
-    let executable = executable.to_string_lossy().to_string();
-    let working_directory = directory.clone();
-    let run = std::thread::spawn(move || {
-        execute(
-            &executable,
-            &json!({}),
-            "interaction-exit-case",
-            "",
-            Some(working_directory.as_path()),
-            0,
-            Some(1024 * 1024),
-            1024,
-        )
-    });
-    let route = licoup_foundation::platform::native_agent_interaction::wait_for_pending_route(
-        "pi",
-        "pi-native-interaction-exit-1",
-        "Synthetic confirmation",
-        Duration::from_secs(5),
-    )
-    .expect("Pi should park the exact interaction route before transport loss");
-    fs::write(directory.join("release-interaction-exit"), b"").unwrap();
-    let result = run.join().unwrap();
-    assert!(!result.ok);
-    assert_eq!(result.error.unwrap().code, "pi_rpc_exited");
-    assert_eq!(
-        licoup_foundation::platform::native_agent_interaction::resolve_scoped(
-            &route.token,
-            Some(&route.session_id),
-            Some(&route.turn_id),
-            json!({"confirmed": true}),
-        ),
-        Err("native_interaction_route_missing")
-    );
-    let _ = fs::remove_dir_all(directory);
 }

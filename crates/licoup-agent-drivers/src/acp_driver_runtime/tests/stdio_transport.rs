@@ -2,23 +2,6 @@ use super::super::stdio_transport::run_protocol_loop;
 use super::*;
 use std::time::{Duration, Instant};
 
-pub fn compile_fake_agent(label: &str) -> (PathBuf, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("lico-acp-{label}-{}", timestamp()));
-    fs::create_dir_all(&dir).unwrap();
-    let source = dir.join("fake_agent.rs");
-    let executable = dir.join(format!("fake-agent{}", std::env::consts::EXE_SUFFIX));
-    fs::write(&source, FAKE_AGENT_SOURCE).unwrap();
-    let status = Command::new("rustc")
-        .args(["--edition", "2021"])
-        .arg(&source)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .unwrap();
-    assert!(status.success());
-    (dir, executable)
-}
-
 fn protocol_awaiting_prompt_response() -> AcpProtocol {
     let mut protocol = new_protocol(json!({}), "private", "");
     let effects = protocol.handle_message(initialize_response(true, true));
@@ -59,38 +42,62 @@ fn agent_chunk(content: Value) -> Value {
 }
 
 #[test]
-fn fake_child_transport_emits_ordered_chunks_before_protocol_finish() {
-    use licoup_foundation::platform::raw_execution::{
-        RawExecutionDirection, RawExecutionObserver, RawExecutionScope,
-    };
-    use std::sync::{Arc, Mutex};
-
-    let (dir, executable) = compile_fake_agent("response-first");
-    let records = Arc::new(Mutex::new(Vec::new()));
-    let sink = Arc::clone(&records);
-    let _scope = RawExecutionScope::enter(Some(RawExecutionObserver::new(
-        move |source, direction, text| {
-            sink.lock()
-                .unwrap()
-                .push((source.to_owned(), direction, text.to_owned()));
-            Ok(())
-        },
-    )));
-    let acp_driver = AcpDriverSpec::new("test-acp", &["acp"]).with_identity("test-acp", "acp");
-    let result = execute_acp(
-        acp_driver,
-        executable.to_string_lossy().as_ref(),
-        &json!({}),
-        "private-stdin-prompt",
-        "",
-        Some(dir.as_path()),
-        10_000,
-        Some(1024 * 1024),
-        1024,
+fn unbounded_protocol_loop_binds_session_before_sending_private_prompt() {
+    use super::super::stdio_transport::turn_deadline;
+    let start = Instant::now();
+    let mut protocol = new_protocol(json!({}), "private-stdin-prompt", "");
+    let request = protocol.initial_request().unwrap();
+    assert_eq!(request["method"], "initialize");
+    assert!(!request.to_string().contains("private-stdin-prompt"));
+    let mut transport = ScriptedProtocolLoopTransport::messages(
+        start,
+        vec![
+            (Duration::ZERO, initialize_response(true, false)),
+            (
+                Duration::ZERO,
+                json!({
+                    "jsonrpc":"2.0","id":SESSION_REQUEST_ID,
+                    "result":{"sessionId":"native-session","configOptions":[]}
+                }),
+            ),
+            (
+                Duration::from_secs(30),
+                agent_chunk(json!({"type":"text","text":"first "})),
+            ),
+            (
+                Duration::from_secs(60),
+                agent_chunk(json!({"type":"text","text":"final"})),
+            ),
+            (Duration::from_secs(60), prompt_response()),
+        ],
     );
-    assert!(result.ok, "fake ACP failure: {:?}", result.error);
-    assert_eq!(result.output, "fake final");
-    assert_eq!(result.session_id, "native-fake-session");
+    transport.events.push_back((
+        start + Duration::from_secs(61),
+        super::super::events::TransportEvent::StdoutClosed,
+    ));
+    let deadline = turn_deadline(0);
+    assert!(deadline.is_none());
+    let (outcome, failure, _, truncated) =
+        run_protocol_loop(&mut transport, &mut protocol, deadline);
+    assert!(failure.is_none() && !truncated);
+    let result = outcome.unwrap();
+    assert_eq!(transport.remaining_events(), 1);
+    assert_eq!(transport.writes().len(), 2);
+    assert_eq!(transport.writes()[0]["method"], "session/new");
+    assert!(
+        !transport.writes()[0]
+            .to_string()
+            .contains("private-stdin-prompt")
+    );
+    let prompt = &transport.writes()[1];
+    assert_eq!(prompt["method"], "session/prompt");
+    assert_eq!(prompt["params"]["sessionId"], "native-session");
+    assert_eq!(
+        prompt["params"]["prompt"][0]["text"],
+        "private-stdin-prompt"
+    );
+    assert_eq!(result.output, "first final");
+    assert_eq!(result.session_id, "native-session");
     assert_eq!(result.turn_status, "end_turn");
     assert_eq!(result.capabilities.protocol_version, Some(1));
     assert!(matches!(
@@ -99,31 +106,6 @@ fn fake_child_transport_emits_ordered_chunks_before_protocol_finish() {
             licoup_agent_adapter_sdk::LifecycleStage::Completed
         ))
     ));
-    assert!(result.stderr_truncated);
-    let records = records.lock().unwrap();
-    assert!(
-        records
-            .iter()
-            .any(|(source, direction, text)| source == "acp"
-                && *direction == RawExecutionDirection::Sent
-                && text.contains("private-stdin-prompt")
-                && text.ends_with('\n'))
-    );
-    let received: String = records
-        .iter()
-        .filter(|(_, direction, _)| *direction == RawExecutionDirection::Received)
-        .map(|(_, _, text)| text.as_str())
-        .collect();
-    assert!(received.contains("native-fake-session") && received.ends_with('\n'));
-    assert!(
-        records
-            .iter()
-            .filter(|(_, direction, _)| *direction == RawExecutionDirection::Stderr)
-            .map(|(_, _, text)| text.len())
-            .sum::<usize>()
-            > 1024
-    );
-    let _ = fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -294,138 +276,70 @@ fn malformed_notification_before_prompt_response_stops_before_later_response_and
 }
 
 #[test]
-fn protocol_signals_fail_closed_on_output_limit_process_loss_and_hard_deadline() {
-    let (dir, executable) = compile_fake_agent("drain-negatives");
-    let acp_driver = AcpDriverSpec::new("test-acp", &["acp"]).with_identity("test-acp", "acp");
+fn reader_limits_and_eof_fail_closed_in_the_protocol_loop() {
+    use std::io::Cursor;
+    use std::sync::mpsc;
 
-    let empty_output = execute_acp(
-        acp_driver,
-        executable.to_string_lossy().as_ref(),
-        &json!({}),
-        "private-stdin-prompt SELFTEST_EMPTY_OUTPUT",
-        "",
-        Some(dir.as_path()),
-        10_000,
-        Some(1024 * 1024),
-        1024,
-    );
-    assert!(!empty_output.ok);
-    assert_eq!(
-        empty_output
-            .error
-            .as_ref()
-            .map(|failure| failure.code.as_str()),
-        Some("acp_final_message_missing")
-    );
-
-    let output_limit = execute_acp(
-        acp_driver,
-        executable.to_string_lossy().as_ref(),
-        &json!({}),
-        "private-stdin-prompt SELFTEST_OUTPUT_LIMIT",
-        "",
-        Some(dir.as_path()),
-        10_000,
-        Some(4 * 1024),
-        1024,
-    );
-    assert!(!output_limit.ok);
-    assert_eq!(
-        output_limit
-            .error
-            .as_ref()
-            .map(|failure| failure.code.as_str()),
-        Some("acp_protocol_output_limit")
-    );
-    assert_eq!(output_limit.session_id, "native-fake-session");
-    assert_eq!(output_limit.thread_id, "native-fake-session");
-    assert!(output_limit.stdout_truncated);
-
-    let process_loss = execute_acp(
-        acp_driver,
-        executable.to_string_lossy().as_ref(),
-        &json!({}),
-        "private-stdin-prompt SELFTEST_PROCESS_LOSS",
-        "",
-        Some(dir.as_path()),
-        10_000,
-        Some(1024 * 1024),
-        1024,
-    );
-    assert!(!process_loss.ok);
-    assert_eq!(
-        process_loss
-            .error
-            .as_ref()
-            .map(|failure| failure.code.as_str()),
-        Some("acp_process_exited")
-    );
-
-    let hard_deadline = execute_acp(
-        acp_driver,
-        executable.to_string_lossy().as_ref(),
-        &json!({}),
-        "private-stdin-prompt SELFTEST_HARD_DEADLINE",
-        "",
-        Some(dir.as_path()),
-        1_000,
-        Some(1024 * 1024),
-        1024,
-    );
-    assert!(!hard_deadline.ok);
-    assert_eq!(
-        hard_deadline
-            .error
-            .as_ref()
-            .map(|failure| failure.code.as_str()),
-        Some("acp_protocol_timeout")
-    );
-
-    let _ = fs::remove_dir_all(dir);
-}
-
-#[test]
-fn timeout_zero_dispatch_opts_out_of_the_turn_deadline() {
-    // dispatch.rs declares timeoutMs 0 as "no turn deadline": the protocol loop
-    // must not treat it as an immediately expired window (regression for the
-    // execute_acp deadline computation).
-    let (dir, executable) = compile_fake_agent("timeout-zero");
-    let acp_driver = AcpDriverSpec::new("test-acp", &["acp"]).with_identity("test-acp", "acp");
-    let result = execute_acp(
-        acp_driver,
-        executable.to_string_lossy().as_ref(),
-        &json!({}),
-        "private-stdin-prompt",
-        "",
-        Some(dir.as_path()),
-        0,
-        Some(1024 * 1024),
-        1024,
-    );
-    assert!(result.ok, "timeoutMs 0 ACP failure: {:?}", result.error);
-    assert_eq!(result.output, "fake final");
-    assert_eq!(result.session_id, "native-fake-session");
-    assert_eq!(result.turn_status, "end_turn");
-    let _ = fs::remove_dir_all(dir);
+    for (input, code, truncated) in [
+        (vec![b'x'; 4097], "acp_protocol_output_limit", true),
+        (Vec::new(), "acp_process_exited", false),
+    ] {
+        let (sender, receiver) = mpsc::sync_channel(ACP_EVENT_CHANNEL_CAPACITY);
+        read_protocol_messages(Cursor::new(input), Some(4096), sender);
+        let mut protocol = protocol_awaiting_prompt_response();
+        let start = Instant::now();
+        let mut transport = ScriptedProtocolLoopTransport::messages(start, vec![]);
+        transport
+            .events
+            .push_back((start, receiver.recv().unwrap()));
+        let (outcome, failure, _, stdout_truncated) = run_protocol_loop(
+            &mut transport,
+            &mut protocol,
+            Some(start + Duration::from_secs(1)),
+        );
+        assert!(outcome.is_none());
+        let failure = failure.unwrap();
+        assert_eq!(failure.code, code);
+        assert_eq!(stdout_truncated, truncated);
+        if truncated {
+            assert_eq!(failure.session_id.as_deref(), Some("native-session"));
+            assert_eq!(failure.thread_id.as_deref(), Some("native-session"));
+        }
+    }
 }
 
 #[test]
 fn flood_above_queue_capacity_delivers_complete_ordered_output() {
-    let (dir, executable) = compile_fake_agent("flood");
-    let acp_driver = AcpDriverSpec::new("test-acp", &["acp"]).with_identity("test-acp", "acp");
-    let result = execute_acp(
-        acp_driver,
-        executable.to_string_lossy().as_ref(),
-        &json!({}),
-        "private-stdin-prompt SELFTEST_FLOOD",
-        "",
-        Some(dir.as_path()),
-        10_000,
-        Some(1024 * 1024),
-        1024,
-    );
-    assert!(result.ok, "flood ACP failure: {:?}", result.error);
-    let expected: String = (0..70).map(|index| format!("chunk-{index}")).collect();
+    use super::super::events::TransportEvent;
+    use std::io::Cursor;
+    use std::sync::mpsc;
+
+    let mut input = Vec::new();
+    let mut expected = String::new();
+    for index in 0..ACP_EVENT_CHANNEL_CAPACITY + 6 {
+        let text = format!("chunk-{index}");
+        expected.push_str(&text);
+        input.extend(
+            acp::encode_json_line(&agent_chunk(json!({"type":"text","text":text}))).unwrap(),
+        );
+    }
+    input.extend(acp::encode_json_line(&prompt_response()).unwrap());
+    let (sender, receiver) = mpsc::sync_channel(ACP_EVENT_CHANNEL_CAPACITY);
+    let reader =
+        std::thread::spawn(move || read_protocol_messages(Cursor::new(input), None, sender));
+    let mut protocol = protocol_awaiting_prompt_response();
+    let mut effects = Vec::new();
+    for event in receiver {
+        match event {
+            TransportEvent::Frame(line) => effects.extend(protocol.handle_frame(&line).effects),
+            TransportEvent::StdoutClosed => break,
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    reader.join().unwrap();
+    let [ProtocolEffect::Complete(result)] = effects.as_slice() else {
+        panic!("expected a single completion")
+    };
     assert_eq!(result.output, expected);
     assert!(result.transitions.iter().any(|transition| matches!(
         transition,
@@ -433,5 +347,124 @@ fn flood_above_queue_capacity_delivers_complete_ordered_output() {
             if text == &expected
     )));
     assert_eq!(result.turn_status, "end_turn");
-    let _ = fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn active_control_writes_only_the_bound_protocol_id_and_unregisters_on_drop() {
+    use super::super::control::{ActiveAcpControl, ControlDisposition, cancel_active_turn};
+    use super::super::io::write_message;
+    use licoup_foundation::platform::process_supervisor::BoundedStdinWriter;
+    use licoup_foundation::platform::raw_execution::{
+        RawExecutionDirection, RawExecutionObserver, RawExecutionScope,
+    };
+    use std::os::unix::fs::DirBuilderExt;
+    use std::process::{Command, Stdio};
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+
+    let root = std::env::temp_dir().join(format!("lico-acp-pipe-{}", uuid::Uuid::new_v4()));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&root)
+        .unwrap();
+    let mut child = Command::new("/bin/cat")
+        .env_clear()
+        .env("LICOUP_HOME", &root)
+        .current_dir(&root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut writer = BoundedStdinWriter::new(child.stdin.take().unwrap());
+    let records = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&records);
+    let _scope = RawExecutionScope::enter(Some(RawExecutionObserver::new(
+        move |source, direction, text| {
+            sink.lock()
+                .unwrap()
+                .push((source.to_owned(), direction, text.to_owned()));
+            Ok(())
+        },
+    )));
+    let prompt = acp::text_prompt_request(
+        PROMPT_REQUEST_ID,
+        "protocol-session",
+        "private-stdin-prompt",
+    )
+    .unwrap();
+    write_message(&mut writer, &prompt).unwrap();
+    let mut control = ActiveAcpControl::new("test-control");
+    control
+        .sync_binding(Some("external-session"), Some("protocol-session"))
+        .unwrap();
+    assert_eq!(
+        cancel_active_turn("other-driver", "external-session"),
+        ControlDisposition::NoActiveTurn
+    );
+    let cancel = thread::spawn(|| cancel_active_turn("test-control", "external-session"));
+    while !cancel.is_finished() {
+        control.poll(&mut writer).unwrap();
+        thread::sleep(Duration::from_millis(1));
+    }
+    let disposition = cancel.join().unwrap();
+    drop(control);
+    writer.finish(Duration::from_secs(2)).unwrap();
+    let output = child.wait_with_output().unwrap();
+    std::fs::remove_dir(root).unwrap();
+    assert!(output.status.success());
+    assert_eq!(disposition, ControlDisposition::Accepted);
+    assert_eq!(
+        cancel_active_turn("test-control", "external-session"),
+        ControlDisposition::NoActiveTurn
+    );
+    let records = records.lock().unwrap();
+    assert_eq!(records.len(), 2);
+    assert!(
+        records
+            .iter()
+            .all(|(source, direction, text)| source == "acp"
+                && *direction == RawExecutionDirection::Sent
+                && text.ends_with('\n'))
+    );
+    assert_eq!(
+        output.stdout,
+        format!("{}{}", records[0].2, records[1].2).as_bytes()
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&records[0].2).unwrap(),
+        prompt
+    );
+    let notification: Value = serde_json::from_str(&records[1].2).unwrap();
+    assert_eq!(notification["method"], "session/cancel");
+    assert_eq!(notification["params"]["sessionId"], "protocol-session");
+    assert!(notification.get("id").is_none());
+}
+
+#[test]
+fn stderr_capture_drains_beyond_the_truncation_threshold() {
+    use licoup_foundation::platform::raw_execution::{
+        RawExecutionDirection, RawExecutionObserver, RawExecutionScope,
+    };
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let bytes = Arc::new(AtomicUsize::new(0));
+    let captured = Arc::clone(&bytes);
+    let _scope = RawExecutionScope::enter(Some(RawExecutionObserver::new(
+        move |source, direction, text| {
+            assert_eq!(source, "acp");
+            assert_eq!(direction, RawExecutionDirection::Stderr);
+            captured.fetch_add(text.len(), Ordering::Relaxed);
+            Ok(())
+        },
+    )));
+    let truncated = AtomicBool::new(false);
+    drain_stderr(
+        std::io::Cursor::new(vec![b'x'; 128 * 1024]),
+        1024,
+        &truncated,
+    );
+    assert!(truncated.load(Ordering::Relaxed));
+    assert_eq!(bytes.load(Ordering::Relaxed), 128 * 1024);
 }

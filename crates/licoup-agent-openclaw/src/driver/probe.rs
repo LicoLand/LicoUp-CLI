@@ -16,11 +16,14 @@ pub fn probe(executable: &str, timeout_ms: u64, max_output: usize) -> Capability
             ..CapabilityProbe::default()
         };
     };
-    let text = String::from_utf8_lossy(&help);
+    let version = run_probe_command(executable, &["--version"], timeout_ms, max_output).ok();
+    capabilities_from_output(&help, version.as_deref())
+}
+
+pub(super) fn capabilities_from_output(help: &[u8], version: Option<&[u8]>) -> CapabilityProbe {
+    let text = String::from_utf8_lossy(help);
     let supported = text.contains("ACP") || text.contains("Gateway");
-    let version = run_probe_command(executable, &["--version"], timeout_ms, max_output)
-        .ok()
-        .and_then(|bytes| first_nonempty_line(&bytes));
+    let version = version.and_then(first_nonempty_line);
     CapabilityProbe {
         available: true,
         supported,

@@ -51,8 +51,8 @@ fn closed_stdio_writer_keeps_owner_and_predecessor_unverified() {
         let sandbox = Sandbox::new("silent-writer");
         let instance = sandbox.instance_root(route);
         let nonce = uuid::Uuid::new_v4().to_string();
-        let script = sandbox.fixture_dir().join("silent_writer_agent.py");
-        std::fs::write(&script, include_str!("fixtures/silent_writer_agent.py")).expect("fixture");
+        let script = sandbox.fixture_dir().join("silent_writer.py");
+        std::fs::write(&script, include_str!("fixtures/silent_writer.py")).expect("fixture");
         // Declared before the carrier/host so fixture cleanup runs before the
         // synthetic root is removed, including during assertion unwinding.
         let cleanup = FixtureCleanup {
@@ -64,13 +64,14 @@ fn closed_stdio_writer_keeps_owner_and_predecessor_unverified() {
             vec![
                 "-B".into(),
                 script.display().to_string(),
-                reference_sdk_dir().display().to_string(),
+                reference_sample().display().to_string(),
                 route.into(),
                 nonce.clone(),
             ],
             &sandbox,
             &instance,
         )
+        .with_read_root(reference_sample().parent().expect("sample directory"))
         .with_read_root(reference_sdk_dir())
         .with_requires_descendants();
         let carrier = carrier(
@@ -80,12 +81,8 @@ fn closed_stdio_writer_keeps_owner_and_predecessor_unverified() {
         let journal = Arc::new(RuntimeCatalogJournal::open(sandbox.root()).expect("journal"));
         let host = ExtensionHost::with_journal(carrier.clone(), contract_range(), journal.clone())
             .expect("host");
-        let receipt = activate(
-            &host,
-            "acme.silent/ext",
-            &["dev.example.agent/silent-writer"],
-        )
-        .expect("activate SDK fixture");
+        let receipt = activate(&host, "acme.silent/ext", &["dev.example.agent/stream"])
+            .expect("activate SDK fixture");
         let identity = json_record(&instance, "writer-identity.json");
         assert_eq!(identity["nonce"], nonce);
         assert_eq!(identity["route"], route);
@@ -97,7 +94,7 @@ fn closed_stdio_writer_keeps_owner_and_predecessor_unverified() {
             "child really left the supervised group"
         );
         let call = host
-            .begin("dev.example.agent/silent-writer", &json!({"input":"run"}))
+            .begin("dev.example.agent/stream", &json!({"input":"run"}))
             .expect("admit");
         settle(&host, &call.binding, Duration::from_secs(5));
         host.revoke("acme.silent/ext");
@@ -139,12 +136,7 @@ fn closed_stdio_writer_keeps_owner_and_predecessor_unverified() {
             programs(
                 "acme.silent/ext",
                 "1.0.0",
-                shell_program(
-                    &sandbox,
-                    "respond",
-                    "successor",
-                    &sandbox.instance_root("successor"),
-                ),
+                sample_program(&sandbox, &sandbox.instance_root("successor")),
             ),
             policy(IsolationMode::TrustedLocal, sandbox.root()),
         );
@@ -152,13 +144,9 @@ fn closed_stdio_writer_keeps_owner_and_predecessor_unverified() {
             .expect("restart");
         assert_eq!(restarted.pending_predecessors().len(), 1);
         assert_eq!(
-            activate(
-                &restarted,
-                "acme.silent/ext",
-                &["dev.example.agent/silent-writer"]
-            )
-            .expect_err("scope stays fenced")
-            .code,
+            activate(&restarted, "acme.silent/ext", &["dev.example.agent/stream"])
+                .expect_err("scope stays fenced")
+                .code,
             "extension_predecessor_unreconciled"
         );
         assert_eq!(reopened.watermark().expect("watermark").active.len(), 1);

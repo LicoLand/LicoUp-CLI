@@ -24,40 +24,6 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Run one OpenClaw turn without a runtime connection and with no local MCP
-/// registration.
-///
-/// It is this package's own suite entry: the protocol fixtures below exercise
-/// framing rather than installation-backed registration, so the host's one
-/// question is answered with an empty list at the call site instead of through a
-/// second composition.
-// The test-facing entry mirrors the shared adapter entry shape.
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn execute(
-    executable: &str,
-    params: &Value,
-    prompt: &str,
-    session_id: &str,
-    cwd: Option<&Path>,
-    timeout_ms: u64,
-    max_stdout: Option<usize>,
-    max_stderr: usize,
-) -> RunResult {
-    execute_with_connection(
-        executable,
-        None,
-        || Ok(Vec::new()),
-        params,
-        prompt,
-        session_id,
-        cwd,
-        timeout_ms,
-        max_stdout,
-        max_stderr,
-    )
-}
-
 /// Run one OpenClaw turn against the Gateway.
 ///
 /// `local_mcp` is the caller's answer to the one question this package may not

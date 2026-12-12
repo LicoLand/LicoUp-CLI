@@ -146,21 +146,19 @@ fn collect_kilo_cli_model_catalog(
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut official_entries = BTreeMap::new();
-    if collect_kilo_model_catalog_from_cli_output(&stdout, source, &mut official_entries) == 0 {
+    if !replace_kilo_models_from_cli_output(&stdout, source, entries) {
         diagnostics.push(json!({"source": source, "status": "empty"}));
         return false;
     }
-    *entries = official_entries;
     true
 }
 
-pub(super) fn collect_kilo_model_catalog_from_cli_output(
+pub(super) fn replace_kilo_models_from_cli_output(
     raw: &str,
     source: &str,
     entries: &mut BTreeMap<String, ModelCatalogEntry>,
-) -> usize {
-    let before = entries.len();
+) -> bool {
+    let mut official_entries = BTreeMap::new();
     for line in raw.lines() {
         let selector = line.trim();
         if selector.is_empty() || selector.chars().any(char::is_whitespace) {
@@ -173,7 +171,7 @@ pub(super) fn collect_kilo_model_catalog_from_cli_output(
             continue;
         }
         add_model_catalog_entry_with_provider(
-            entries,
+            &mut official_entries,
             selector,
             None,
             Some(provider_id),
@@ -182,7 +180,11 @@ pub(super) fn collect_kilo_model_catalog_from_cli_output(
             BTreeSet::new(),
         );
     }
-    entries.len().saturating_sub(before)
+    if official_entries.is_empty() {
+        return false;
+    }
+    *entries = official_entries;
+    true
 }
 
 pub(super) fn kilo_vscode_state_db_paths(home: &Path, selected: bool) -> Vec<PathBuf> {

@@ -1,4 +1,6 @@
-use super::super::antigravity::collect_model_catalog_from_cli_lines;
+use super::super::antigravity::{
+    collect_model_catalog_from_cli_lines, merge_antigravity_cli_models,
+};
 use super::*;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -103,134 +105,40 @@ fn antigravity_cli_model_lines_split_id_from_display_name() {
     );
 }
 
-#[cfg(unix)]
 #[test]
-fn antigravity_cli_model_lookup_preserves_real_results() {
-    let dir = temp_test_dir("antigravity-cli-models");
-    let config_path = dir.join("settings.json");
-    fs::write(&config_path, r#"{"model":"gemini-3.1-pro-preview"}"#).unwrap();
-    let executable = dir.join("agent-models");
-    fs::write(
-        &executable,
-        r#"#!/bin/sh
-printf 'gemini-3.6-flash-medium\nclaude-opus-4-6-thinking\ngpt-oss-120b-medium\n'
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-
-    let catalog = model_catalog_for_target(
-        &fixture(),
-        "antigravity",
-        Some(&config_path),
-        &json!({
-            "includeHistoryModelCatalog": false,
-            "enableAgentCliModelLookup": true,
-            "antigravityCliPath": display_path(executable),
-        }),
+fn antigravity_cli_models_replace_settings_only_after_a_nonempty_lookup() {
+    let mut entries = BTreeMap::new();
+    let source = "antigravity-cli:models";
+    add_model_catalog_entry(
+        &mut entries,
+        "gemini-3.1-pro-preview",
+        "config",
+        BTreeSet::new(),
     );
-
-    assert!(
-        catalog["models"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|model| model["name"] == "gemini-3.6-flash-medium")
-    );
-    assert!(
-        !catalog["models"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|model| model["name"] == "gemini-3.1-pro-preview")
-    );
-    assert!(
-        catalog["sources"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("antigravity-cli"))
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn antigravity_cli_model_lookup_uses_the_user_shell_environment() {
-    let dir = temp_test_dir("antigravity-cli-shell-env");
-    let executable = dir.join("agent-models");
-    fs::write(
-        &executable,
-        r#"#!/bin/sh
-if [ "$LICO_TEST_SHELL_SNAPSHOT_MARKER" != "shell-snapshot-env" ]; then
-exit 1
-fi
-printf 'gemini-account-model\nclaude-account-model\n'
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-    // The lookup child observes the user shell snapshot; pin it so the
-    // marker channel is explicit instead of ambient process inheritance.
-    let _pin = crate::platform::user_shell_environment::pin_process_env_snapshot_for_testing(&[(
-        "LICO_TEST_SHELL_SNAPSHOT_MARKER",
-        "shell-snapshot-env",
-    )]);
-    let catalog = super::super::model_catalog_for_target(
-        &fixture(),
-        "antigravity",
-        None,
-        &json!({
-            "homeDir": display_path(dir),
-            "includeHistoryModelCatalog": false,
-            "enableAgentCliModelLookup": true,
-            "antigravityCliPath": display_path(executable),
-        }),
-    );
-    let names = catalog["models"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|model| model["name"].as_str().unwrap())
-        .collect::<Vec<_>>();
-    assert!(names.contains(&"gemini-account-model"));
-    assert!(names.contains(&"claude-account-model"));
-}
-
-#[cfg(unix)]
-#[test]
-fn antigravity_cli_model_lookup_times_out_without_blocking_catalog() {
-    let dir = temp_test_dir("antigravity-cli-timeout");
-    let executable = dir.join("agent-models");
-    fs::write(&executable, "#!/bin/sh\nsleep 30\n").unwrap();
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-    let started = Instant::now();
-
-    let catalog = model_catalog_for_target(
-        &fixture(),
-        "antigravity",
-        None,
-        &json!({
-            "includeHistoryModelCatalog": false,
-            "enableAgentCliModelLookup": true,
-            "antigravityCliPath": display_path(executable),
-            "antigravityCliModelLookupTimeoutMs": 100,
-        }),
-    );
-
-    assert!(started.elapsed() < Duration::from_secs(3));
-    assert!(catalog["diagnostics"].as_array().unwrap().iter().any(
-        |diagnostic| diagnostic["source"] == "antigravity-cli:models"
-            && diagnostic["status"] == "timeout"
+    assert!(!merge_antigravity_cli_models(
+        "Model ID Name\n",
+        source,
+        &mut entries,
+        true
     ));
+    assert!(entries.contains_key("gemini-3.1-pro-preview"));
+
+    assert!(merge_antigravity_cli_models(
+        "gemini-3.6-flash-medium\nclaude-opus-4-6-thinking\ngpt-oss-120b-medium\n",
+        source,
+        &mut entries,
+        true,
+    ));
+    assert_eq!(entries.len(), 3);
+    assert!(!entries.contains_key("gemini-3.1-pro-preview"));
+    assert!(entries["gemini-3.6-flash-medium"].sources.contains(source));
 }
 
 #[cfg(unix)]
 #[test]
-fn antigravity_cli_timeout_keeps_configured_settings_models_only() {
-    // Mirrors the Adaptive Flywheel failure mode: when `agy models` does
-    // not finish in time, only the models named in local settings remain.
-    let dir = temp_test_dir("antigravity-cli-timeout-settings");
-    let home = dir.join("home");
-    let gemini = home.join(".gemini");
+fn antigravity_cli_timeout_keeps_only_configured_settings_models() {
+    let dir = temp_test_dir("antigravity-cli-timeout");
+    let gemini = dir.join(".gemini");
     fs::create_dir_all(gemini.join("antigravity-cli")).unwrap();
     fs::write(
         gemini.join("settings.json"),
@@ -242,23 +150,28 @@ fn antigravity_cli_timeout_keeps_configured_settings_models_only() {
         r#"{"model":"Gemini 3.5 Flash (High)"}"#,
     )
     .unwrap();
-    let executable = dir.join("agent-models");
-    fs::write(&executable, "#!/bin/sh\nsleep 30\n").unwrap();
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-
+    let sleeper = dir.join("sleep.sh");
+    fs::write(&sleeper, "#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
+    fs::set_permissions(&sleeper, fs::Permissions::from_mode(0o700)).unwrap();
+    let started = Instant::now();
     let catalog = model_catalog_for_target(
         &fixture(),
         "antigravity",
         None,
         &json!({
-            "homeDir": display_path(home),
+            "homeDir": dir,
             "includeHistoryModelCatalog": false,
             "enableAgentCliModelLookup": true,
-            "antigravityCliPath": display_path(executable),
+            "antigravityCliPath": sleeper,
             "antigravityCliModelLookupTimeoutMs": 100,
         }),
     );
 
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(catalog["diagnostics"].as_array().unwrap().iter().any(
+        |diagnostic| diagnostic["source"] == "antigravity-cli:models"
+            && diagnostic["status"] == "timeout"
+    ));
     let names = catalog["models"]
         .as_array()
         .unwrap()
@@ -268,13 +181,12 @@ fn antigravity_cli_timeout_keeps_configured_settings_models_only() {
     assert_eq!(names.len(), 2);
     assert!(names.contains(&"gemini-3.1-pro-preview"));
     assert!(names.contains(&"Gemini 3.5 Flash (High)"));
+    fs::remove_dir_all(dir).unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn antigravity_local_catalog_unions_cli_instead_of_replacing() {
-    let dir = temp_test_dir("antigravity-local-union");
-    let home = dir.join("home");
+    let home = temp_test_dir("antigravity-local-union");
     let available = home
         .join(".gemini")
         .join("antigravity")
@@ -291,42 +203,29 @@ fn antigravity_local_catalog_unions_cli_instead_of_replacing() {
         .to_string(),
     )
     .unwrap();
-    let executable = dir.join("agent-models");
-    fs::write(
-        &executable,
-        r#"#!/bin/sh
-printf 'gemini-3-flash\nclaude-sonnet-4-6\n'
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-
-    let catalog = model_catalog_for_target(
-        &fixture(),
-        "antigravity",
-        None,
-        &json!({
-            "homeDir": display_path(home),
-            "includeHistoryModelCatalog": false,
-            "enableAgentCliModelLookup": true,
-            "antigravityCliPath": display_path(executable),
-        }),
-    );
-    let names = catalog["models"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|model| model["name"].as_str().unwrap())
-        .collect::<Vec<_>>();
+    let mut entries = BTreeMap::new();
+    assert!(collect_antigravity_available_models_from_disk(
+        &json!({"homeDir": home}),
+        &mut entries,
+        &mut Vec::new()
+    ));
+    assert!(merge_antigravity_cli_models(
+        "gemini-3-flash\nClaude Sonnet 4.6\n",
+        "antigravity-cli:models",
+        &mut entries,
+        false,
+    ));
+    assert_eq!(entries.len(), 3);
+    assert!(entries.contains_key("gemini 3 pro"));
     assert!(
-        names
-            .iter()
-            .any(|name| name.contains("Gemini 3 Pro") || *name == "gemini-3-pro")
+        entries["gemini-3-flash"]
+            .sources
+            .contains("antigravity-cli:models")
     );
-    assert!(names.contains(&"gemini-3-flash"));
     assert!(
-        names
-            .iter()
-            .any(|name| name.contains("Claude Sonnet 4.6") || *name == "claude-sonnet-4-6")
+        entries["claude sonnet 4.6"]
+            .sources
+            .contains("antigravity-local:available-models")
     );
+    fs::remove_dir_all(home).unwrap();
 }

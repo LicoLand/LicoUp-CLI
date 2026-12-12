@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn steering_acknowledgement_preserves_the_exact_request_id() {
+    use crate::parser::{classify_steer_response, encode_steer};
+    let (id, request) = encode_steer("guidance".into());
+    assert_eq!(
+        request,
+        json!({"id":id, "type":"steer", "message":"guidance"})
+    );
+    for success in [true, false] {
+        let response = classify_steer_response(&json!({
+            "type":"response","id":id,"command":"steer","success":success
+        }))
+        .unwrap();
+        assert_eq!(response.request_id, id);
+        assert_eq!(response.accepted, success);
+    }
+    assert!(
+        classify_steer_response(&json!({
+            "type":"response","id":"lico-pi-prompt","success":true
+        }))
+        .is_none()
+    );
+}
+
+#[test]
 fn new_session_prompt_stays_on_stdio_channel() {
     let config = ProtocolConfig::from_params(
         &json!({}),
@@ -85,6 +109,7 @@ fn provider_error_without_assistant_text_surfaces_gateway_credential_failure() {
         &finished[0],
         ProtocolEffect::Fail(failure)
             if failure.code == "pi_gateway_credentials_unavailable"
+                && failure.message.contains("authorized API keys")
     ));
 }
 

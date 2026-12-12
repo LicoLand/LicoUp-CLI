@@ -144,35 +144,24 @@ fn scan_merge_projects_automatic_vm_as_transient_send_ready_route() {
 }
 
 #[cfg(unix)]
-#[cfg(unix)]
-#[cfg(unix)]
 #[test]
-fn kilo_selected_catalog_uses_bound_extension_or_manual_binary() {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-
+fn kilo_selected_catalog_uses_bound_binary_before_fallback_path() {
+    let _pin = crate::platform::user_shell_environment::pin_process_env_snapshot_for_testing(&[]);
     let root = temp_test_dir("scan-merge-kilo-cli");
-    let executable = root.join("kilo");
-    fs::write(
-        &executable,
-        r#"#!/bin/sh
-printf 'kilo/kilo-auto/free\nanthropic/claude-opus-4-6\n'
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
     let manual = ManualTarget {
         target: "kilo-code".to_string(),
         label: "Kilo Code".to_string(),
         kind: "cli".to_string(),
         config_path: None,
-        binary_path: Some(executable),
+        binary_path: Some("/usr/bin/false".into()),
         history_roots: Vec::new(),
         location: "local".to_string(),
         runtime_connection: None,
     };
     let params = json!({
-        "homeDir": display_path(root),
+        "homeDir": root,
+        "syntheticDiscoveryIsolation": true,
+        "kiloPath": "/usr/bin/true",
         "runningProcessNames": [],
         "includeHistoryModelCatalog": false,
         "enableAgentCliModelLookup": true,
@@ -188,14 +177,22 @@ printf 'kilo/kilo-auto/free\nanthropic/claude-opus-4-6\n'
     )
     .unwrap();
 
+    assert_eq!(candidate.binary_path.as_deref(), Some("/usr/bin/false"));
+    assert_eq!(candidate.scan_source.as_deref(), Some("manual"));
     let catalog = candidate.model_catalog.as_ref().unwrap();
-    assert_eq!(catalog["sources"], json!(["kilo-cli"]));
-    let names = catalog["models"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|model| model["name"].as_str().unwrap())
-        .collect::<Vec<_>>();
-    assert!(names.contains(&"kilo/kilo-auto/free"));
-    assert!(names.contains(&"anthropic/claude-opus-4-6"));
+    assert!(
+        catalog["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| diagnostic["source"] == "kilo-cli:models"
+                && diagnostic["status"] == "command-exited")
+    );
+    assert!(
+        !catalog["sources"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("kilo-cli"))
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }

@@ -313,6 +313,13 @@ fn open_session(
         )
     })?;
 
+    parse_open_response(config, &result)
+}
+
+fn parse_open_response(
+    config: &GatewayConfig,
+    result: &Value,
+) -> Result<OpenedSession, ProtocolFailure> {
     let live_session_id = bounded_identifier(result.get("session_id"))
         .ok_or_else(|| invalid_open_response(config, "hermes_gateway_live_session_id_missing"))?;
     let durable_session_id = if config.requested_session_id.is_empty() {
@@ -758,245 +765,154 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn silent_gateway_after_binding_fails_with_a_bounded_timeout() {
-        let script = r#"
-printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{}}}'
-IFS= read -r request
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"session_id":"live-1","stored_session_id":"durable-1","messages":[],"info":{"cwd":"/workspace"}}}'
-IFS= read -r request
-printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"status":"streaming"}}'
-sleep 30
-"#;
-        let mut command = Command::new("sh");
-        command.args(["-c", script]);
-        let mut client =
-            GatewayClient::connect_test_command(command, Some(64 * 1024), 64 * 1024).unwrap();
-        let config = GatewayConfig {
-            prompt: "test prompt".to_string(),
-            requested_session_id: String::new(),
-            cwd: "/workspace".to_string(),
-            model: None,
-            turn_id: "turn-1".to_string(),
-        };
-        let started = Instant::now();
-        let failure = match run_turn(
-            &mut client,
-            &config,
-            Some(started + Duration::from_millis(600)),
-            Some(64 * 1024),
-        ) {
-            Ok(_) => panic!("a silent gateway must not complete the turn"),
-            Err(failure) => failure,
-        };
+    fn silent_pipe_times_out_and_is_reaped() {
+        use std::os::unix::fs::DirBuilderExt;
+
+        let root = std::env::temp_dir().join(format!("lico-silent-pipe-{}", Uuid::new_v4()));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .unwrap();
+        let mut command = Command::new("/bin/cat");
+        command
+            .env_clear()
+            .env("LICOUP_HOME", &root)
+            .current_dir(&root);
+        let mut client = GatewayClient::connect_test_command(command, None, 1024).unwrap();
+        let failure = client
+            .wait_ready(Some(Instant::now() + Duration::from_millis(50)))
+            .unwrap_err();
+        client.finish().unwrap();
+        std::fs::remove_dir(root).unwrap();
+        assert_eq!(failure, GatewayFailure::Timeout);
+        let failure = protocol_transport_failure(failure, Some("durable-1"), Some("turn-1"));
         assert_eq!(failure.code, "hermes_gateway_protocol_timeout");
         assert_eq!(failure.turn_status.as_deref(), Some("timeout"));
         assert_eq!(failure.session_id.as_deref(), Some("durable-1"));
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "a silent gateway must fail at the bounded deadline, not stall"
-        );
-        client.finish().unwrap();
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn bounded_gateway_round_trip_preserves_new_and_resumed_durable_ids() {
-        for requested_session_id in ["", "durable-1"] {
-            let open_result = if requested_session_id.is_empty() {
-                String::from(
-                    r#"{"session_id":"live-1","stored_session_id":"durable-1","messages":[],"info":{"cwd":"/workspace","model":"test-model"}}"#,
-                )
-            } else {
-                format!(
-                    r#"{{"session_id":"live-1","resumed":"{0}","session_key":"{0}","messages":[],"info":{{"cwd":"/workspace","model":"test-model"}}}}"#,
-                    requested_session_id
-                )
-            };
-            let script = format!(
-                r#"
-printf '%s\n' '{{"jsonrpc":"2.0","method":"event","params":{{"type":"gateway.ready","payload":{{}}}}}}'
-IFS= read -r request
-printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{open_result}}}'
-IFS= read -r request
-printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"status":"streaming"}}}}'
-printf '%s\n' '{{"jsonrpc":"2.0","method":"event","params":{{"type":"message.delta","session_id":"live-1","payload":{{"text":"hel"}}}}}}'
-printf '%s\n' '{{"jsonrpc":"2.0","method":"event","params":{{"type":"message.complete","session_id":"live-1","payload":{{"text":"hello","status":"complete"}}}}}}'
-IFS= read -r request
-printf '%s\n' '{{"jsonrpc":"2.0","id":3,"result":{{"closed":true}}}}'
-"#
-            );
-            let mut command = Command::new("sh");
-            command.args(["-c", &script]);
-            let mut client =
-                GatewayClient::connect_test_command(command, Some(64 * 1024), 64 * 1024).unwrap();
-            let config = GatewayConfig {
-                prompt: "test prompt".to_string(),
-                requested_session_id: requested_session_id.to_string(),
-                cwd: "/workspace".to_string(),
-                model: None,
-                turn_id: "turn-1".to_string(),
-            };
-            let outcome = run_turn(
-                &mut client,
-                &config,
-                Some(Instant::now() + Duration::from_secs(2)),
-                Some(64 * 1024),
-            )
-            .unwrap();
-            client.finish().unwrap();
-            assert_eq!(outcome.session_id, "durable-1");
-            assert_eq!(outcome.output, "hello");
-            assert_eq!(outcome.model.as_deref(), Some("test-model"));
+    fn gateway_config(requested: &str) -> GatewayConfig {
+        GatewayConfig {
+            prompt: "test prompt".to_string(),
+            requested_session_id: requested.to_string(),
+            cwd: "/workspace".to_string(),
+            model: None,
+            turn_id: "turn-1".to_string(),
         }
     }
 
-    #[cfg(unix)]
     #[test]
-    fn hermes_zero_timeout_and_default_event_projection_are_unbounded() {
-        let script = r#"
-printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{}}}'
-IFS= read -r request
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"session_id":"live-1","stored_session_id":"durable-1","messages":[],"info":{"cwd":"/workspace"}}}'
-IFS= read -r request
-printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"status":"streaming"}}'
-sleep 0.3
-i=0
-while [ "$i" -lt 4200 ]; do
-  printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"type":"tool.start","session_id":"live-1","payload":{"name":"shell","tool_id":"opaque-tool-id"}}}'
-  i=$((i + 1))
-done
-printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"live-1","payload":{"text":"done"}}}'
-printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"live-1","payload":{"text":"done","status":"complete"}}}'
-IFS= read -r request
-printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"closed":true}}'
-"#;
-        let mut command = Command::new("sh");
-        command.args(["-c", script]);
-        let mut client = GatewayClient::connect_test_command(command, None, 64 * 1024).unwrap();
-        let config = GatewayConfig {
-            prompt: "test prompt".to_string(),
-            requested_session_id: String::new(),
-            cwd: "/workspace".to_string(),
-            model: None,
-            turn_id: "turn-1".to_string(),
-        };
-        // None deadline means no turn deadline: the delayed gate, 4,200 tool
-        // events, and complete message must all survive the default projection.
-        let outcome = run_turn(&mut client, &config, None, None).unwrap();
-        client.finish().unwrap();
-        assert_eq!(outcome.session_id, "durable-1");
-        assert_eq!(outcome.output, "done");
-        assert_eq!(
-            outcome.events.len(),
-            4_200,
-            "every tool event must survive the default projection"
-        );
-        assert!(
-            outcome
-                .events
-                .iter()
-                .all(|event| event["type"] == "tool.start"),
-            "only tool events are projected: {}",
-            outcome.events.len()
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn explicit_output_bound_keeps_the_named_failure() {
-        let script = r#"
-printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{}}}'
-IFS= read -r request
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"session_id":"live-1","stored_session_id":"durable-1","messages":[],"info":{"cwd":"/workspace"}}}'
-IFS= read -r request
-printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"status":"streaming"}}'
-payload=$(python3 -c 'print("x" * 70000)')
-printf '%s\n' "{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":\"message.delta\",\"session_id\":\"live-1\",\"payload\":{\"text\":\"$payload\"}}}"
-printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"live-1","payload":{"text":"done","status":"complete"}}}'
-IFS= read -r request
-"#;
-        let mut command = Command::new("sh");
-        command.args(["-c", script]);
-        let mut client =
-            GatewayClient::connect_test_command(command, Some(64 * 1024), 64 * 1024).unwrap();
-        let config = GatewayConfig {
-            prompt: "test prompt".to_string(),
-            requested_session_id: String::new(),
-            cwd: "/workspace".to_string(),
-            model: None,
-            turn_id: "turn-1".to_string(),
-        };
-        let failure = match run_turn(
-            &mut client,
-            &config,
-            Some(Instant::now() + Duration::from_secs(5)),
-            Some(64 * 1024),
-        ) {
-            Ok(_) => panic!("an explicit output bound must stay a visible failure"),
-            Err(failure) => failure,
-        };
-        assert_eq!(failure.code, "hermes_gateway_protocol_output_limit");
-        client.finish().unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn resume_identity_missing_or_drifted_fails_before_prompt() {
-        let log_path = std::env::temp_dir().join(format!(
-            "lico-hermes-tui-received-{}-{}",
-            std::process::id(),
-            Uuid::new_v4()
-        ));
-        for (requested, open_result, expected_code) in [
+    fn new_and_resumed_bindings_keep_durable_identity_and_model() {
+        for (requested, result) in [
             (
                 "",
-                r#"{"session_id":"live-1","messages":[],"info":{"cwd":"/workspace"}}"#,
+                json!({"session_id":"live-1","stored_session_id":"durable-1","info":{"model":"test-model"}}),
+            ),
+            (
+                "durable-1",
+                json!({"session_id":"live-1","resumed":"durable-1","info":{"model":"test-model"}}),
+            ),
+            (
+                "durable-1",
+                json!({"session_id":"live-1","session_key":"durable-1","info":{"model":"test-model"}}),
+            ),
+        ] {
+            let opened = parse_open_response(&gateway_config(requested), &result).unwrap();
+            assert_eq!(opened.live_session_id, "live-1");
+            assert_eq!(opened.durable_session_id, "durable-1");
+            assert_eq!(opened.model.as_deref(), Some("test-model"));
+        }
+    }
+
+    #[test]
+    fn default_projection_preserves_tool_events_until_terminal_signal() {
+        let mut turn = TurnObservation::new(
+            "live-1".into(),
+            "durable-1".into(),
+            "turn-1".into(),
+            None,
+            None,
+        );
+        let tool = json!({
+            "jsonrpc":"2.0","method":"event","params":{
+                "type":"tool.start","session_id":"live-1","payload":{"name":"shell","tool_id":"opaque-tool-id"}
+            }
+        });
+        turn.ensure_started().unwrap();
+        for _ in 0..4_200 {
+            turn.observe(&tool).unwrap();
+        }
+        assert_eq!(turn.state, CanonicalTurnState::Running);
+        turn.observe(&json!({
+            "jsonrpc":"2.0","method":"event","params":{
+                "type":"message.complete","session_id":"live-1","payload":{"text":"done","status":"complete"}
+            }
+        })).unwrap();
+        assert_eq!(turn.state, CanonicalTurnState::Succeeded);
+        assert_eq!(turn.output, "done");
+        assert_eq!(turn.events.len(), 4_200);
+        assert!(
+            turn.events
+                .iter()
+                .all(|event| event["type"] == "tool.start")
+        );
+    }
+
+    #[test]
+    fn explicit_output_bound_keeps_the_named_failure() {
+        for kind in ["message.delta", "message.complete"] {
+            let mut turn = turn();
+            let error = turn
+                .observe(&json!({
+                    "jsonrpc":"2.0","method":"event","params":{
+                        "type":kind,"session_id":"live-1","payload":{"text":"x".repeat(1025)}
+                    }
+                }))
+                .unwrap_err();
+            assert!(turn.output.is_empty());
+            let failure = protocol_transport_failure(
+                error,
+                Some(&turn.durable_session_id),
+                Some(&turn.turn_id),
+            );
+            assert_eq!(failure.code, "hermes_gateway_protocol_output_limit");
+        }
+    }
+
+    #[test]
+    fn invalid_binding_is_rejected_at_session_open() {
+        for (requested, result, code) in [
+            (
+                "",
+                json!({"stored_session_id":"durable-1"}),
+                "hermes_gateway_live_session_id_missing",
+            ),
+            (
+                "",
+                json!({"session_id":"live-1"}),
                 "hermes_gateway_durable_session_id_missing",
             ),
             (
                 "durable-1",
-                r#"{"session_id":"live-1","resumed":"durable-2","messages":[],"info":{"cwd":"/workspace"}}"#,
+                json!({"session_id":"live-1"}),
+                "hermes_gateway_resume_identity_missing",
+            ),
+            (
+                "durable-1",
+                json!({"session_id":"live-1","resumed":"durable-2"}),
                 "hermes_gateway_session_identity_mismatch",
             ),
         ] {
-            let script = format!(
-                r#"
-printf '%s\n' '{{"jsonrpc":"2.0","method":"event","params":{{"type":"gateway.ready","payload":{{}}}}}}'
-IFS= read -r request
-printf '%s' "$request" > "$RECEIPT_LOG"
-printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{open_result}}}'
-IFS= read -r request
-printf '%s' "$request" >> "$RECEIPT_LOG"
-"#
-            );
-            let mut command = Command::new("sh");
-            command.args(["-c", &script]).env("RECEIPT_LOG", &log_path);
-            let mut client =
-                GatewayClient::connect_test_command(command, Some(64 * 1024), 64 * 1024).unwrap();
-            let config = GatewayConfig {
-                prompt: "test prompt".to_string(),
-                requested_session_id: requested.to_string(),
-                cwd: "/workspace".to_string(),
-                model: None,
-                turn_id: "turn-1".to_string(),
+            let Err(failure) = parse_open_response(&gateway_config(requested), &result) else {
+                panic!("invalid binding accepted")
             };
-            let failure = match run_turn(
-                &mut client,
-                &config,
-                Some(Instant::now() + Duration::from_secs(2)),
-                Some(64 * 1024),
-            ) {
-                Ok(_) => panic!("an invalid binding must fail before prompt"),
-                Err(failure) => failure,
-            };
-            assert_eq!(failure.code, expected_code);
-            client.finish().unwrap();
-            let received = std::fs::read_to_string(&log_path).unwrap();
-            assert!(
-                !received.contains("prompt.submit"),
-                "no prompt may be submitted after an invalid binding: {received}"
+            assert_eq!(failure.code, code);
+            assert_eq!(failure.stage, "session/open");
+            assert_eq!(failure.turn_id.as_deref(), Some("turn-1"));
+            assert_eq!(
+                failure.session_id.as_deref(),
+                (!requested.is_empty()).then_some(requested)
             );
-            let _ = std::fs::remove_file(&log_path);
         }
     }
 }

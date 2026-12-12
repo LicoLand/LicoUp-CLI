@@ -101,10 +101,10 @@ fn host_boot_rearms_persisted_watchdog_deadlines() {
         .add_member(
             &conversation.id,
             Principal {
-                id: "agent:codex".into(),
+                id: "agent:caller".into(),
                 kind: PrincipalKind::Agent,
-                display_name: "Codex".into(),
-                agent_id: Some("codex".into()),
+                display_name: "Caller".into(),
+                agent_id: Some("caller-agent".into()),
                 created_at_unix_ms: 1,
             },
             MembershipAccess::Member,
@@ -114,10 +114,10 @@ fn host_boot_rearms_persisted_watchdog_deadlines() {
         .add_member(
             &conversation.id,
             Principal {
-                id: "agent:claude-code".into(),
+                id: "agent:target".into(),
                 kind: PrincipalKind::Agent,
-                display_name: "Claude Code".into(),
-                agent_id: Some("claude-code".into()),
+                display_name: "Target".into(),
+                agent_id: Some("target-agent".into()),
                 created_at_unix_ms: 1,
             },
             MembershipAccess::Member,
@@ -260,164 +260,103 @@ fn strategy_turn_port_routes_open_through_host_admission() {
 }
 
 #[test]
-fn persistent_turn_child_work_finishes_through_fake_lowest_codex() {
-    let _guard = FAKE_CODEX_LOCK
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
-    let executable = compile_fake_codex();
-    let mut result_path = executable.clone();
-    result_path.set_extension("result.json");
-    std::fs::write(&result_path, "VERTICAL-CHILD-RECEIPT").unwrap();
-
-    let store = ConversationStore::open_in_memory().unwrap();
-    let runtime = PersistentConversationRuntime::new(store.clone());
-    let (tx, rx) = std::sync::mpsc::channel::<(String, Value)>();
-    let service = ConversationService::from_store(store);
-    let send_runtime = runtime.clone();
-    let send_executable = executable.clone();
-    let service = service.bind_conversation_runtime(PersistentRuntimePorts::new(
-        move |params: &Value| {
-            let params = with_test_executable(params, &send_executable);
-            if params.get("continuityKind").and_then(Value::as_str) == Some("child-work") {
-                send_runtime.start_admitted_background(&params, None)
-            } else {
-                Ok(json!({
-                    "ok": true,
-                    "accepted": true,
-                    "turnHandle": "turn:parent",
-                }))
-            }
-        },
-        |_conversation_id: &str| json!([]),
-        |_params: &Value| Ok(json!({ "ok": true })),
-        move |params: &Value| {
-            let conversation_id = params
-                .get("conversationId")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            Ok(json!({
-                "ok": true,
-                "output": typed_child_proposal_json(conversation_id),
-            }))
-        },
-        |_request: Value| Ok(json!({})),
-    ));
-    let hooked = service.clone();
-    runtime.set_settlement_hook(move |conversation_id, payload| {
-        let result = hooked
-            .after_runtime_settlement(conversation_id, payload)
-            .map(|_| ())
-            .map_err(|err| err.to_string());
-        let _ = tx.send((conversation_id.to_owned(), payload.clone()));
-        result
+fn execution_rpc_detaches_the_quoted_observer_without_cancelling_the_open_turn() {
+    let runtime = runtime(DEFAULT_TURN_CACHE_BYTES);
+    let turn = runtime
+        .begin(&json!({"agent":"synthetic", "text":"observe"}))
+        .unwrap();
+    let observer = r#"watch."exec""#;
+    let mut scope = json!({
+        "conversationId":turn.scope.conversation_id,
+        "membershipId":turn.scope.membership_id,
+        "turnHandle":turn.scope.dispatch_id,
     });
+    let observe = json!({"jsonrpc":"2.0", "id":observer, "method":"agent.conversation.execution", "params":scope});
+    let ping = json!({"jsonrpc":"2.0", "id":22, "method":"rpc.ping"});
+    scope["requestId"] = json!(observer);
+    let detach = json!({"jsonrpc":"2.0", "id":23, "method":"agent.conversation.execution.detach", "params":scope});
+    let reader = std::io::Cursor::new(format!("{observe}\n{ping}\n{detach}\n"));
+    let service = ConversationService::from_store(runtime.inner.store.clone());
+    let server = runtime.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let result = super::super::super::serve_stdio_rpc_with_persistent_conversation(
+            reader,
+            Vec::new(),
+            |_, _| panic!("execution control must not fall back to CLI"),
+            server,
+            service,
+        );
+        let _ = tx.send(result);
+    });
+    let result = rx.recv_timeout(Duration::from_secs(5));
+    if result.is_err() {
+        runtime.abandon_turn(&turn.scope.dispatch_id);
+    }
+    let bytes = result.expect("observer did not detach").unwrap();
+    worker.join().unwrap();
+    let frames: Vec<Value> = std::str::from_utf8(&bytes)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(
+        frames
+            .iter()
+            .any(|f| f["id"] == 22 && f["result"]["ok"] == true)
+    );
+    for id in [json!(observer), json!(23)] {
+        assert!(
+            frames
+                .iter()
+                .any(|f| f["id"] == id && f["result"]["detached"] == true)
+        );
+    }
+    assert!(!turn.cancel_requested.load(Ordering::Acquire));
+    assert!(turn.state.lock().unwrap().terminal.is_none());
+    let cancel = runtime.request_cancel(&scope).unwrap();
+    assert_eq!(cancel["status"], "cancel_requested");
+    assert!(turn.cancel_requested.load(Ordering::Acquire));
+    runtime.abandon_turn(&turn.scope.dispatch_id);
+}
 
-    let group = service
-        .execute(json!({
-            "action": "conversation.create",
-            "title": "Vertical parent",
-            "owner": {"id": "human:local", "kind": "human", "displayName": "You"},
-            "members": [{
-                "principal": {
-                    "id": "agent:codex",
-                    "kind": "agent",
-                    "displayName": "Codex",
-                    "agentId": "codex"
-                },
-                "access": "member"
-            }]
-        }))
-        .unwrap();
-    let conversation_id = group["id"].as_str().unwrap().to_owned();
-    let owner = group["memberships"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|membership| membership["principal"]["kind"] == "human")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let agent = group["memberships"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|membership| membership["principal"]["kind"] == "agent")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let revision = service.store().get(&conversation_id).unwrap().revision;
-    service
-        .execute(json!({
-            "action": "conversation.assistant.set",
-            "conversationId": conversation_id,
-            "ownerMembershipId": owner,
-            "expectedRevision": revision,
-            "membershipId": agent,
-        }))
-        .unwrap();
-    let posted = service
-        .execute(json!({
-            "action": "conversation.message.post",
-            "conversationId": conversation_id,
-            "authorMembershipId": owner,
-            "content": "prepare notes for the trip",
-        }))
-        .unwrap();
-    let event_id = posted["event"]["id"].as_str().unwrap().to_owned();
-    service
-        .execute(json!({
-            "action": "conversation.dispatch.after-post",
-            "conversationId": conversation_id,
-            "eventId": event_id,
-        }))
-        .unwrap();
-    service
-        .after_runtime_settlement(
-            &conversation_id,
-            &json!({
-                "output": assistant_envelope_json(
-                    "I'll prepare the notes in a child conversation.",
-                    &typed_child_proposal_json(&conversation_id),
-                ),
-                "membershipId": agent,
-                "causationId": event_id,
-                "dispatchId": "dispatch:parent-vertical",
-            }),
-        )
-        .unwrap();
+#[test]
+fn persistent_turn_child_work_finishes_on_the_admitted_event() {
+    let host = AdmittedTurns::new();
+    let service = &host.service;
+    let (conversation_id, owner, _) = create_designated_group(service, "Vertical parent");
+    let (_, child, _) = host.delegate(&conversation_id, &owner, "prepare notes for the trip");
     let relation = service
         .store()
         .list_child_relations(&conversation_id, None, 8)
         .unwrap()
         .remove(0);
-    let child_id = relation.child_conversation_id.clone();
+    let child_id = relation.child_conversation_id;
+    assert_eq!(child.scope.conversation_id, child_id);
     let child_member = service
         .store()
         .get(&child_id)
         .unwrap()
         .assistant_membership_id
-        .expect("child assistant");
-    let (settled_conversation, settled_payload) = rx
-        .recv_timeout(Duration::from_secs(30))
-        .expect("fake Codex finish must invoke the settlement hook");
-    assert_eq!(settled_conversation, child_id);
-    let dispatch_id = settled_payload
-        .get("dispatchId")
-        .and_then(Value::as_str)
-        .expect("finish must stamp dispatchId");
+        .unwrap();
+    let settled = host.settle(&child, "Child receipt");
+    let dispatch_id = settled["dispatchId"].as_str().unwrap();
     assert!(settlement_applied(service.store(), &child_id, dispatch_id).unwrap());
     let event = service
         .store()
         .agent_turn_event_for_dispatch(&child_id, dispatch_id)
         .unwrap()
         .expect("canonical child turn event");
+    assert_eq!(event.id, child.scope.event_id);
     assert_eq!(
         event.author_membership_id.as_deref(),
         Some(child_member.as_str())
     );
     assert_eq!(event.correlation_id.as_deref(), Some(dispatch_id));
+    assert_eq!(
+        visible_text(service.store(), &child_id, &event.id),
+        "Child receipt"
+    );
     let duplicates = service
         .store()
         .page_events(&child_id, None, 50)
@@ -427,6 +366,4 @@ fn persistent_turn_child_work_finishes_through_fake_lowest_codex() {
         .filter(|item| item.correlation_id.as_deref() == Some(dispatch_id))
         .count();
     assert_eq!(duplicates, 1, "finish must reuse the admitted turn Event");
-    let _ = std::fs::remove_file(result_path);
-    let _ = std::fs::remove_dir_all(executable.parent().unwrap());
 }

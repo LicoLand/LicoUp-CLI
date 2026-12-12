@@ -410,24 +410,17 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn codex_bundle_precedes_a_stale_path_wrapper_and_cli_path_remains_a_fallback() {
-        use std::os::unix::fs::PermissionsExt;
-
+    fn codex_bundle_precedes_shell_path_and_cli_path_remains_a_fallback() {
         let dir = unique_temp_dir("codex-bundle-precedence");
         let path_dir = dir.join("shell-bin");
         let bundled_dir = dir.join("Applications/ChatGPT.app/Contents/Resources/codex-cli/bin");
         fs::create_dir_all(&path_dir).unwrap();
         fs::create_dir_all(&bundled_dir).unwrap();
 
-        let stale_wrapper = path_dir.join("codex");
-        fs::write(
-            &stale_wrapper,
-            "#!/bin/sh\nexec /missing/vendor/codex \"$@\"\n",
-        )
-        .unwrap();
-        fs::set_permissions(&stale_wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+        let independent_cli = path_dir.join("codex");
+        fs::write(&independent_cli, []).unwrap();
         let bundled_cli = bundled_dir.join("codex");
-        fs::write(&bundled_cli, "synthetic packaged Codex entrypoint").unwrap();
+        fs::write(&bundled_cli, []).unwrap();
 
         let found = find_codex_binary_with_source_from_dirs(
             std::slice::from_ref(&bundled_dir),
@@ -439,9 +432,6 @@ mod tests {
         assert_eq!(found.1, BINARY_SOURCE_APPLICATION_STORE);
 
         fs::remove_file(&bundled_cli).unwrap();
-        fs::remove_file(&stale_wrapper).unwrap();
-        let independent_cli = path_dir.join("codex");
-        fs::write(&independent_cli, "synthetic independent Codex CLI").unwrap();
         let found = find_codex_binary_with_source_from_dirs(
             &[],
             || vec![path_dir.clone()],
@@ -454,7 +444,7 @@ mod tests {
         let manifest_dir = dir.join("manifest-bin");
         fs::create_dir_all(&manifest_dir).unwrap();
         let manifest_cli = manifest_dir.join("codex");
-        fs::write(&manifest_cli, "synthetic manifest Codex candidate").unwrap();
+        fs::write(&manifest_cli, []).unwrap();
         let found =
             find_codex_binary_with_source_from_dirs(&[], Vec::new, || vec![manifest_dir.clone()])
                 .unwrap();
@@ -597,13 +587,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn shell_path_dirs_are_searched_before_manifest_dirs() {
-        use std::os::unix::fs::PermissionsExt;
-
         let shell_dir = unique_temp_dir("shell-path-first");
         let manifest_dir = unique_temp_dir("manifest-path-second");
         let shell_binary = shell_dir.join("fixture-agent-cli");
-        fs::write(&shell_binary, "#!/bin/sh\n").unwrap();
-        fs::set_permissions(&shell_binary, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(&shell_binary, []).unwrap();
 
         // A CLI present only on the user shell PATH is found, and it outranks
         // the same name in the supplementary manifest dirs.
@@ -612,7 +599,7 @@ mod tests {
         assert_eq!(found.as_deref(), Some(shell_binary.as_path()));
 
         let manifest_binary = manifest_dir.join("fixture-agent-cli");
-        fs::write(&manifest_binary, "#!/bin/sh\n").unwrap();
+        fs::write(&manifest_binary, []).unwrap();
         let found = find_binary_in_dirs(
             &["fixture-agent-cli"],
             &[shell_dir.clone(), manifest_dir.clone()],

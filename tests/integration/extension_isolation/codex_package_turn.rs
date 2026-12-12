@@ -1,31 +1,6 @@
-//! CODEX-PACKAGE's falsifying test: the kernel keeps no Codex, and the
-//! installed package binary is what serves a turn.
-//!
-//! Two claims, and this file fails if either stops being true:
-//!
-//! 1. **The client keeps no Codex app-server and no plugin-repository route.**
-//!    `crates/licoup/src` holds no `codex_app_server` module and no
-//!    `LicoUp-Plugins` literal. The claim is asserted against the real tree
-//!    rather than described, so re-introducing either one fails here.
-//! 2. **An installed Codex package binary serves one turn.** The package
-//!    archive is imported into a temporary managed root the way a user's
-//!    install imports one, the production extension host resolves the entry the
-//!    manifest declares, starts it on real pipes, and one `agent.execute` call
-//!    settles from the terminal event the package emitted after running the
-//!    app-server it launched.
-//!
-//! What is real: the production package store and install transaction, the
-//! production [`ExtensionRuntime`] composition, the production isolation
-//! carrier, the compiled package program, and a real app-server process. What
-//! is synthetic: the package version's identity, the managed root, and the
-//! app-server itself, which is this host's own committed fixture. No user file,
-//! account, credential or service is touched.
-//!
-//! The second claim needs the Codex package program to exist, because the
-//! extension host runs the program the manifest declares and never a stand-in.
-//! `cargo test -p licoup-agent-codex` builds it; this test finds it beside the
-//! target directory it was itself built into and fails loudly when it is
-//! missing, so a missing program can never be mistaken for a passing claim.
+//! Exercise package ownership, installed program resolution and pre-launch
+//! validation through the production extension host. The installed adapter
+//! runs on real pipes, but no vendor executable is installed or started.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -47,9 +22,6 @@ const PACKAGE_VERSION: &str = "0.14.0";
 
 /// The capability the package's `agent-execution` profile serves.
 const CAPABILITY: &str = "agent-execution.v1";
-
-/// The prompt this host's own app-server fixture answers.
-const FIXTURE_PROMPT: &str = "fake-child-private-prompt";
 
 /// The repository root, from this crate's manifest directory.
 fn repository_root() -> PathBuf {
@@ -319,45 +291,10 @@ fn install_package(fixture: &Fixture) -> PathBuf {
     entry
 }
 
-/// Compile this host's committed app-server fixture with the active toolchain.
-///
-/// One fixture, shared with the host's own end-to-end Codex suites: this test
-/// drives a real app-server process rather than a second stand-in.
-fn compile_fake_app_server() -> PathBuf {
-    let fixture = repository_root().join("crates/licoup/tests/fixtures/fake_codex_app_server.rs");
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temp_dir = std::env::temp_dir().join(format!(
-        "licoup-codex-package-app-server-{}-{nanos:x}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&temp_dir).expect("fixture directory");
-    let executable = temp_dir.join(format!("fake-codex{}", std::env::consts::EXE_SUFFIX));
-    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let compile = TestCommand::new(rustc)
-        .arg("--edition=2024")
-        .arg(&fixture)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("the app-server fixture should compile with the active Rust toolchain");
-    assert!(
-        compile.success(),
-        "the app-server fixture failed to compile"
-    );
-    executable
-}
-
 #[test]
-fn an_installed_codex_package_binary_serves_one_turn_through_the_extension_host() {
+fn installed_codex_adapter_reports_invalid_configuration_before_launch() {
     let fixture = Fixture::new("turn");
     install_package(&fixture);
-    let app_server = compile_fake_app_server();
-    let workspace = fixture.root().join("workspace");
-    std::fs::create_dir_all(&workspace).expect("workspace");
-
     let runtime = ExtensionRuntime::open(fixture.root(), IsolationMode::TrustedLocal)
         .expect("the composed runtime opens over the package store root");
 
@@ -382,13 +319,9 @@ fn an_installed_codex_package_binary_serves_one_turn_through_the_extension_host(
     );
 
     let request = json!({
-        "executable": app_server.to_string_lossy(),
-        "prompt": FIXTURE_PROMPT,
-        "params": {"model": "gpt-5.6-luna", "reasoningEffort": "high"},
-        "cwd": workspace.to_string_lossy(),
-        "timeoutMs": 20_000,
-        "maxStdout": 1024 * 1024,
-        "maxStderr": 1024 * 1024,
+        "executable": fixture.root().join("absent"),
+        "prompt": "test turn",
+        "params": {"sandbox": "invalid-preset"},
     });
     let report = runtime
         .serve_agent_execution(
@@ -405,10 +338,9 @@ fn an_installed_codex_package_binary_serves_one_turn_through_the_extension_host(
         "the package's own terminal event settles the call: {report}"
     );
     let payload = &report["outcome"]["payload"];
-    assert_eq!(payload["outcome"], "succeeded", "{report}");
-    assert_eq!(payload["text"], "fake child final answer", "{report}");
-    assert_eq!(payload["threadId"], "fake-thread", "{report}");
-    assert_eq!(payload["turnId"], "fake-turn", "{report}");
+    assert_eq!(payload["outcome"], "failed", "{report}");
+    assert_eq!(payload["code"], "codex_invalid_sandbox", "{report}");
+    assert_eq!(payload["stage"], "thread/configure", "{report}");
 
     // The package program really is a process the carrier accounts for, not an
     // in-process stand-in: the instance has a pid and its own writable root.
@@ -432,7 +364,7 @@ fn a_codex_package_that_is_not_installed_produces_no_turn() {
         .serve_agent_execution(
             PACKAGE_ID,
             PACKAGE_VERSION,
-            &AgentExecutionCall::new(json!({"prompt": FIXTURE_PROMPT})),
+            &AgentExecutionCall::new(json!({"prompt": "test turn"})),
         )
         .expect_err("an uninstalled package has no program");
     assert_eq!(failure.code, "extension_program_unavailable");

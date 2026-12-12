@@ -1,7 +1,7 @@
 //! Real fixtures for the isolation suite.
 //!
 //! Everything here is synthetic and local: temporary managed roots created by
-//! the test, a shell extension process written from the embedded fixture, and
+//! the test, the published SDK sample and OS probes, and
 //! the real production carrier, host and record types. No user file, account,
 //! credential, network service or existing process is touched, and every path a
 //! test uses lives under its own temporary root.
@@ -22,8 +22,6 @@ use licoup::platform::extension_host::{
 use licoup_application::{ActivationMode, ApplicationFailure, CapabilityDescriptor, ContractRange};
 use licoup_extension_contracts::profile::ProfileDeclaration;
 
-/// The synthetic extension process, embedded so a test cannot drift from it.
-pub const AGENT_SH: &str = include_str!("../fixtures/agent.sh");
 /// The outbound-connection probe.
 pub const NET_PROBE_PY: &str = include_str!("../fixtures/net_probe.py");
 /// The adversarial descendant probe: it forks once, optionally leaves its
@@ -67,7 +65,6 @@ impl Sandbox {
             fixtures,
             outside,
         };
-        sandbox.write_executable("agent.sh", AGENT_SH);
         sandbox.write_executable("net_probe.py", NET_PROBE_PY);
         sandbox.write_executable("group_escape.py", GROUP_ESCAPE_PY);
         sandbox.write_executable("root_probe.py", ROOT_PROBE_PY);
@@ -76,10 +73,6 @@ impl Sandbox {
 
     pub fn root(&self) -> &Path {
         &self.root
-    }
-
-    pub fn agent_script(&self) -> PathBuf {
-        self.fixtures.join("agent.sh")
     }
 
     #[cfg(target_os = "macos")]
@@ -140,21 +133,44 @@ impl Drop for Sandbox {
     }
 }
 
-/// The shell extension process for one mode, rooted at one instance directory.
-pub fn shell_program(
-    sandbox: &Sandbox,
-    mode: &str,
-    marker: &str,
-    instance_root: &Path,
-) -> ResolvedProgram {
+pub fn shell_probe(sandbox: &Sandbox, instance_root: &Path, script: &str) -> ResolvedProgram {
     ResolvedProgram::new("/bin/bash")
-        .with_args([
-            sandbox.agent_script().display().to_string(),
-            mode.to_owned(),
-            marker.to_owned(),
-        ])
+        .with_args(["-c", script])
         .with_read_root(sandbox.fixture_dir())
         .with_write_root(instance_root)
+}
+
+pub fn sample_program(sandbox: &Sandbox, instance_root: &Path) -> ResolvedProgram {
+    let sample = reference_sample();
+    assert!(
+        sample.is_file(),
+        "UNVERIFIABLE: required reference SDK sample is absent"
+    );
+    python_program(
+        &python_runtime(),
+        vec!["-B".into(), sample.display().to_string()],
+        sandbox,
+        instance_root,
+    )
+    .with_read_root(sample.parent().expect("sample directory"))
+    .with_read_root(reference_sdk_dir())
+}
+
+pub fn sample_with_probe(sandbox: &Sandbox, instance_root: &Path, script: &str) -> ResolvedProgram {
+    let sample = sample_program(sandbox, instance_root);
+    let args = [
+        "-c".to_owned(),
+        script.to_owned(),
+        "probe".to_owned(),
+        sample.executable.display().to_string(),
+    ];
+    ResolvedProgram {
+        executable: "/bin/bash".into(),
+        args: args.into_iter().chain(sample.args).collect(),
+        ..sample
+    }
+    .with_exec_path("/bin/bash")
+    .with_requires_descendants()
 }
 
 pub fn programs(package: &str, version: &str, program: ResolvedProgram) -> StaticPrograms {
@@ -335,6 +351,7 @@ pub fn settle(
 /// interpreter is a failing, explicitly unverifiable acceptance run, not a
 /// successful early return. The override is test-only and never changes a
 /// production carrier's environment or permissions.
+#[derive(Clone)]
 pub struct PythonRuntime {
     pub executable: PathBuf,
     pub runtime_root: PathBuf,
@@ -342,13 +359,19 @@ pub struct PythonRuntime {
 }
 
 pub fn python_runtime() -> PythonRuntime {
-    let executable =
-        std::env::var_os("LICOUP_ISOLATION_TEST_PYTHON").unwrap_or_else(|| "python3".into());
-    let runtime = probe_python(&executable).expect(
-        "UNVERIFIABLE: required Python runtime is unavailable or invalid; no OS validation pass",
-    );
-    eprintln!("X2_RUNTIME python=executed discovery=isolated");
-    runtime
+    static RUNTIME: std::sync::OnceLock<PythonRuntime> = std::sync::OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            let executable = std::env::var_os("LICOUP_ISOLATION_TEST_PYTHON")
+                .unwrap_or_else(|| "python3".into());
+            let runtime = probe_python(&executable).expect(
+                "UNVERIFIABLE: required Python runtime is unavailable or invalid; \
+                 no OS validation pass",
+            );
+            eprintln!("X2_RUNTIME python=executed discovery=isolated");
+            runtime
+        })
+        .clone()
 }
 
 fn probe_python(executable: &std::ffi::OsStr) -> Option<PythonRuntime> {

@@ -31,7 +31,11 @@ pub(super) const AUTH_REQUIRED_CODE: &str = "antigravity_auth_required";
 /// Fail closed when the vendor CLI reports a missing login. An inconclusive
 /// probe never blocks a send; the turn lane keeps its own bounded failures.
 pub(super) fn ensure_authorized(executable: &str) -> Result<(), ProtocolFailure> {
-    match probe_authorization(executable) {
+    require_authorization(probe_authorization(executable))
+}
+
+fn require_authorization(probe: AuthProbe) -> Result<(), ProtocolFailure> {
+    match probe {
         AuthProbe::Authorized | AuthProbe::Inconclusive => Ok(()),
         AuthProbe::AuthorizationRequired => Err(ProtocolFailure::new(
             AUTH_REQUIRED_CODE,
@@ -106,6 +110,10 @@ fn probe_authorization(executable: &str) -> AuthProbe {
     else {
         return AuthProbe::Inconclusive;
     };
+    classify_probe(success, &output)
+}
+
+fn classify_probe(success: bool, output: &str) -> AuthProbe {
     if success {
         return AuthProbe::Authorized;
     }
@@ -174,5 +182,36 @@ fn read_bounded(mut reader: impl Read, max_output: usize) -> BoundedRead {
     }
     BoundedRead {
         text: String::from_utf8_lossy(&collected).into_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sign_in_diagnostics_require_interaction_without_exposing_output() {
+        for message in [
+            "Please sign in: private-detail",
+            "Not logged into Antigravity",
+        ] {
+            let error = require_authorization(classify_probe(false, message)).unwrap_err();
+            assert_eq!(error.code, AUTH_REQUIRED_CODE);
+            assert!(error.user_interaction_required);
+            assert!(!error.message.contains("private-detail"));
+        }
+        assert!(require_authorization(classify_probe(true, "")).is_ok());
+        assert!(matches!(classify_probe(false, ""), AuthProbe::Inconclusive));
+        assert!(require_authorization(AuthProbe::Inconclusive).is_ok());
+    }
+
+    #[test]
+    fn authorization_report_distinguishes_incomplete_from_authorized() {
+        for (authorized, status) in [(false, "authorization_incomplete"), (true, "authorized")] {
+            let report = authorize_report(authorized);
+            assert_eq!(report["status"], status);
+            assert_eq!(report["authorized"], authorized);
+            assert_eq!(report["action"], "authorize");
+        }
     }
 }

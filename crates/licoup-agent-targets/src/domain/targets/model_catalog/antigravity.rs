@@ -103,13 +103,21 @@ pub(super) fn collect_antigravity_cli_model_catalog(
         return false;
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
+    if !merge_antigravity_cli_models(&stdout, source, entries, replace) {
+        diagnostics.push(json!({"source": source, "status": "empty"}));
+        return false;
+    }
+    true
+}
+
+pub(super) fn merge_antigravity_cli_models(
+    raw: &str,
+    source: &str,
+    entries: &mut BTreeMap<String, ModelCatalogEntry>,
+    replace: bool,
+) -> bool {
     let mut official_entries = BTreeMap::new();
-    let added = collect_model_catalog_from_cli_lines(&stdout, source, &mut official_entries);
-    if added == 0 {
-        diagnostics.push(json!({
-            "source": source,
-            "status": "empty",
-        }));
+    if collect_model_catalog_from_cli_lines(raw, source, &mut official_entries) == 0 {
         return false;
     }
     if replace {

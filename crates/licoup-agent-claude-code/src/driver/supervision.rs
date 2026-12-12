@@ -7,6 +7,7 @@ use crate::protocol::LaunchIdentity;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -48,6 +49,16 @@ pub(super) fn spawn_transport(
     cwd: Option<&Path>,
     max_stderr: usize,
 ) -> Result<Arc<ManagedTransport>, ProtocolFailure> {
+    let identity = LaunchIdentity::new(executable, config, cwd);
+    let command = super::launch::command(&identity);
+    supervise(identity, command, max_stderr)
+}
+
+pub(super) fn supervise(
+    identity: LaunchIdentity,
+    command: Command,
+    max_stderr: usize,
+) -> Result<Arc<ManagedTransport>, ProtocolFailure> {
     let mut registry = supervisor().lock().map_err(|_| supervisor_failure())?;
     if registry.transports.len() >= MAX_POOLED_TRANSPORTS {
         return Err(ProtocolFailure::new(
@@ -56,9 +67,8 @@ pub(super) fn spawn_transport(
             "process/supervisor",
         ));
     }
-    let identity = LaunchIdentity::new(executable, config, cwd);
     let (control_sender, control_receiver) = mpsc::sync_channel(CONTROL_QUEUE_CAPACITY);
-    let transport = PersistentTransport::spawn(&identity, control_receiver, max_stderr)?;
+    let transport = PersistentTransport::spawn(command, control_receiver, max_stderr)?;
     let id = NEXT_TRANSPORT_ID.fetch_add(1, Ordering::Relaxed);
     let managed = Arc::new(ManagedTransport {
         id,

@@ -13,9 +13,6 @@ mod supervision;
 mod support;
 mod transport;
 
-#[path = "../../../tests/fixtures/claude_process_local_test_lock.rs"]
-mod claude_process_local_test_lock;
-
 use super::control::ControlDisposition;
 use super::execution::execute;
 use super::failure::ProtocolFailure;
@@ -45,5 +42,4 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant};
 use support::*;

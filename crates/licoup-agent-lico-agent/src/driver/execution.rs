@@ -52,76 +52,6 @@ pub fn execute(
     max_stdout: Option<usize>,
     max_stderr: usize,
 ) -> RunResult {
-    execute_with_handshake_bound(
-        ExecuteRequest {
-            executable,
-            params,
-            prompt,
-            session_id,
-            cwd,
-            timeout_ms,
-            max_stdout,
-            max_stderr,
-        },
-        HANDSHAKE_BOUND,
-    )
-}
-
-// The test-facing mirror of `execute` keeps the same entry shape plus the
-// handshake bound the test overrides.
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn execute_with_test_handshake_bound(
-    executable: &str,
-    params: &Value,
-    prompt: &str,
-    session_id: &str,
-    cwd: Option<&Path>,
-    timeout_ms: u64,
-    max_stdout: Option<usize>,
-    max_stderr: usize,
-    handshake_bound: Duration,
-) -> RunResult {
-    execute_with_handshake_bound(
-        ExecuteRequest {
-            executable,
-            params,
-            prompt,
-            session_id,
-            cwd,
-            timeout_ms,
-            max_stdout,
-            max_stderr,
-        },
-        handshake_bound,
-    )
-}
-
-/// Everything one RPC execution needs before the handshake bound applies.
-struct ExecuteRequest<'a> {
-    executable: &'a str,
-    params: &'a Value,
-    prompt: &'a str,
-    session_id: &'a str,
-    cwd: Option<&'a Path>,
-    timeout_ms: u64,
-    max_stdout: Option<usize>,
-    max_stderr: usize,
-}
-
-fn execute_with_handshake_bound(
-    ExecuteRequest {
-        executable,
-        params,
-        prompt,
-        session_id,
-        cwd,
-        timeout_ms,
-        max_stdout,
-        max_stderr,
-    }: ExecuteRequest<'_>,
-    handshake_bound: Duration,
-) -> RunResult {
     let started_at = timestamp();
     if params
         .get("privateInstructions")
@@ -262,165 +192,19 @@ fn execute_with_handshake_bound(
         "lico-agent",
         RawExecutionDirection::Received,
     ));
-    if write_line(&mut stdin, &readiness_request()).is_err() {
-        cleanup_process(&mut child, &mut stderr_handle);
-        return failed_for_session(
-            ProtocolFailure::new(
-                "lico_agent_rpc_write_failed",
-                "Lico Agent stopped accepting protocol messages.",
-                "protocol/write",
-            ),
-            started_at,
-            &native_session_id,
-        );
-    }
-    let (mut reader, observed_session_id) = match handshake(reader, handshake_bound) {
-        Ok(handshake) => handshake,
-        Err(HandshakeFailure::TimedOut) => {
-            cleanup_process(&mut child, &mut stderr_handle);
-            return failed_for_session(
-                ProtocolFailure::new(
-                    "lico_agent_rpc_handshake_timeout",
-                    "Lico Agent did not answer the readiness handshake in time.",
-                    "protocol/handshake",
-                ),
-                started_at,
-                &native_session_id,
-            );
-        }
-        Err(
-            HandshakeFailure::Unavailable | HandshakeFailure::Rejected | HandshakeFailure::Invalid,
-        ) => {
-            cleanup_process(&mut child, &mut stderr_handle);
-            return failed_for_session(
-                ProtocolFailure::new(
-                    "lico_agent_rpc_handshake_failed",
-                    "Lico Agent rejected the readiness handshake.",
-                    "protocol/handshake",
-                ),
-                started_at,
-                &native_session_id,
-            );
-        }
-    };
-    if observed_session_id.as_deref() != Some(native_session_id.as_str()) {
-        cleanup_process(&mut child, &mut stderr_handle);
-        return failed_for_session(
-            ProtocolFailure::new(
-                "lico_agent_session_identity_mismatch",
-                "Lico Agent reported a different native session identity.",
-                "protocol/handshake",
-            ),
-            started_at,
-            &native_session_id,
-        );
-    }
-
-    if write_line(&mut stdin, &prompt_request(prompt)).is_err() {
-        cleanup_process(&mut child, &mut stderr_handle);
-        return failed_for_session(
-            ProtocolFailure::new(
-                "lico_agent_rpc_write_failed",
-                "Lico Agent stopped accepting prompt.",
-                "protocol/write",
-            ),
-            started_at,
-            &native_session_id,
-        );
-    }
-
-    // timeoutMs 0 opts out of any turn deadline (see runtime_adapters/dispatch),
-    // so only a non-zero window gets a concrete deadline.
-    let deadline = (timeout_ms != 0).then(|| Instant::now() + Duration::from_millis(timeout_ms));
-    let mut output = String::new();
-    let mut saw_processing = false;
-    let mut controls = Vec::new();
-    loop {
-        if deadline.is_some_and(|deadline| Instant::now() > deadline) {
-            cleanup_process(&mut child, &mut stderr_handle);
-            return failed_for_session(
-                ProtocolFailure::new(
-                    "lico_agent_timeout",
-                    "Lico Agent turn timed out.",
-                    "protocol/timeout",
-                ),
-                started_at,
-                &native_session_id,
-            );
-        }
-        let effect = match read_effect(&mut reader) {
-            Ok(Some(effect)) => effect,
-            Ok(None) => {
-                cleanup_process(&mut child, &mut stderr_handle);
-                return failed_for_session(
-                    ProtocolFailure::new(
-                        "lico_agent_rpc_ended_early",
-                        "Lico Agent ended before completing the turn.",
-                        "protocol/read",
-                    ),
-                    started_at,
-                    &native_session_id,
-                );
-            }
-            Err(()) => {
-                cleanup_process(&mut child, &mut stderr_handle);
-                return failed_for_session(
-                    ProtocolFailure::new(
-                        "lico_agent_rpc_invalid_frame",
-                        "Lico Agent returned a malformed protocol line.",
-                        "protocol/read",
-                    ),
-                    started_at,
-                    &native_session_id,
-                );
-            }
-        };
-        match effect {
-            RpcEffect::Text { delta } => {
-                if max_stdout.is_some_and(|limit| output.len().saturating_add(delta.len()) > limit)
-                {
-                    cleanup_process(&mut child, &mut stderr_handle);
-                    return failed_for_session(
-                        ProtocolFailure::new(
-                            "lico_agent_output_limit_exceeded",
-                            "Lico Agent output exceeded the caller-requested bound.",
-                            "protocol/output",
-                        ),
-                        started_at,
-                        &native_session_id,
-                    );
-                }
-                saw_processing = true;
-                output.push_str(&delta);
-            }
-            RpcEffect::Processing => saw_processing = true,
-            RpcEffect::Control { method } => {
-                saw_processing = true;
-                controls.push(method);
-            }
-            RpcEffect::Completed => break,
-            RpcEffect::Failed { code } => {
-                cleanup_process(&mut child, &mut stderr_handle);
-                let failure = if code.as_deref() == Some("lico_agent_transcript_persist_failed") {
-                    ProtocolFailure::new(
-                        "lico_agent_transcript_persist_failed",
-                        "Lico Agent could not persist the completed turn.",
-                        "session/persist",
-                    )
-                } else {
-                    ProtocolFailure::new(
-                        "lico_agent_turn_failed",
-                        "Lico Agent reported an error.",
-                        "protocol/error",
-                    )
-                };
-                return failed_for_session(failure, started_at, &native_session_id);
-            }
-            RpcEffect::Ignored => {}
-            RpcEffect::Handshake { .. } => {}
-        }
-    }
+    let exchange = exchange_turn(
+        &mut stdin,
+        reader,
+        &native_session_id,
+        prompt,
+        timeout_ms,
+        max_stdout,
+    );
     let stderr_truncated = cleanup_process(&mut child, &mut stderr_handle);
+    let (output, saw_processing, controls) = match exchange {
+        Ok(turn) => turn,
+        Err(failure) => return failed_for_session(failure, started_at, &native_session_id),
+    };
     let sid = native_session_id;
     RunResult {
         ok: true,
@@ -442,6 +226,129 @@ fn execute_with_handshake_bound(
         stderr_truncated,
         started_at,
     }
+}
+
+fn exchange_turn<R: Read + Send + 'static>(
+    stdin: &mut impl Write,
+    reader: BufReader<R>,
+    native_session_id: &str,
+    prompt: &str,
+    timeout_ms: u64,
+    max_stdout: Option<usize>,
+) -> Result<(String, bool, Vec<String>), ProtocolFailure> {
+    if write_line(stdin, &readiness_request()).is_err() {
+        return Err(ProtocolFailure::new(
+            "lico_agent_rpc_write_failed",
+            "Lico Agent stopped accepting protocol messages.",
+            "protocol/write",
+        ));
+    }
+    let (mut reader, observed_session_id) = match handshake(reader, HANDSHAKE_BOUND) {
+        Ok(handshake) => handshake,
+        Err(HandshakeFailure::TimedOut) => {
+            return Err(ProtocolFailure::new(
+                "lico_agent_rpc_handshake_timeout",
+                "Lico Agent did not answer the readiness handshake in time.",
+                "protocol/handshake",
+            ));
+        }
+        Err(
+            HandshakeFailure::Unavailable | HandshakeFailure::Rejected | HandshakeFailure::Invalid,
+        ) => {
+            return Err(ProtocolFailure::new(
+                "lico_agent_rpc_handshake_failed",
+                "Lico Agent rejected the readiness handshake.",
+                "protocol/handshake",
+            ));
+        }
+    };
+    if observed_session_id.as_deref() != Some(native_session_id) {
+        return Err(ProtocolFailure::new(
+            "lico_agent_session_identity_mismatch",
+            "Lico Agent reported a different native session identity.",
+            "protocol/handshake",
+        ));
+    }
+
+    if write_line(stdin, &prompt_request(prompt)).is_err() {
+        return Err(ProtocolFailure::new(
+            "lico_agent_rpc_write_failed",
+            "Lico Agent stopped accepting prompt.",
+            "protocol/write",
+        ));
+    }
+
+    // timeoutMs 0 opts out of any turn deadline (see runtime_adapters/dispatch),
+    // so only a non-zero window gets a concrete deadline.
+    let deadline = (timeout_ms != 0).then(|| Instant::now() + Duration::from_millis(timeout_ms));
+    let mut output = String::new();
+    let mut saw_processing = false;
+    let mut controls = Vec::new();
+    loop {
+        if deadline.is_some_and(|deadline| Instant::now() > deadline) {
+            return Err(ProtocolFailure::new(
+                "lico_agent_timeout",
+                "Lico Agent turn timed out.",
+                "protocol/timeout",
+            ));
+        }
+        let effect = match read_effect(&mut reader) {
+            Ok(Some(effect)) => effect,
+            Ok(None) => {
+                return Err(ProtocolFailure::new(
+                    "lico_agent_rpc_ended_early",
+                    "Lico Agent ended before completing the turn.",
+                    "protocol/read",
+                ));
+            }
+            Err(()) => {
+                return Err(ProtocolFailure::new(
+                    "lico_agent_rpc_invalid_frame",
+                    "Lico Agent returned a malformed protocol line.",
+                    "protocol/read",
+                ));
+            }
+        };
+        match effect {
+            RpcEffect::Text { delta } => {
+                if max_stdout.is_some_and(|limit| output.len().saturating_add(delta.len()) > limit)
+                {
+                    return Err(ProtocolFailure::new(
+                        "lico_agent_output_limit_exceeded",
+                        "Lico Agent output exceeded the caller-requested bound.",
+                        "protocol/output",
+                    ));
+                }
+                saw_processing = true;
+                output.push_str(&delta);
+            }
+            RpcEffect::Processing => saw_processing = true,
+            RpcEffect::Control { method } => {
+                saw_processing = true;
+                controls.push(method);
+            }
+            RpcEffect::Completed => break,
+            RpcEffect::Failed { code } => {
+                let failure = if code.as_deref() == Some("lico_agent_transcript_persist_failed") {
+                    ProtocolFailure::new(
+                        "lico_agent_transcript_persist_failed",
+                        "Lico Agent could not persist the completed turn.",
+                        "session/persist",
+                    )
+                } else {
+                    ProtocolFailure::new(
+                        "lico_agent_turn_failed",
+                        "Lico Agent reported an error.",
+                        "protocol/error",
+                    )
+                };
+                return Err(failure);
+            }
+            RpcEffect::Ignored => {}
+            RpcEffect::Handshake { .. } => {}
+        }
+    }
+    Ok((output, saw_processing, controls))
 }
 
 struct SpawnRequest<'a> {
@@ -769,13 +676,161 @@ fn cleanup_process(
 }
 
 #[cfg(test)]
-mod raw_execution_tests {
+mod tests {
     use super::*;
     // The request envelope this module no longer builds is still the payload the
     // wire test reads back, so the macro is imported where it is used.
     use serde_json::json;
     use std::io::Cursor;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn readiness_failure_never_writes_the_prompt() {
+        for (frame, code) in [
+            ("", "lico_agent_rpc_handshake_failed"),
+            ("not json\n", "lico_agent_rpc_handshake_failed"),
+            (
+                r#"{"type":"response","success":false}"#,
+                "lico_agent_rpc_handshake_failed",
+            ),
+            (
+                r#"{"type":"response","success":true}"#,
+                "lico_agent_session_identity_mismatch",
+            ),
+            (
+                r#"{"type":"response","success":true,"data":{"sessionId":"other"}}"#,
+                "lico_agent_session_identity_mismatch",
+            ),
+        ] {
+            let mut wire = Vec::new();
+            let error = exchange_turn(
+                &mut wire,
+                BufReader::new(frame.as_bytes()),
+                "session",
+                "private prompt",
+                0,
+                None,
+            )
+            .unwrap_err();
+            assert_eq!(error.code, code);
+            assert_eq!(error.stage, "protocol/handshake");
+            assert_eq!(wire, encode_request(&readiness_request()).unwrap());
+        }
+    }
+
+    #[test]
+    fn silent_handshake_expires_while_the_pipe_is_open() {
+        let (reader, writer) = std::io::pipe().unwrap();
+        let result = handshake(BufReader::new(reader), Duration::from_millis(20));
+        drop(writer);
+        assert!(matches!(result, Err(HandshakeFailure::TimedOut)));
+    }
+
+    #[test]
+    fn accepted_handshake_preserves_buffered_frames_and_unbounded_output() {
+        let expected = "synthetic-output".repeat(512);
+        let frames = format!(
+            "{}\n{}\n{}\n{}\n",
+            json!({"type":"response","success":true,"data":{"sessionId":"session"}}),
+            json!({"type":"agent.interaction"}),
+            json!({"type":"message_update","assistantMessageEvent":{"delta":expected}}),
+            json!({"type":"agent_end"}),
+        );
+        let mut wire = Vec::new();
+        let (output, processing, controls) = exchange_turn(
+            &mut wire,
+            BufReader::new(Cursor::new(frames)),
+            "session",
+            "exact\nprompt",
+            0,
+            None,
+        )
+        .unwrap();
+        assert_eq!(output, expected);
+        assert!(processing);
+        assert_eq!(controls, ["agent.interaction"]);
+        assert_eq!(
+            wire,
+            [
+                encode_request(&readiness_request()).unwrap(),
+                encode_request(&prompt_request("exact\nprompt")).unwrap(),
+            ]
+            .concat()
+        );
+    }
+
+    #[test]
+    fn output_limit_persistence_and_early_exit_are_distinct_failures() {
+        for (terminal, limit, code) in [
+            (
+                r#"{"type":"agent_end"}"#,
+                Some(4),
+                "lico_agent_output_limit_exceeded",
+            ),
+            (
+                r#"{"type":"error","code":"lico_agent_transcript_persist_failed"}"#,
+                None,
+                "lico_agent_transcript_persist_failed",
+            ),
+            ("", None, "lico_agent_rpc_ended_early"),
+            ("not json", None, "lico_agent_rpc_invalid_frame"),
+        ] {
+            let frames = format!(
+                "{}\n{}\n{}\n{terminal}",
+                json!({"type":"response","success":true,"data":{"sessionId":"session"}}),
+                json!({"assistantMessageEvent":{"delta":"abc"}}),
+                json!({"assistantMessageEvent":{"delta":"de"}}),
+            );
+            let error = exchange_turn(
+                &mut Vec::new(),
+                BufReader::new(Cursor::new(frames)),
+                "session",
+                "prompt",
+                0,
+                limit,
+            )
+            .unwrap_err();
+            assert_eq!(error.code, code);
+        }
+    }
+
+    #[test]
+    fn stderr_is_drained_to_eof_after_truncation() {
+        let mut stderr = Cursor::new(vec![b'e'; 256 * 1024]);
+        assert!(drain_nonprojecting_stderr(&mut stderr, 1024));
+        assert_eq!(stderr.position(), 256 * 1024);
+    }
+
+    #[test]
+    fn resume_requires_the_persisted_session_header() {
+        use licoup_foundation::platform::paths::set_portable_data_dir_override;
+        let root = std::env::temp_dir().join(format!("lico-session-{}", uuid::Uuid::new_v4()));
+        let previous = set_portable_data_dir_override(Some(root.clone()));
+        let (id, resume, transcript) = prepare_session("").unwrap();
+        assert!(!resume);
+        assert!(uuid::Uuid::parse_str(&id).is_ok());
+        assert_eq!(
+            prepare_session(&id).unwrap_err().code,
+            "lico_agent_transcript_missing"
+        );
+        std::fs::write(&transcript, r#"{"type":"session","id":"other"}"#).unwrap();
+        assert_eq!(
+            prepare_session(&id).unwrap_err().code,
+            "lico_agent_transcript_identity_mismatch"
+        );
+        std::fs::write(
+            &transcript,
+            format!(
+                "{}\n{}\n",
+                json!({"type":"session","id":id}),
+                json!({"type":"message","role":"user","text":"first"}),
+            ),
+        )
+        .unwrap();
+        assert_eq!(prepare_session(&id).unwrap(), (id, true, transcript));
+        set_portable_data_dir_override(previous);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn raw_execution_preserves_handshake_unknown_and_invalid_frames() {

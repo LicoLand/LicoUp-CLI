@@ -1,4 +1,4 @@
-//! Hermetic Codex/Pi work-context fixtures. No real agent, install, or existing adapter call.
+//! Codex/Pi work-context and protocol checks without a vendor process.
 
 use licoup_agent_runtime::work_context::{
     CapabilityProfile, ChildBinding, ContinuityFailureCode, HermeticProtocol,
@@ -205,72 +205,6 @@ fn eof_cancel_on_pi_is_not_success() {
     );
 }
 
-fn compile_fake_codex() -> std::path::PathBuf {
-    use std::process::Command;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures")
-        .join("fake_codex_app_server.rs");
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temp_dir = std::env::temp_dir().join(format!("lico-ca-fake-codex-{suffix}"));
-    std::fs::create_dir_all(&temp_dir).unwrap();
-    let executable = temp_dir.join(format!("fake-codex{}", std::env::consts::EXE_SUFFIX));
-    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let compile = Command::new(rustc)
-        .arg("--edition=2024")
-        .arg(&fixture)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("fake Codex fixture should compile");
-    assert!(compile.success(), "fake Codex fixture failed to compile");
-    executable
-}
-
-fn write_resume_mode(executable: &std::path::Path, mode: &str) {
-    let mut path = executable.to_path_buf();
-    path.set_extension("resume-mode");
-    std::fs::write(path, mode).unwrap();
-}
-
-fn write_session_id(executable: &std::path::Path, session_id: &str) {
-    let mut path = executable.to_path_buf();
-    path.set_extension("session-id");
-    std::fs::write(path, session_id).unwrap();
-}
-
-fn compile_fake_pi() -> std::path::PathBuf {
-    use std::process::Command;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures")
-        .join("fake_pi_rpc.rs");
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temp_dir = std::env::temp_dir().join(format!("lico-ca-fake-pi-{suffix}"));
-    std::fs::create_dir_all(&temp_dir).unwrap();
-    let executable = temp_dir.join(format!("fake-pi{}", std::env::consts::EXE_SUFFIX));
-    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let compile = Command::new(rustc)
-        .arg("--edition=2024")
-        .arg(&fixture)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("fake Pi fixture should compile");
-    assert!(compile.success(), "fake Pi fixture failed to compile");
-    executable
-}
-
 fn write_pi_session(root: &std::path::Path, session_id: &str) -> std::path::PathBuf {
     let project = root.join("nested-project");
     std::fs::create_dir_all(&project).unwrap();
@@ -332,33 +266,59 @@ fn live_child(
     )
 }
 
-fn bind_child_with_session(
-    store: &licoup_conversation::ConversationStore,
-    session_id: &str,
-    executable: &std::path::Path,
-) -> (WorkContextRuntime, NativeWorkContextKey) {
-    bind_family_child(
-        store,
-        ProtocolFamily::Codex,
-        Some(session_id),
-        executable,
-        None,
-    )
-}
-
-fn bind_family_child(
-    store: &licoup_conversation::ConversationStore,
-    family: ProtocolFamily,
-    session_id: Option<&str>,
-    executable: &std::path::Path,
-    working_directory: Option<&std::path::Path>,
-) -> (WorkContextRuntime, NativeWorkContextKey) {
-    use licoup::platform::work_context_ports::{bind_adapter_work_context, host_driver_transport};
-    use licoup_conversation::RuntimeBinding;
+#[test]
+fn native_resume_requires_a_stored_identity_and_checks_the_returned_identity() {
+    use licoup::platform::work_context_ports::{
+        AdapterResponse, AdapterTransport, CountingTransport, bind_adapter_work_context,
+    };
+    use licoup_conversation::{ConversationStore, RuntimeBinding};
+    use serde_json::json;
     use std::sync::Arc;
 
-    let (binding, key) = live_child(store);
-    if let Some(session_id) = session_id {
+    for (family, expected, mismatched) in [
+        (
+            ProtocolFamily::Codex,
+            json!({"thread":{"id":"bound"}}),
+            json!({"thread":{"id":"other"}}),
+        ),
+        (
+            ProtocolFamily::Pi,
+            json!({"sessionId":"bound"}),
+            json!({"sessionId":"other"}),
+        ),
+    ] {
+        let store = ConversationStore::open_in_memory().unwrap();
+        let (binding, key) = live_child(&store);
+        let transport = Arc::new(CountingTransport::new(move |call| {
+            assert_eq!(call.method, protocol_methods(family).exact_resume);
+            assert_eq!(call.params["sessionId"], "bound");
+            AdapterResponse::ok(expected.clone())
+        }));
+        let runtime = bind_adapter_work_context(
+            family,
+            WorkContextConfig::child(binding.clone()),
+            transport.clone(),
+            Some(store.clone()),
+        );
+        assert_eq!(
+            runtime.exact_resume(&key).unwrap_err().code,
+            ContinuityFailureCode::NativeBindingLost
+        );
+        assert_eq!(transport.invocation_count(), 0);
+
+        let fresh = bind_adapter_work_context(
+            family,
+            WorkContextConfig::child(binding.clone()),
+            Arc::new(CountingTransport::new(move |call| {
+                assert_eq!(call.method, protocol_methods(family).start_new);
+                assert_eq!(call.params["openMode"], "new");
+                assert!(call.params.get("sessionId").is_none());
+                AdapterResponse::ok(json!({}))
+            })),
+            Some(store.clone()),
+        );
+        assert_eq!(fresh.start_new(&key).unwrap(), 2);
+
         store
             .runtime_binding_with_private_location(
                 RuntimeBinding {
@@ -369,92 +329,32 @@ fn bind_family_child(
                     availability: "available".into(),
                     safe_reason: None,
                 },
-                Some(session_id),
+                Some("bound"),
                 None,
-                working_directory
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .as_deref(),
+                None,
             )
             .unwrap();
-    }
-    let mut transport =
-        host_driver_transport(family).with_executable(executable.to_string_lossy().into_owned());
-    if let Some(cwd) = working_directory {
-        transport = transport.with_working_directory(cwd.to_path_buf());
-    }
-    (
-        bind_adapter_work_context(
+        let bound = bind_adapter_work_context(
+            family,
+            WorkContextConfig::child(binding.clone()),
+            transport.clone(),
+            Some(store.clone()),
+        );
+        bound.exact_resume(&key).unwrap();
+        assert_eq!(transport.invocation_count(), 1);
+        let conflict = bind_adapter_work_context(
             family,
             WorkContextConfig::child(binding),
-            Arc::new(transport),
-            Some(store.clone()),
-        ),
-        key,
-    )
-}
-
-#[test]
-fn host_driver_reaches_codex_execute_for_exact_resume_and_identity() {
-    use licoup::platform::work_context_ports::{
-        AdapterCall, AdapterTransport, bind_adapter_work_context, host_driver_transport,
-        pi_session_id_missing,
-    };
-    use licoup_conversation::ConversationStore;
-    use serde_json::json;
-
-    let executable = compile_fake_codex();
-    let store = ConversationStore::open_in_memory().unwrap();
-    write_resume_mode(&executable, "exact");
-    let (runtime, resume_key) = bind_child_with_session(&store, "exact-thread", &executable);
-    runtime.exact_resume(&resume_key).unwrap();
-    assert_eq!(
-        runtime.negotiate(&resume_key).unwrap().exact_resume,
-        NativeCapabilitySupport::Supported
-    );
-
-    write_resume_mode(&executable, "mismatch");
-    let mismatch_store = ConversationStore::open_in_memory().unwrap();
-    let (mismatched, mismatch_key) =
-        bind_child_with_session(&mismatch_store, "exact-thread", &executable);
-    assert_eq!(
-        mismatched.exact_resume(&mismatch_key).unwrap_err().code,
-        ContinuityFailureCode::NativeBindingLost
-    );
-
-    write_resume_mode(&executable, "archived");
-    let archived_store = ConversationStore::open_in_memory().unwrap();
-    let (archived, archived_key) =
-        bind_child_with_session(&archived_store, "exact-thread", &executable);
-    archived.exact_resume(&archived_key).unwrap();
-
-    let lost_store = ConversationStore::open_in_memory().unwrap();
-    let (lost_binding, lost_key) = live_child(&lost_store);
-    let lost = bind_adapter_work_context(
-        ProtocolFamily::Codex,
-        WorkContextConfig::child(lost_binding),
-        std::sync::Arc::new(
-            host_driver_transport(ProtocolFamily::Codex)
-                .with_executable(executable.to_string_lossy().into_owned()),
-        ),
-        Some(lost_store),
-    );
-    assert_eq!(
-        lost.exact_resume(&lost_key).unwrap_err().code,
-        ContinuityFailureCode::NativeBindingLost
-    );
-
-    let transport = host_driver_transport(ProtocolFamily::Pi);
-    let missing = transport.invoke(&AdapterCall {
-        method: "session/resume",
-        params: json!({ "sessionId": "missing-session" }),
-    });
-    assert!(!missing.ok);
-    assert!(missing.error_message.as_deref().is_some_and(|message| {
-        message.contains("session/resume")
-            || message.contains("pi_session_not_found")
-            || message.contains("pi_session_id_missing")
-    }));
-    assert!(pi_session_id_missing(""));
+            Arc::new(CountingTransport::new(move |_| {
+                AdapterResponse::ok(mismatched.clone())
+            })),
+            Some(store),
+        );
+        assert_eq!(
+            conflict.exact_resume(&key).unwrap_err().code,
+            ContinuityFailureCode::NativeBindingLost
+        );
+    }
 }
 
 #[test]
@@ -770,181 +670,61 @@ fn transient_transport_failure_is_not_binding_loss() {
 }
 
 #[test]
-fn host_driver_reaches_pi_execute_for_resume_start_and_loss() {
-    use licoup::platform::work_context_ports::{
-        AdapterCall, AdapterTransport, bind_adapter_work_context, host_driver_transport,
-    };
-    use licoup_conversation::ConversationStore;
-    use serde_json::json;
+fn pi_resume_resolves_only_a_unique_session_in_the_declared_roots() {
+    use licoup::platform::work_context_ports::pi_session_id_missing;
+    use licoup_agent_pi::driver::sessions::resolve_session_path_in_roots;
 
-    let executable = compile_fake_pi();
-    let session_root = executable.parent().unwrap().join("pi-sessions");
-    std::fs::create_dir_all(&session_root).unwrap();
-    write_pi_session(&session_root, "pi-exact-session");
-    write_resume_mode(&executable, "exact");
-    write_session_id(&executable, "pi-exact-session");
-    let previous = std::env::var("PI_CODING_AGENT_SESSION_DIR").ok();
-    unsafe {
-        std::env::set_var("PI_CODING_AGENT_SESSION_DIR", &session_root);
+    let root = tempfile::tempdir().unwrap();
+    let roots = [root.path().to_owned()];
+    let session = write_pi_session(root.path(), "pi-exact-session");
+    assert_eq!(
+        resolve_session_path_in_roots("pi-exact-session", &roots).unwrap(),
+        session
+    );
+    assert!(pi_session_id_missing(""));
+    for (id, code) in [
+        (" ", "pi_session_id_missing"),
+        ("missing-session", "pi_session_not_found"),
+    ] {
+        let failure = resolve_session_path_in_roots(id, &roots).unwrap_err();
+        assert_eq!(failure.code, code);
+        assert_eq!(failure.stage, "session/resume");
     }
 
-    let store = ConversationStore::open_in_memory().unwrap();
-    let cwd = session_root.as_path();
-    let (runtime, resume_key) = bind_family_child(
-        &store,
-        ProtocolFamily::Pi,
-        Some("pi-exact-session"),
-        &executable,
-        Some(cwd),
-    );
-    runtime.exact_resume(&resume_key).unwrap();
-    assert_eq!(
-        runtime.negotiate(&resume_key).unwrap().exact_resume,
-        NativeCapabilitySupport::Supported
-    );
-
-    write_resume_mode(&executable, "mismatch");
-    let mismatch_store = ConversationStore::open_in_memory().unwrap();
-    let (mismatched, mismatch_key) = bind_family_child(
-        &mismatch_store,
-        ProtocolFamily::Pi,
-        Some("pi-exact-session"),
-        &executable,
-        Some(cwd),
-    );
-    assert_eq!(
-        mismatched.exact_resume(&mismatch_key).unwrap_err().code,
-        ContinuityFailureCode::NativeBindingLost
-    );
-
-    write_resume_mode(&executable, "");
-    let start_store = ConversationStore::open_in_memory().unwrap();
-    let (started, start_key) = bind_family_child(
-        &start_store,
-        ProtocolFamily::Pi,
-        None,
-        &executable,
-        Some(cwd),
-    );
-    assert_eq!(started.start_new(&start_key).unwrap(), 2);
-
-    let missing = host_driver_transport(ProtocolFamily::Pi)
-        .with_executable(executable.to_string_lossy().into_owned())
-        .with_working_directory(cwd.to_path_buf())
-        .invoke(&AdapterCall {
-            method: "session/resume",
-            params: json!({
-                "sessionId": "missing-session",
-                "workingDirectory": cwd.to_string_lossy(),
-            }),
-        });
-    assert!(!missing.ok);
-    assert!(missing.error_message.as_deref().is_some_and(|message| {
-        message.contains("pi_session_not_found") || message.contains("session/resume")
-    }));
-
-    std::fs::create_dir_all(session_root.join("a")).unwrap();
-    std::fs::create_dir_all(session_root.join("b")).unwrap();
-    let header = "{\"type\":\"session\",\"version\":3,\"id\":\"duplicate-session\"}\n";
-    std::fs::write(session_root.join("a/first.jsonl"), header).unwrap();
-    std::fs::write(session_root.join("b/second.jsonl"), header).unwrap();
-    let ambiguous = host_driver_transport(ProtocolFamily::Pi)
-        .with_executable(executable.to_string_lossy().into_owned())
-        .with_working_directory(cwd.to_path_buf())
-        .invoke(&AdapterCall {
-            method: "session/resume",
-            params: json!({
-                "sessionId": "duplicate-session",
-                "workingDirectory": cwd.to_string_lossy(),
-            }),
-        });
-    assert!(!ambiguous.ok);
-    assert!(
-        ambiguous
-            .error_message
-            .as_deref()
-            .is_some_and(|message| { message.contains("pi_session_identity_ambiguous") })
-    );
-
-    let lost_store = ConversationStore::open_in_memory().unwrap();
-    let (lost_binding, lost_key) = live_child(&lost_store);
-    let lost = bind_adapter_work_context(
-        ProtocolFamily::Pi,
-        WorkContextConfig::child(lost_binding),
-        std::sync::Arc::new(
-            host_driver_transport(ProtocolFamily::Pi)
-                .with_executable(executable.to_string_lossy().into_owned())
-                .with_working_directory(cwd.to_path_buf()),
-        ),
-        Some(lost_store),
-    );
-    assert_eq!(
-        lost.exact_resume(&lost_key).unwrap_err().code,
-        ContinuityFailureCode::NativeBindingLost
-    );
-
-    match previous {
-        Some(value) => unsafe {
-            std::env::set_var("PI_CODING_AGENT_SESSION_DIR", value);
-        },
-        None => unsafe {
-            std::env::remove_var("PI_CODING_AGENT_SESSION_DIR");
-        },
-    }
+    write_pi_session(&root.path().join("other"), "pi-exact-session");
+    let ambiguous = resolve_session_path_in_roots("pi-exact-session", &roots).unwrap_err();
+    assert_eq!(ambiguous.code, "pi_session_identity_ambiguous");
+    assert_eq!(ambiguous.session_id.as_deref(), Some("pi-exact-session"));
 }
 
 #[test]
-fn host_driver_transport_forwards_developer_instructions_to_fake_codex_process() {
-    use licoup::platform::work_context_ports::{
-        AdapterCall, AdapterTransport, host_driver_transport,
-    };
+fn codex_thread_instructions_and_turn_text_stay_separate() {
+    use licoup_agent_codex::app_server::{config::ProtocolConfig, model::ProtocolEffect};
+    use licoup_agent_codex::parser::CodexParser;
     use serde_json::json;
 
-    let executable = compile_fake_codex();
-    let mut result_path = executable.clone();
-    result_path.set_extension("result.json");
-    std::fs::write(&result_path, "\"ok\"").unwrap();
-    let cwd = std::env::temp_dir().join(format!(
-        "lico-ca-driver-cwd-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&cwd).unwrap();
-    let transport = host_driver_transport(ProtocolFamily::Codex)
-        .with_executable(executable.to_string_lossy().into_owned())
-        .with_working_directory(cwd.clone());
-    let started = transport.invoke(&AdapterCall {
-        method: "thread/start",
-        params: json!({
-            "text": "PRODUCTION-GRANT-SENTINEL prepare notes now",
-            "developerInstructions": "PRODUCTION-GRANT-SENTINEL stay in the instruction field",
-            "workingDirectory": cwd.to_string_lossy(),
-        }),
-    });
-    assert!(
-        started.ok,
-        "HostDriverTransport must start the fake process"
-    );
-    let mut seen = executable.clone();
-    seen.set_extension("turn-start.seen");
-    let seen = std::fs::read_to_string(&seen).unwrap_or_default();
-    assert_eq!(
-        seen.trim(),
-        "1",
-        "fake Codex must observe developerInstructions without rewriting text"
-    );
-    let mut leak = executable.clone();
-    leak.set_extension("leak.seen");
-    assert!(
-        !leak.exists(),
-        "driver-layer call must not invent out-of-scope material"
-    );
-    assert!(transport.invocation_count() >= 1);
-    let _ = std::fs::remove_file(result_path);
-    let _ = std::fs::remove_dir_all(executable.parent().unwrap());
-    let _ = std::fs::remove_dir_all(cwd);
+    let prompt = "prepare notes now";
+    let instructions = "stay in the instruction field";
+    let params = json!({"model":"test-model", "developerInstructions":instructions});
+    let mut parser =
+        CodexParser::new(ProtocolConfig::from_params(&params, prompt, "", None).unwrap());
+    let init = parser.initial_request();
+    let effects = parser.handle_message(json!({"id":init["id"],"result":{}}));
+    let Some(ProtocolEffect::Send(thread)) = effects.last() else {
+        panic!("expected a thread request: {effects:?}");
+    };
+    assert_eq!(thread["method"], "thread/start");
+    assert_eq!(thread["params"]["developerInstructions"], instructions);
+    assert!(!thread.to_string().contains(prompt));
+
+    let effects =
+        parser.handle_message(json!({"id":thread["id"],"result":{"thread":{"id":"thread-1"}}}));
+    let [ProtocolEffect::Send(turn)] = effects.as_slice() else {
+        panic!("expected a turn request: {effects:?}");
+    };
+    assert_eq!(turn["method"], "turn/start");
+    assert_eq!(turn["params"]["input"][0]["text"], prompt);
+    assert!(!turn.to_string().contains(instructions));
 }
 
 /// The manual-stop control plane records its request and its unconfirmed

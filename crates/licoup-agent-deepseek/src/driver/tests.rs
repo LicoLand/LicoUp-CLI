@@ -1,16 +1,5 @@
-//! The claims this package's own driver makes about a running Harness.
-//!
-//! They drive the process half against fake harnesses the test writes from
-//! source, so the durable session store, the exact-session cleanup, the
-//! bounded frame reader and the streaming projection are established on the
-//! process the package actually starts rather than on a description of it.
-
 use super::*;
 use serde_json::json;
-#[cfg(unix)]
-use std::fs;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn private_instructions_fail_before_process_launch() {
@@ -98,281 +87,187 @@ fn raw_execution_preserves_unparsed_frames_and_encoded_requests() {
 }
 
 #[test]
-#[cfg(unix)]
-fn process_restart_reclaims_a_durably_recorded_session() {
-    let root = std::env::temp_dir().join(format!("lico-dsh-test-{}", uuid::Uuid::new_v4()));
-    fs::create_dir(&root).unwrap();
-    let executable = root.join("fake-dsh");
-    let log = root.join("prompts.log");
-    let store = root.join("sessions.store");
-    // Emulates the SDK runtime's durable session store: a session identity
-    // recorded by one process is refused by any later process.
-    let source = format!(
-        r#"#!/bin/sh
-[ "$#" -eq 2 ] && [ "$1" = '--profile' ] && [ "$2" = 'sdk' ] || exit 9
-while IFS= read -r line; do
- case "$line" in
-  *'"method":"initialize"'*) printf '%s\n' '{{"jsonrpc":"2.0","id":"initialize","result":{{"serverInfo":{{"name":"deepseek-harness-sdk-runtime"}}}}}}' ;;
-  *'"method":"session/prompt"'*) request_id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p'); session_id=$(printf '%s' "$line" | sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p'); if grep -q " ${{session_id}}\$" '{store}' 2>/dev/null && ! grep -q "^$$ ${{session_id}}\$" '{store}'; then printf '{{"jsonrpc":"2.0","id":"%s","error":{{"code":-32603,"message":"session \"%s\" already exists"}}}}\n' "$request_id" "$session_id"; else grep -q "^$$ ${{session_id}}\$" '{store}' 2>/dev/null || printf '%s %s\n' "$$" "$session_id" >> '{store}'; count=$(grep -c '^prompt ' '{log}' 2>/dev/null || true); count=$((count + 1)); id="message-$count"; printf 'prompt %s %s %s\n' "$$" "$session_id" "$count" >> '{log}'; printf '{{"jsonrpc":"2.0","id":"%s","result":{{"messageId":"%s"}}}}\n' "$request_id" "$id"; printf '{{"jsonrpc":"2.0","method":"session.event","params":{{"sessionId":"%s","event":{{"type":"agent/inbox/spliced","data":{{"inserted":[{{"id":"%s"}}]}}}}}}}}\n' "$session_id" "$id"; printf '{{"jsonrpc":"2.0","method":"session.event","params":{{"sessionId":"%s","event":{{"type":"assistant/message","data":{{"message":{{"content":[{{"type":"text","text":"turn-%s"}}]}}}}}}}}}}\n' "$session_id" "$count"; printf '{{"jsonrpc":"2.0","method":"session.status","params":{{"sessionId":"%s","status":"idle"}}}}\n' "$session_id"; fi ;;
-  *'"method":"shutdown"'*) exit 0 ;;
- esac
-done
-"#,
-        store = store.display(),
-        log = log.display(),
-    );
-    fs::write(&executable, source).unwrap();
-    let mut permissions = fs::metadata(&executable).unwrap().permissions();
-    permissions.set_mode(0o700);
-    fs::set_permissions(&executable, permissions).unwrap();
-    let params = json!({"model":"deepseek-test"});
-    let run = |prompt: &str| {
-        execute(
-            executable.to_str().unwrap(),
-            &params,
-            prompt,
-            "restart-session",
-            Some(&root),
-            2_000,
-            None,
-            4096,
-        )
-    };
-    let first = run("one");
-    let second = run("two");
-    assert!(first.ok, "first turn failed: {:?}", first.error);
-    assert!(second.ok, "second turn failed: {:?}", second.error);
-    assert_eq!(first.output, "turn-1");
-    assert_eq!(second.output, "turn-2");
-    assert_eq!(
-        cleanup_session("restart-session"),
-        CleanupDisposition::Accepted
-    );
-    let third = run("three");
-    assert!(third.ok, "restart turn failed: {:?}", third.error);
-    assert_eq!(third.output, "turn-3");
-    let prompts: Vec<Vec<String>> = fs::read_to_string(&log)
-        .unwrap()
-        .lines()
-        .map(|line| {
-            line.strip_prefix("prompt ")
-                .unwrap()
-                .split(' ')
-                .map(str::to_owned)
-                .collect()
-        })
-        .collect();
-    assert_eq!(prompts.len(), 3);
-    let first_identity = &prompts[0][1];
-    assert!(first_identity.starts_with("restart-session-"));
-    assert_eq!(prompts[1][0], prompts[0][0], "one transport owns two turns");
-    assert_eq!(&prompts[1][1], first_identity);
-    assert_ne!(prompts[2][0], prompts[0][0], "a restart spawns a process");
-    assert_ne!(&prompts[2][1], first_identity);
-    assert!(prompts[2][1].starts_with("restart-session-"));
-    assert_eq!(
-        cleanup_session("restart-session"),
-        CleanupDisposition::Accepted
-    );
-    fs::remove_dir_all(root).unwrap();
+fn process_identity_changes_on_restart_without_changing_the_caller_prefix() {
+    let first = process_scoped_session_id("restart-session");
+    let second = process_scoped_session_id("restart-session");
+    assert!(first.starts_with("restart-session-"));
+    assert!(second.starts_with("restart-session-"));
+    assert_ne!(first, second);
 }
 
 #[test]
-#[cfg(unix)]
-fn prompt_rejection_surfaces_its_own_failure_code() {
-    let root = std::env::temp_dir().join(format!("lico-dsh-test-{}", uuid::Uuid::new_v4()));
-    fs::create_dir(&root).unwrap();
-    let executable = root.join("fake-dsh");
-    let source = r#"#!/bin/sh
-[ "$#" -eq 2 ] && [ "$1" = '--profile' ] && [ "$2" = 'sdk' ] || exit 9
-while IFS= read -r line; do
- case "$line" in
-  *'"method":"initialize"'*) printf '%s\n' '{"jsonrpc":"2.0","id":"initialize","result":{"serverInfo":{"name":"deepseek-harness-sdk-runtime"}}}' ;;
-  *'"method":"session/prompt"'*) request_id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p'); printf '{"jsonrpc":"2.0","id":"%s","error":{"code":-32603,"message":"session already exists"}}\n' "$request_id" ;;
-  *'"method":"shutdown"'*) exit 0 ;;
- esac
-done
-"#;
-    fs::write(&executable, source).unwrap();
-    let mut permissions = fs::metadata(&executable).unwrap().permissions();
-    permissions.set_mode(0o700);
-    fs::set_permissions(&executable, permissions).unwrap();
-    let result = execute(
-        executable.to_str().unwrap(),
-        &json!({"model":"deepseek-test"}),
-        "one",
-        "rejected-session",
-        Some(&root),
-        2_000,
-        None,
-        4096,
-    );
-    assert!(!result.ok);
-    let error = result.error.unwrap();
-    assert_eq!(error.code, "deepseek_harness_prompt_rejected");
-    assert_eq!(error.stage, "protocol/prompt");
-    assert_eq!(
-        cleanup_session("rejected-session"),
-        CleanupDisposition::SessionUnavailable
-    );
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-#[cfg(unix)]
-fn two_turns_reuse_one_initialized_process_and_cleanup_exact_session() {
-    let root = std::env::temp_dir().join(format!("lico-dsh-test-{}", uuid::Uuid::new_v4()));
-    fs::create_dir(&root).unwrap();
-    let executable = root.join("fake-dsh");
-    let log = root.join("protocol.log");
-    let source = format!(
-        r#"#!/bin/sh
-[ "$#" -eq 2 ] && [ "$1" = '--profile' ] && [ "$2" = 'sdk' ] || exit 9
-while IFS= read -r line; do
- case "$line" in
-  *'"method":"initialize"'*) printf 'initialize %s\n' "$$" >> '{}'; printf '%s\n' '{{"jsonrpc":"2.0","id":"initialize","result":{{"serverInfo":{{"name":"deepseek-harness-sdk-runtime"}}}}}}' ;;
-  *'"method":"session/prompt"'*) count=$(grep -c '^prompt ' '{}' 2>/dev/null || true); count=$((count + 1)); id="message-$count"; request_id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p'); session_id=$(printf '%s' "$line" | sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p'); printf 'prompt %s %s\n' "$$" "$count" >> '{}'; printf '{{"jsonrpc":"2.0","id":"%s","result":{{"messageId":"%s"}}}}\n' "$request_id" "$id"; printf '{{"jsonrpc":"2.0","method":"session.event","params":{{"sessionId":"%s","event":{{"type":"agent/inbox/spliced","data":{{"inserted":[{{"id":"%s"}}]}}}}}}}}\n' "$session_id" "$id"; printf '{{"jsonrpc":"2.0","method":"session.event","params":{{"sessionId":"%s","event":{{"type":"assistant/message","data":{{"message":{{"content":[{{"type":"text","text":"process-%s-turn-%s"}}]}}}}}}}}}}\n' "$session_id" "$$" "$count"; while [ ! -e '{}/progress-'"$count" ]; do sleep 0.01; done; printf '{{"jsonrpc":"2.0","method":"session.status","params":{{"sessionId":"%s","status":"idle"}}}}\n' "$session_id" ;;
-  *'"method":"shutdown"'*) printf 'shutdown %s\n' "$$" >> '{}'; exit 0 ;;
- esac
-done
-"#,
-        log.display(),
-        log.display(),
-        log.display(),
-        root.display(),
-        log.display()
-    );
-    fs::write(&executable, source).unwrap();
-    let mut permissions = fs::metadata(&executable).unwrap().permissions();
-    permissions.set_mode(0o700);
-    fs::set_permissions(&executable, permissions).unwrap();
-    let params = json!({"model":"deepseek-test","reasoningEffort":"high"});
-    let public_events = Arc::new(Mutex::new(Vec::<Value>::new()));
-    let observed = Arc::clone(&public_events);
-    let progress_root = root.clone();
-    licoup_foundation::platform::turn_event_emit::install_stream_sink(Box::new(move |event| {
-        if event["event"] == "agent.message.completed" {
-            let mut observed = observed.lock().unwrap();
-            observed.push(event);
-            // The child cannot send idle until this live message reaches the
-            // public sink. This proves delivery is independent of terminal.
-            fs::write(
-                progress_root.join(format!("progress-{}", observed.len())),
-                b"",
-            )
+fn handshake_requires_the_sdk_runtime_and_matching_request() {
+    for (response, expected) in [
+        (json!({"id":"other","result":{}}), None),
+        (
+            json!({"id":"initialize","error":{"code":-32603}}),
+            Some(false),
+        ),
+        (
+            json!({"id":"initialize","result":{"serverInfo":{"name":"other"}}}),
+            Some(false),
+        ),
+        (
+            json!({"id":"initialize","result":{"serverInfo":{"name":"deepseek-harness-sdk-runtime"}}}),
+            Some(true),
+        ),
+    ] {
+        let frame = FrameParser
+            .parse_line(response.to_string().as_bytes())
             .unwrap();
-        }
+        assert_eq!(initialize_accepted(&frame), expected);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn pooled_transport_projects_each_turn_and_cleans_up_only_the_exact_session() {
+    use licoup_foundation::platform::raw_execution::RawExecutionScope;
+    use licoup_foundation::platform::turn_event_emit::{StreamSinkGuard, install_stream_sink};
+
+    let root = std::env::temp_dir().join(format!("lico-dsh-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&root).unwrap();
+    let config = TransportConfig {
+        executable: root.join("absent").to_string_lossy().into_owned(),
+        cwd: root.clone(),
+        provider: "deepseek-official".into(),
+        model: "deepseek-test".into(),
+        reasoning_effort: Some("high".into()),
+        max_tokens: None,
+        output_limit: None,
+        stderr_limit: 4096,
+    };
+    let session = "persistent-session";
+    let native = process_scoped_session_id(session);
+    // Only a supervised stdin drain; its output cannot enter the frame channel.
+    let mut child = SupervisedChild::spawn(
+        Command::new("/bin/cat")
+            .env_clear()
+            .current_dir(&root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .unwrap();
+    let stdin = child.stdin().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let transport = Arc::new(ManagedTransport {
+        config: config.clone(),
+        state: Mutex::new(Some(TransportState {
+            child,
+            stdin,
+            receiver,
+            next_request_id: 1,
+            harness_session_id: native.clone(),
+            raw_execution: RawExecutionBinding::default(),
+            initial_raw_execution: None,
+        })),
+    });
+    assert!(matches!(
+        registry_insert_if_absent(
+            REGISTRY_NAMESPACE,
+            session,
+            Arc::clone(&transport),
+            MAX_TRANSPORTS
+        ),
+        Ok(Ok(()))
+    ));
+    let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let observed = Arc::clone(&events);
+    install_stream_sink(Box::new(move |event| {
+        observed.lock().unwrap().push(event);
     }));
-    let _stream_guard = licoup_foundation::platform::turn_event_emit::StreamSinkGuard;
-    let captures = Arc::new(Mutex::new([Vec::new(), Vec::new()]));
-    let observer_for = |index: usize| {
-        let captures = Arc::clone(&captures);
-        RawExecutionObserver::new(move |_, _, text| {
-            captures.lock().unwrap()[index].push(text.to_owned());
-            Ok(())
-        })
-    };
-    let first = {
-        let _scope = licoup_foundation::platform::raw_execution::RawExecutionScope::enter(Some(
-            observer_for(0),
-        ));
+    let _guard = StreamSinkGuard;
+    let run = |prompt: &str, effort: &str| {
         execute(
-            executable.to_str().unwrap(),
-            &params,
-            "one",
-            "persistent-session",
+            &config.executable,
+            &json!({"model":"deepseek-test","reasoningEffort":effort}),
+            prompt,
+            session,
             Some(&root),
             2_000,
             None,
             4096,
         )
     };
-    let second = {
-        let _scope = licoup_foundation::platform::raw_execution::RawExecutionScope::enter(Some(
-            observer_for(1),
-        ));
-        execute(
-            executable.to_str().unwrap(),
-            &params,
-            "two",
-            "persistent-session",
-            Some(&root),
-            2_000,
-            None,
-            4096,
-        )
-    };
-    assert!(first.ok, "first turn failed: {:?}", first.error);
-    assert!(second.ok, "second turn failed: {:?}", second.error);
-    assert_eq!(first.effective.reasoning_effort.as_deref(), Some("high"));
-    assert_eq!(second.effective.reasoning_effort.as_deref(), Some("high"));
-    assert_eq!(
-        first.output.split("-turn-").next(),
-        second.output.split("-turn-").next()
-    );
-    assert_eq!(first.output.rsplit('-').next(), Some("1"));
-    assert_eq!(second.output.rsplit('-').next(), Some("2"));
-    {
-        let events = public_events.lock().unwrap();
-        assert_eq!(events.len(), 2);
-        for (index, event) in events.iter().enumerate() {
-            assert_eq!(event["sessionId"], "persistent-session");
-            assert_eq!(event["turnId"], format!("message-{}", index + 1));
-            assert_eq!(event["payload"]["messageUnit"], "deepseek-harness:reply:1");
-        }
-        assert_eq!(events[0]["payload"]["text"], first.output);
-        assert_eq!(events[1]["payload"]["text"], second.output);
-    }
-    {
-        let captures = captures.lock().unwrap();
-        let first_raw = captures[0].concat();
-        let second_raw = captures[1].concat();
-        assert!(first_raw.contains("\"method\":\"initialize\""));
-        assert!(first_raw.contains("\"reasoningEffort\":\"high\""));
-        assert!(!second_raw.contains("\"method\":\"initialize\""));
-        assert!(second_raw.contains("message-2"));
-        assert!(!first_raw.contains("message-2"));
-    }
-    let drifted = execute(
-        executable.to_str().unwrap(),
-        &json!({"model":"deepseek-test","reasoningEffort":"max"}),
-        "must not run",
-        "persistent-session",
-        Some(&root),
-        2_000,
-        None,
-        4096,
-    );
+
+    let drifted = run("must not run", "max");
     assert_eq!(
         drifted.error.unwrap().code,
         "deepseek_harness_session_config_changed"
     );
     assert_eq!(
-        cleanup_session("persistent-session"),
-        CleanupDisposition::Accepted
-    );
-    assert_eq!(
-        cleanup_session("persistent-session"),
+        cleanup_session(&native),
         CleanupDisposition::SessionUnavailable
     );
-    let log = fs::read_to_string(&log).unwrap();
+    for (index, prompt, reply) in [(1, "one", "first"), (2, "two", "second")] {
+        let request_id = format!("prompt-{index}");
+        let turn_id = format!("message-{index}");
+        for value in [
+            json!({"id":request_id,"result":{"messageId":turn_id}}),
+            json!({"method":"session.event","params":{"sessionId":native,"event":{
+                "type":"agent/inbox/spliced","data":{"inserted":[{"id":turn_id}]}
+            }}}),
+            json!({"method":"session.event","params":{"sessionId":native,"event":{
+                "type":"assistant/message","data":{"message":{"content":[{"type":"text","text":reply}]}}
+            }}}),
+            json!({"method":"session.status","params":{"sessionId":native,"status":"idle"}}),
+        ] {
+            sender
+                .send(FrameParser.parse_line(value.to_string().as_bytes()))
+                .unwrap();
+        }
+        let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let captured = Arc::clone(&requests);
+        let observer = RawExecutionObserver::new(move |_, direction, text| {
+            assert_eq!(direction, RawExecutionDirection::Sent);
+            captured
+                .lock()
+                .unwrap()
+                .push(serde_json::from_str(text).unwrap());
+            Ok(())
+        });
+        let _scope = RawExecutionScope::enter(Some(observer));
+        let result = run(prompt, "high");
+        assert!(result.ok, "{:?}", result.error);
+        assert_eq!(result.output, reply);
+        assert_eq!(result.session_id, session);
+        assert_eq!(result.turn_id, turn_id);
+        assert_eq!(result.effective.reasoning_effort.as_deref(), Some("high"));
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0]["id"], request_id);
+        assert_eq!(requests[0]["method"], "session/prompt");
+        assert_eq!(requests[0]["params"]["sessionId"], native);
+        assert_eq!(requests[0]["params"]["contentBlocks"][0]["text"], prompt);
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), index);
+        let event = &events[index - 1];
+        assert_eq!(event["event"], "agent.message.completed");
+        assert_eq!(event["sessionId"], session);
+        assert_eq!(event["turnId"], turn_id);
+        assert_eq!(event["payload"]["messageUnit"], "deepseek-harness:reply:1");
+        assert_eq!(event["payload"]["text"], reply);
+    }
+    sender
+        .send(FrameParser.parse_line(
+            br#"{"id":"prompt-3","error":{"code":-32603,"message":"session already exists"}}"#,
+        ))
+        .unwrap();
+    drop(sender);
+    {
+        let mut state = transport.state.lock().unwrap();
+        let failure =
+            execute_turn(state.as_mut().unwrap(), "three", session, None, None).unwrap_err();
+        assert_eq!(failure.code, "deepseek_harness_prompt_rejected");
+        assert_eq!(failure.stage, "protocol/prompt");
+        assert_eq!(events.lock().unwrap().len(), 2);
+    }
+    assert_eq!(cleanup_session(session), CleanupDisposition::Accepted);
+    assert!(transport.state.lock().unwrap().is_none());
     assert_eq!(
-        log.lines()
-            .filter(|line| line.starts_with("initialize "))
-            .count(),
-        1
+        cleanup_session(session),
+        CleanupDisposition::SessionUnavailable
     );
-    assert_eq!(
-        log.lines()
-            .filter(|line| line.starts_with("prompt "))
-            .count(),
-        2
-    );
-    assert_eq!(
-        log.lines()
-            .filter(|line| line.starts_with("shutdown "))
-            .count(),
-        1
-    );
-    fs::remove_dir_all(root).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
 }

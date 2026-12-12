@@ -1,8 +1,8 @@
 //! Process isolation at `component-integration` level: real untrusted-extension
 //! processes, real operating-system limits, and an honest record of both.
 //!
-//! This harness starts real programs — a synthetic shell extension, the
-//! published reference SDK sample, and a connection probe — under the
+//! This harness starts real programs — local OS probes, the published
+//! reference SDK sample, and the installed Codex adapter — under the
 //! production `IsolatedProcessCarrier`, driven through the production
 //! `ExtensionHost` where the host's own rules are the thing under test. It
 //! asserts observable facts only: process liveness measured with signal 0,
