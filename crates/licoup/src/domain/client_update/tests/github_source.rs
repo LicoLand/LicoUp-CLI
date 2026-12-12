@@ -35,10 +35,23 @@ fn github_release_source_uses_fixed_nightly_tag_and_latest_stable() {
 }
 
 #[test]
+fn release_checks_reject_foreign_api_origins_before_accessing_state() {
+    let fixture = UpdateFixture::new();
+    let state = fixture.root.join("state");
+    let params = json!({"stateRoot": state, "githubApiBase": "https://example.invalid"});
+    let error = super::super::github_source::check_github(&params).unwrap_err();
+    assert_eq!(error.to_string(), "invalid GitHub API origin");
+    assert!(!state.exists());
+}
+
+#[test]
 fn redirect_host_allowlist_rejects_foreign_hosts_and_accepts_github_and_loopback() {
     for url in [
         "https://evil.example.com/steal",
         "https://github.com.evil.example/steal",
+        "http://github.com/asset",
+        "https://user@github.com/asset",
+        "https://github.com:444/asset",
         "http://foreign.example.test/steal",
     ] {
         assert!(super::super::github_source::validate_redirect_host_allowed_for_test(url).is_err());
@@ -199,6 +212,61 @@ fn manifest_routes(manifest: Value) -> impl FnOnce(&str) -> Vec<FixtureRoute> {
             },
         ]
     }
+}
+
+#[test]
+fn update_defaults_keep_receipts_cache_and_staging_in_the_private_home() {
+    const CHILD: &str = "LICOUP_UPDATE_PATH_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let fixture = UpdateFixture::new();
+        let cwd = fixture.root.join("checkout");
+        let home = fixture.root.join("home");
+        fs::create_dir(&cwd).unwrap();
+        licoup_foundation::platform::file_security::ensure_private_dir(&home).unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", thread::current().name().unwrap(), "--nocapture"])
+            .current_dir(&cwd)
+            .env(CHILD, "1")
+            .env("LICOUP_HOME", &home)
+            .status()
+            .unwrap();
+        assert!(result.success());
+        assert!(fs::read_dir(cwd).unwrap().next().is_none());
+        let root = home.join("client-update");
+        assert!(root.join("state/active-artifact-receipt.json").is_file());
+        assert!(
+            root.join("state/client-update-github/stable/manifest.json")
+                .is_file()
+        );
+        assert!(root.join("staging/artifact.bin").is_file());
+        #[cfg(unix)]
+        for path in [root.clone(), root.join("state"), root.join("staging")] {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        return;
+    }
+
+    let fixture = UpdateFixture::new();
+    let home = PathBuf::from(std::env::var_os("LICOUP_HOME").unwrap());
+    let manifest = fixture.manifest();
+    let server = serve(manifest_routes(manifest.clone()));
+    let mut params = json!({
+        "githubApiBase": server.base,
+        "targetId": TARGET_ID,
+        "publicKeys": fixture.public_keys(),
+    });
+    super::super::github_source::status_github(&params).unwrap();
+    assert!(!home.join("client-update").exists());
+    super::super::github_source::check_github(&params).unwrap();
+    assert_eq!(server.finish().len(), 2);
+    params["manifestJson"] = manifest;
+    params["sourcePath"] = json!(fixture.source);
+    download(&params).unwrap();
+    assert_eq!(status(&params).unwrap()["stagedArtifactCount"], 1);
 }
 
 #[test]

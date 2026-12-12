@@ -17,7 +17,7 @@ pub struct QualificationService {
 
 impl Default for QualificationService {
     fn default() -> Self {
-        Self::draft_port()
+        Self::with_policy(QualificationPolicy::v1())
     }
 }
 
@@ -27,10 +27,6 @@ impl QualificationService {
             policy,
             store: EvidenceStore::default(),
         }
-    }
-
-    pub fn draft_port() -> Self {
-        Self::with_policy(QualificationPolicy::draft_1())
     }
 
     pub fn policy(&self) -> &QualificationPolicy {

@@ -606,7 +606,7 @@ fn the_reference_runtime_runs_confined_without_descendants() {
 }
 
 #[test]
-fn the_report_names_the_process_group_boundary() {
+fn the_report_distinguishes_process_groups_from_single_process_enforcement() {
     let confinement = PlatformConfinement::detect();
     #[cfg(unix)]
     assert!(confinement.process_group.is_enforced());

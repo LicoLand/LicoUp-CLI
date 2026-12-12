@@ -1,6 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail, ensure};
+use licoup_foundation::platform::{file_security, paths};
 use serde_json::Value;
 
 use crate::domain::product_identity::ReleaseTrack;
@@ -52,10 +53,47 @@ pub(super) fn select_track(params: &Value, running: ReleaseTrack) -> Result<Rele
     Ok(target)
 }
 
-pub(super) fn state_root(params: &Value) -> PathBuf {
-    json_text(params, &["stateRoot", "state-root"])
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(".licoup-update-state"))
+#[derive(Clone, Copy)]
+pub(super) enum RootAccess {
+    ReadOnly,
+    Prepare,
+}
+
+fn default_update_root(access: RootAccess) -> Result<PathBuf> {
+    let home = match access {
+        RootAccess::ReadOnly => paths::portable_data_dir_read_only()?,
+        RootAccess::Prepare => paths::portable_data_dir()?,
+    };
+    let root = home.join("client-update");
+    if matches!(access, RootAccess::Prepare) {
+        file_security::ensure_private_dir(&root)?;
+    }
+    Ok(root)
+}
+
+fn path_param(params: &Value, keys: &[&str]) -> Option<PathBuf> {
+    keys.iter().find_map(|key| {
+        params
+            .get(*key)?
+            .as_str()
+            .filter(|value| !value.trim().is_empty())
+            .map(PathBuf::from)
+    })
+}
+
+fn state_override(params: &Value) -> Option<PathBuf> {
+    path_param(params, &["stateRoot", "state-root"])
+}
+
+pub(super) fn state_root(params: &Value, access: RootAccess) -> Result<PathBuf> {
+    if let Some(path) = state_override(params) {
+        return Ok(path);
+    }
+    let state = default_update_root(access)?.join("state");
+    if matches!(access, RootAccess::Prepare) {
+        file_security::ensure_private_dir(&state)?;
+    }
+    Ok(state)
 }
 
 /// The data root one live apply would change.
@@ -99,14 +137,14 @@ pub(super) const fn allowed_transition(running: ReleaseTrack, target: ReleaseTra
     )
 }
 
-pub(super) fn staging_root(params: &Value) -> Result<PathBuf> {
-    if let Some(path) = json_text(params, &["stagingRoot", "staging-root", "stageRoot"]) {
-        return Ok(PathBuf::from(path));
+pub(super) fn staging_root(params: &Value, access: RootAccess) -> Result<PathBuf> {
+    if let Some(path) = path_param(params, &["stagingRoot", "staging-root", "stageRoot"]) {
+        return Ok(path);
     }
-    let state_root = json_text(params, &["stateRoot", "state-root"])
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(".licoup-update-staging"));
-    Ok(state_root.join("client-update-staging"))
+    if let Some(state) = state_override(params) {
+        return Ok(state.join("client-update-staging"));
+    }
+    Ok(default_update_root(access)?.join("staging"))
 }
 
 pub(super) fn selected_target_id(params: &Value) -> Result<String> {

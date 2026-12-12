@@ -1,5 +1,5 @@
 {
-  "schema": "licoup.continuity.qualification-identity-draft/v1",
+  "schema": "licoup.continuity.qualification-identity/v1",
   "evidenceClass": "synthetic",
   "liveQualified": false,
   "responsibilityId": "responsibility:delegation",
@@ -12,6 +12,6 @@
     "toolContractDigest": "tools:digest-synthetic-a",
     "adapterRuntimeDigest": "adapter:digest-synthetic-a",
     "datasetVersion": "dataset:family-synthetic-a",
-    "policyRevision": "draft-1"
+    "policyRevision": "qualification-v1"
   }
 }

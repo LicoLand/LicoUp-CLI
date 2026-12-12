@@ -736,5 +736,5 @@ fn ac_04_003_live_admission_requires_authority_facts_and_reload() {
 }
 
 fn test_live_provenance() -> LiveProvenance {
-    LiveProvenance::labeled_test_evidence("test:evaluation-boundary", "draft-1")
+    LiveProvenance::labeled_test_evidence("test:evaluation-boundary", "qualification-v1")
 }

@@ -1,6 +1,28 @@
 use super::support::*;
 
 #[test]
+fn explicit_roots_preserve_independent_state_staging_and_live_data_paths() {
+    use super::super::params::{RootAccess, live_data_root, staging_root, state_root};
+
+    let fixture = UpdateFixture::new();
+    let state = fixture.root.join("state directory ");
+    let staging = fixture.root.join("stage directory ");
+    let data = fixture.root.join("live directory ");
+    let mut params = json!({"stateRoot": state, "stagingRoot": staging, "dataRoot": data});
+    assert_eq!(state_root(&params, RootAccess::ReadOnly).unwrap(), state);
+    assert_eq!(
+        staging_root(&params, RootAccess::ReadOnly).unwrap(),
+        staging
+    );
+    assert_eq!(live_data_root(&params).unwrap(), data);
+    params.as_object_mut().unwrap().remove("stagingRoot");
+    assert_eq!(
+        staging_root(&params, RootAccess::ReadOnly).unwrap(),
+        state.join("client-update-staging")
+    );
+}
+
+#[test]
 fn client_update_rejects_absolute_and_parent_staged_file_names() {
     let fixture = UpdateFixture::new();
     let absolute = ["/", "test-data", "/", "update.bin"].concat();

@@ -1,7 +1,6 @@
 //! Goal lifecycle used by the production store commit path.
 //!
-//! Transitions follow `blueprints/02-STATE-AND-RECOVERY.md`. Tests drive this
-//! table through `ConversationStore`, not a copied in-test reducer.
+//! `ConversationStore` applies the transition table when committing a goal event.
 
 use super::error::continuity_failure;
 use super::generated::{

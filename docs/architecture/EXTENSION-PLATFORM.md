@@ -19,7 +19,7 @@ This document publishes the contract an extension is written against, and the
 kernel decision that decides which packages the client may load at all. It is a
 contract, not a claim about a shipped feature set: what the running client already
 enforces is recorded in [STATUS.md](../STATUS.md) and in release evidence, and
-section 12 states which parts of this document this milestone implements.
+section 12 identifies the checks enforced by the CLI.
 
 ## 1. What an extension is
 
@@ -391,9 +391,7 @@ the published bound is truncated rather than allowed to stop the client from
 responding. An instance identity token is not diagnostics: an identity prints its
 label and never its token (`platform/extension_host/identity.rs`).
 
-## 12. What this milestone implements
-
-Stated plainly, because a contract document is not evidence:
+## 12. CLI contract enforcement
 
 | Part | State |
 |:---|:---|
@@ -402,7 +400,8 @@ Stated plainly, because a contract document is not evidence:
 | Compatibility list | Implemented in the manifest contract and enforced by the package store at install and at activation |
 | Data-package category and typed resources | Implemented in the manifest contract and admitted by the package store: a `data` runtime carries no program, and theme, layout, style, font, language and composition resources are typed declarations that name the host primitives and host actions the manifest declares. An executable declaration on a data package, a resource kind or shape this client does not publish, and a binding outside the declared set are refused with a stable reason before anything is published |
 | Package lifecycle transactions | Implemented in `extension_packages`: offline local import, staged install with an install journal, crash recovery, the package and instance state machines, storage accounting, garbage collection and the uninstall transaction |
-| Package program execution, generation management, the package center and first-launch recommendation | Implemented since: the isolation carrier starts an installed package's own declared entry (`platform/extension_host/runtime.rs`, `platform/extension_host/isolation/package_program.rs`), the host owns package generations and the maintenance admission (`platform/extension_packages`, `PackageGenerationAdmission` in `src/lib.rs`), the package center matches small declarative rules and records a recommendation without installing, downloading or starting anything (`platform/extension_packages/discovery.rs`), and the client surfaces are under `apps/desktop/lib/src/application/features/plugin_management/`. `tests/integration/extension_isolation/package_execution.rs` and `codex_package_turn.rs` execute the real carrier |
+| Package program execution and generation management | The isolation carrier starts the installed package's declared entry (`platform/extension_host/runtime.rs`, `platform/extension_host/isolation/package_program.rs`). The host controls package generations and maintenance admission. `tests/integration/extension_isolation/package_execution.rs` and `codex_package_turn.rs` exercise the carrier. |
+| Package discovery and recommendation | `platform/extension_packages/discovery.rs` matches declarative rules and records recommendations without installing, downloading or starting a package. |
 
 Nothing above says a package was downloaded, signed or published: the package
 center reads cached catalogue metadata and the probe locations the user allowed,

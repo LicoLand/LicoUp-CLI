@@ -1,8 +1,8 @@
 use super::wilson::WILSON_Z_ONE_SIDED_95;
 use serde::Deserialize;
 
-/// Draft-1 proposed engineering defaults. These are not measured results.
-pub const DRAFT_POLICY_REVISION: &str = "draft-1";
+/// Version of the qualification thresholds, independent of measured outcomes.
+pub const QUALIFICATION_POLICY_REVISION: &str = "qualification-v1";
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct QualificationPolicy {
@@ -69,9 +69,9 @@ struct PolicyComparison {
 }
 
 impl QualificationPolicy {
-    pub fn draft_1() -> Self {
+    pub fn v1() -> Self {
         Self {
-            policy_revision: DRAFT_POLICY_REVISION.to_owned(),
+            policy_revision: QUALIFICATION_POLICY_REVISION.to_owned(),
             z: WILSON_Z_ONE_SIDED_95,
             minimum_negative_cases: 300,
             minimum_positive_cases: 300,

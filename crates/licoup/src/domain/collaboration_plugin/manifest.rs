@@ -234,7 +234,7 @@ fn is_commit_oid(value: &str) -> bool {
 fn is_github_source_url(value: &str) -> bool {
     url::Url::parse(value).is_ok_and(|url| {
         url.scheme() == "https"
-            && url.host_str() == Some("github.com")
+            && url.host_str() == Some(licoup_foundation::upstream_endpoints::GITHUB_HOST)
             && url.port().is_none()
             && url.query().is_none()
             && url.fragment().is_none()

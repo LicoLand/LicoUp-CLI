@@ -697,7 +697,14 @@ fn public_archive_preserves_explicit_links_and_reports_dangling_entries() {
             ("providers/relay/models/cycle.toml", "cycle.toml"),
         ],
     );
-    let downloaded = source::from_archive(&bytes).unwrap();
+    let downloaded = source::download_with(|url| {
+        assert_eq!(
+            url,
+            licoup_foundation::upstream_endpoints::MODEL_CATALOG_ARCHIVE
+        );
+        Ok(bytes)
+    })
+    .unwrap();
     assert_eq!(downloaded.source, source::REPOSITORY_SOURCE);
     assert_eq!(downloaded.skipped_entries, 2);
     let snapshot = fixture_document(&downloaded.catalog).unwrap();

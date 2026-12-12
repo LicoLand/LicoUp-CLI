@@ -179,6 +179,15 @@ params. Status and verify accept an optional absolute `dataRoot`; live apply
 requires it. Without a track override the target is stable. `update.check`
 accepts `force: true` (`--force`) to discard the GitHub release cache.
 
+By default, the active receipt and release cache live under
+`client-update/state` in the selected LicoUp data home. Downloads use
+`client-update/staging` there. `stateRoot` (`--state-root`) replaces the
+state directory and, unless `stagingRoot` (`--staging-root`) is also given,
+places downloads in `client-update-staging` below that override. `dataRoot`
+identifies the installation's live data for maintenance admission, not a
+download location. On macOS the replacement bundle is expanded under that
+live root and must be on the same volume as the installed application.
+
 `cli.selfUpdate` mirrors `licoup self-update [--check] [--force] [--repo owner/name]
 [--manifest-path FILE] --json`.
 Both operate on the running standalone `licoup`, never a desktop-managed

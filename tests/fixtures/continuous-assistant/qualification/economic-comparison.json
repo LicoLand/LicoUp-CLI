@@ -1,5 +1,5 @@
 {
-  "schema": "licoup.continuity.qualification-economy-draft/v1",
+  "schema": "licoup.continuity.qualification-economy/v1",
   "evidenceClass": "synthetic",
   "liveQualified": false,
   "unknownModelId": "synthetic-model-no-owner-price",

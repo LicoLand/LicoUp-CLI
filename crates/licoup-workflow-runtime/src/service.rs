@@ -1796,8 +1796,7 @@ impl StrategyService {
         let definition = self
             .store
             .definition_by_revision(&snapshot.definition_digest)?;
-        // The permission, version, and resource recheck is the only admission
-        // gate for this effect: it re-reads the authorization from the store and
+        // The pre-effect check re-reads the authorization from the store and
         // compares the claimed command's visit against the run's current visit,
         // so a revoked authorization or a stale command stops here rather than
         // inside the executor.
@@ -5259,8 +5258,7 @@ mod tests {
         );
         // The request carries the evolution facts and suggestions the Assistant
         // decides from. Spend is reported as a number or as unknown (null),
-        // never as zero-on-failure, and no budget pool is claimed while the T04
-        // pool seam is unwired.
+        // never as zero-on-failure. Ledger totals do not establish pool capacity.
         assert_eq!(report["facts"]["context"]["stateId"], json!("greet"));
         assert_eq!(report["facts"]["context"]["stateVisit"], json!(1));
         assert_eq!(

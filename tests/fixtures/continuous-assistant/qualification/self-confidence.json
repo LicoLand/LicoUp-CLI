@@ -1,5 +1,5 @@
 {
-  "schema": "licoup.continuity.qualification-observations-draft/v1",
+  "schema": "licoup.continuity.qualification-observations/v1",
   "evidenceClass": "synthetic",
   "liveQualified": false,
   "note": "Self-confidence is stored as evidence provenance and never used as admission.",

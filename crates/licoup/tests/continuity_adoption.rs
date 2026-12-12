@@ -48,11 +48,11 @@ fn fixture_identity() -> ContinuityCandidateIdentity {
 }
 
 fn test_provenance() -> LiveProvenance {
-    LiveProvenance::labeled_test_evidence("test:adoption-boundary", "draft-1")
+    LiveProvenance::labeled_test_evidence("test:adoption-boundary", "qualification-v1")
 }
 
 fn passing_bundle(responsibility: String, identity: ContinuityCandidateIdentity) -> EvidenceBundle {
-    let policy = QualificationPolicy::draft_1();
+    let policy = QualificationPolicy::v1();
     let observations = generate_synthetic(
         &SyntheticRecipe {
             negative_families: 300,
@@ -113,7 +113,7 @@ fn host_identity(agent: &str) -> ContinuityCandidateIdentity {
         tool_contract_digest: "identity:unselected-tools".into(),
         adapter_runtime_digest: "identity:unselected-adapter".into(),
         dataset_version: format!("identity:membership:{agent}:one"),
-        policy_revision: "draft-1".into(),
+        policy_revision: "qualification-v1".into(),
     }
 }
 
@@ -211,7 +211,7 @@ fn create_group_two_agents(service: &ConversationService) -> (String, String, St
 }
 
 fn bind_passing_observer(host: &ContinuityHost, prefix: &str) {
-    let policy = QualificationPolicy::draft_1();
+    let policy = QualificationPolicy::v1();
     let observations = generate_synthetic(
         &SyntheticRecipe {
             negative_families: 300,
@@ -414,7 +414,7 @@ fn ac_05_001_live_admission_persists_provenance_and_advances_stage() {
     let responsibility = format!("{conversation_id}:{agent}");
     let synthetic = passing_bundle(responsibility.clone(), identity.clone());
     assert_eq!(
-        evaluate_bundle(&synthetic, &QualificationPolicy::draft_1(), false).result,
+        evaluate_bundle(&synthetic, &QualificationPolicy::v1(), false).result,
         ContinuityQualificationResult::Unknown
     );
 

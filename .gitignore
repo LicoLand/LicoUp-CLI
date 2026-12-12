@@ -20,6 +20,10 @@ outputs/
 reports/
 tmp/
 .tmp/
+.licoup-update-*
+.licoup-update-*/
+.licoup-update-state/
+.licoup-update-staging/
 
 # Node (auxiliary tooling only)
 node_modules/
@@ -77,7 +81,7 @@ test-results/
 
 # Local planning, agent, and one-off work
 /report/
-/docs/plans/
+/docs/**/plans/
 /docs/reports/
 /.agents/
 /.claude/

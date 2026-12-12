@@ -5,12 +5,13 @@ use serde_json::{Value, json};
 
 use super::{
     constants::CLIENT_UPDATE_MODE,
-    params::{product_version, staging_root, target_release_track},
+    params::{RootAccess, product_version, staging_root, target_release_track},
 };
 use crate::domain::work_admission::WorkAdmission;
 
 pub fn status(params: &Value) -> Result<Value> {
-    let staging = staging_root(params)?;
+    let staging = staging_root(params, RootAccess::ReadOnly)?;
+    licoup_foundation::platform::file_security::validate_private_path_ancestors(&staging)?;
     let mut staged_artifact_count = 0_u64;
     let mut staged_bytes = 0_u64;
     if staging.is_dir() {

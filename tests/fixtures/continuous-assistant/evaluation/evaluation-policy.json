@@ -1,7 +1,7 @@
 {
-  "schema": "licoup.continuity.evaluation-policy-draft/v1",
-  "policy_revision": "draft-1",
-  "status": "proposed-engineering-defaults-not-measured",
+  "schema": "licoup.continuity.evaluation-policy/v1",
+  "policy_revision": "qualification-v1",
+  "status": "thresholds-not-measurements",
   "evidenceClass": "synthetic",
   "liveQualified": false,
   "statistics": {

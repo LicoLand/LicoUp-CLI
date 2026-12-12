@@ -4,6 +4,8 @@ use anyhow::{Context, Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::params::{RootAccess, state_root};
+
 const ACTIVE_RECEIPT_SCHEMA: &str = "v0.0.1:client-update:active-receipt-1";
 const ACTIVE_RECEIPT_MAX_BYTES: usize = 4 * 1024;
 
@@ -15,12 +17,12 @@ struct ActiveReceipt {
     target_release_track: String,
 }
 
-fn receipt_path(params: &Value) -> PathBuf {
-    super::params::state_root(params).join("active-artifact-receipt.json")
+fn receipt_path(params: &Value, access: RootAccess) -> Result<PathBuf> {
+    Ok(state_root(params, access)?.join("active-artifact-receipt.json"))
 }
 
 pub(super) fn bind_check_result(params: &Value, result: &Value) -> Result<()> {
-    let path = receipt_path(params);
+    let path = receipt_path(params, RootAccess::Prepare)?;
     if result.get("updateAvailable").and_then(Value::as_bool) != Some(true) {
         licoup_foundation::platform::file_security::remove_private_state_marker(&path)
             .context("client update active receipt could not be cleared")?;
@@ -60,8 +62,8 @@ pub(super) fn params_with_bound_track(params: &Value) -> Result<(Value, String)>
         params.get("targetReleaseTrack").is_none() && params.get("target-release-track").is_none(),
         "client update target release track is accepted only during check"
     );
-    let path = receipt_path(params);
-    let raw = licoup_foundation::platform::file_security::read_private_text_bounded(
+    let path = receipt_path(params, RootAccess::ReadOnly)?;
+    let raw = licoup_foundation::platform::file_security::read_existing_private_text_bounded(
         &path,
         ACTIVE_RECEIPT_MAX_BYTES,
     )?

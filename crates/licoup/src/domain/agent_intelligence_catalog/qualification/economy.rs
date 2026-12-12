@@ -308,7 +308,7 @@ mod tests {
                     Some(10),
                 ),
             ],
-            &QualificationPolicy::draft_1(),
+            &QualificationPolicy::v1(),
         );
         assert!(report.unknown_cost);
         assert_eq!(report.candidate_full_cost, Some(5.0));
@@ -351,7 +351,7 @@ mod tests {
                     Some(100),
                 ),
             ],
-            &QualificationPolicy::draft_1(),
+            &QualificationPolicy::v1(),
         );
         assert_eq!(report.extra_serial_latency_p95_ms, Some(90.0));
         assert_eq!(report.cost_per_accepted_outcome_ratio, Some(1.0));
@@ -442,7 +442,7 @@ mod tests {
                     true,
                 ),
             ],
-            &QualificationPolicy::draft_1(),
+            &QualificationPolicy::v1(),
         );
         assert_eq!(report.native_success_difference, Some(1.0));
         assert_eq!(report.paired_success_difference, Some(0.0));

@@ -1,4 +1,4 @@
-//! The core fact port: the narrow slice of M33 this package consumes.
+//! The metering facts and pending obligations used by analytics.
 //!
 //! The minimal metering ledger, its pending obligations and its settlement stay
 //! with the core. This package borrows them through one trait, so three things

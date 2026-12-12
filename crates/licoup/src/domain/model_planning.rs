@@ -204,7 +204,7 @@ pub struct RegistryQualificationStrategy {
 impl Default for RegistryQualificationStrategy {
     fn default() -> Self {
         Self {
-            policy: QualificationPolicy::draft_1(),
+            policy: QualificationPolicy::v1(),
         }
     }
 }

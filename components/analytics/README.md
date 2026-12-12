@@ -1,13 +1,13 @@
 # Analytics and usage sources (`org.licoland.feature.analytics`)
 
-The optional M29 package: statistics sources, the query index, the dashboard
+This optional package supplies statistics sources, a query index, dashboard
 definitions and specialist metrics. It provides the `analytics.v1` capability
 and is not part of the core; a client without it has no index, no panel registry
 and no scraper, because there is nothing to construct.
 
 | Module | What it owns |
 |:---|:---|
-| `facts` | The narrow port over the core's retained metering facts (the M33 slice): record, retract, read, pending. Borrowed, never owned |
+| `facts` | `CoreUsageFacts`: record, retract and read metering facts and list pending obligations without owning the ledger |
 | `policy` | The host's source grants: who is admitted, and who may settle. A producer's reported quality never appears here |
 | `index` | Observation identity, revision supersession, retraction tombstones and cumulative series differencing |
 | `correlation` | One call reported by several sources: settle once, or report `Ambiguous` |
@@ -54,22 +54,7 @@ that was already settled — only a retraction withdraws its own observation.
 cargo test --locked --manifest-path components/analytics/Cargo.toml
 ```
 
-That runs the package's unit tests and the committed-payload test in
-`components/analytics/tests/package_artifact.rs`. The C11 input mapping and its
-A34/A31 integration suite moved to the published `token-usage-detector` crate
-with the detector extraction; this package consumes that owner instead of
-carrying a second copy. Everything here is synthetic; no account, ledger, usage
-file or network is involved.
-
-## Wiring this package needs from its owners
-
-- **M33 / M07**: an adapter implementing `CoreUsageFacts` over the existing
-  usage store, and the host composition that lends it to this package. The port
-  is defined here because this package is its consumer; the ledger stays with
-  its current owner.
-- **Packaging (U10/U11/U12)**: the deployment carrier and manifest for
-  `org.licoland.feature.analytics`. The distribution graph already declares the
-  package, its `requires_package` and its `analytics.v1` capability; no manifest
-  is invented here because the carrier shape belongs to packaging.
-- **Regression catalog**: the exact commands above, registered by the
-  coordinator in the existing catalog.
+This runs the package's unit tests and `tests/package_artifact.rs`. The latter
+checks the packaged contributions against the metric catalog and the input
+mapping from `token-usage-detector`. The fixtures require no account, live
+ledger or network.

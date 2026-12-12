@@ -1,5 +1,5 @@
 {
-  "schema": "licoup.continuity.qualification-identity-delta-draft/v1",
+  "schema": "licoup.continuity.qualification-identity-delta/v1",
   "evidenceClass": "synthetic",
   "liveQualified": false,
   "promptChange": {

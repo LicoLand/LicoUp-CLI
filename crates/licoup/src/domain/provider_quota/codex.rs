@@ -15,6 +15,7 @@ use super::contract::{
 };
 use super::credentials;
 use super::http;
+use licoup_foundation::upstream_endpoints::CODEX_USAGE;
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -22,7 +23,6 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 
-const WHAM_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
 /// CodexBar-documented app-server lane discipline: 8s to establish the stdio
 /// exchange, 3s to read the response.
 const APP_SERVER_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -101,7 +101,7 @@ impl CodexSource {
             .as_ref()
             .and_then(|auth| auth.pointer("/tokens/access_token"))
             .and_then(Value::as_str)
-            && let Ok(payload) = (self.fetch_usage)(WHAM_USAGE_URL, access_token)
+            && let Ok(payload) = (self.fetch_usage)(CODEX_USAGE, access_token)
         {
             return normalize_wham_usage(&payload, identity, &hint, &captured_at);
         }

@@ -1,12 +1,12 @@
 //! Optional analytics and usage sources — `org.licoland.feature.analytics`.
 //!
-//! This is M29: the package that owns statistics sources, the query index, the
-//! dashboard definitions and specialist metrics, and it *consumes* the core's
+//! This package owns statistics sources, the query index, dashboard
+//! definitions and specialist metrics. It consumes the core's
 //! retained metering facts rather than keeping a second economic ledger. Three
 //! separations are structural here, and each is enforced rather than described:
 //!
 //! - **The trusted account is not this package.** [`facts::CoreUsageFacts`] is
-//!   the narrow port over the core slice (M33): the minimal metering facts,
+//!   the port for the core's metering facts,
 //!   their pending obligations and their settlement. This package borrows it,
 //!   records eligible facts through it and never owns it, so uninstalling the
 //!   package cannot delete a budget or a run fact, and a panel cannot become a

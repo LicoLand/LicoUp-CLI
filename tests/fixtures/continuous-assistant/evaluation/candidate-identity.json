@@ -12,6 +12,6 @@
     "toolContractDigest": "tools:digest-evaluation-a",
     "adapterRuntimeDigest": "adapter:digest-evaluation-a",
     "datasetVersion": "dataset:family-evaluation-a",
-    "policyRevision": "draft-1"
+    "policyRevision": "qualification-v1"
   }
 }

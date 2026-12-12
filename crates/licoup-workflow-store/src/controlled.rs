@@ -1,4 +1,4 @@
-//! Durable implementation of the T07.4a controlled-store port.
+//! Durable storage for controlled admissions and their fences.
 
 use anyhow::{Result, ensure};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};

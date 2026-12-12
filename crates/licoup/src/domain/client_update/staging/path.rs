@@ -6,10 +6,10 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
-use crate::domain::client_update::params::staging_root;
+use crate::domain::client_update::params::{RootAccess, staging_root};
 
 pub(super) fn prepare_staging_root(params: &Value) -> Result<PathBuf> {
-    let requested = staging_root(params)?;
+    let requested = staging_root(params, RootAccess::Prepare)?;
     let requested = if requested.is_absolute() {
         requested
     } else {

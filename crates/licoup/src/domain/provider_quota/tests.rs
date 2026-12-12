@@ -149,7 +149,7 @@ fn codex_source_with_payload(
         Some(auth_path),
         None,
         Box::new(move |url, bearer| {
-            assert_eq!(url, "https://chatgpt.com/backend-api/wham/usage");
+            assert_eq!(url, licoup_foundation::upstream_endpoints::CODEX_USAGE);
             assert_eq!(bearer, expected_token);
             Ok(payload.clone())
         }),
@@ -326,7 +326,7 @@ fn provider_quota_kimi_code_source_normalizes_synthetic_payload() {
         Some(credentials_path),
         Some(device_id_path),
         Box::new(move |url, headers| {
-            assert_eq!(url, "https://api.kimi.com/coding/v1/usages");
+            assert_eq!(url, licoup_foundation::upstream_endpoints::KIMI_CODE_USAGES);
             let owned: Vec<(String, String)> = headers
                 .iter()
                 .map(|(name, value)| (name.to_string(), value.to_string()))
