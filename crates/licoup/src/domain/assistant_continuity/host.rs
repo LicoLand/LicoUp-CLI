@@ -251,7 +251,7 @@ impl ContinuityHost {
         let cognition: Arc<dyn CognitionInvoker> = production.clone();
         let host = Arc::new(Self {
             store,
-            qualification: Mutex::new(QualificationService::draft_port()),
+            qualification: Mutex::new(QualificationService::default()),
             production,
             cognition: Mutex::new(cognition),
             scripted,
@@ -1725,7 +1725,7 @@ impl ContinuityHost {
     fn reload_qualification(&self) -> Result<(), ContinuityFailure> {
         let rows = list_qualification_evidence(&self.store)?;
         let policy_revision = lock(&self.qualification).policy().policy_revision.clone();
-        let mut service = QualificationService::draft_port();
+        let mut service = QualificationService::default();
         for (_, _, payload, _) in rows {
             let value: Value = serde_json::from_str(&payload).map_err(|_| source_unavailable())?;
             let Some(bundle) = bundle_from_stored(self, &value, &policy_revision) else {

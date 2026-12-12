@@ -33,18 +33,15 @@ running work and its history.
 ## Verification
 
 ```sh
-cargo test --manifest-path components/endpoint-collaboration/Cargo.toml
-cargo test --manifest-path crates/licoup/Cargo.toml --lib -j 2 -- \
+cargo test --locked --manifest-path components/endpoint-collaboration/Cargo.toml
+cargo test --locked -p licoup --lib -- \
   platform::extension_packages::endpoint_collaboration
 ```
 
-## Current state
+## Outbound authority
 
-The package identity, its resolution, the outbound gate and the boundary
-vocabulary are implemented and tested. Device pairing and the paired-device command
-path live in the kernel's `domain::devices` module over LicoArc, and the kernel
-declares the package as an off-by-default cargo edge
-(`endpoint-collaboration`). Moving that implementation behind the package payload
-belongs to the endpoint package milestone's remaining work; until then a default
-build reports the pre-package path as `LegacyInKernel` rather than claiming the
-package owns it.
+Device pairing and paired-device commands run through `domain::devices` over
+LicoArc. The kernel resolves the optional package through its installed
+manifest, not a Cargo dependency. When no package has taken over the command
+path, the process reports `LegacyInKernel`. An installed package's refusal
+does not fall back to that path.

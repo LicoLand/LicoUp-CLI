@@ -7,20 +7,18 @@
 //! sibling vendor tools keep resolving.
 
 use crate::protocol::LaunchIdentity;
-use licoup_foundation::platform::process_supervisor::SupervisedChild;
 use std::ffi::{OsStr, OsString};
-use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Start this Agent's CLI for one turn.
+/// Prepare this Agent's CLI for one turn.
 ///
 /// The identity owns the constructor and the argv this Agent's lane requires;
 /// this free function, rather than a method on the identity, keeps the protocol
 /// leaf free of any process. The prompt never reaches argv: it is written to the
 /// child's standard input by the process half. A resumed conversation passes
 /// only the native session identifier.
-pub(crate) fn spawn(identity: &LaunchIdentity) -> io::Result<SupervisedChild> {
+pub(super) fn command(identity: &LaunchIdentity) -> Command {
     let mut command = Command::new(&identity.executable);
     licoup_agent_targets::platform::user_shell_environment::apply_to_command(&mut command);
     command
@@ -39,7 +37,7 @@ pub(crate) fn spawn(identity: &LaunchIdentity) -> io::Result<SupervisedChild> {
     if let Some(cwd) = identity.cwd.as_ref() {
         command.current_dir(cwd);
     }
-    SupervisedChild::spawn(&mut command)
+    command
 }
 
 /// The `PATH` a launched CLI sees: the executable's own directory first, then

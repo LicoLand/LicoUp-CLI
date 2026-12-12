@@ -1,4 +1,5 @@
 use anyhow::{Result, ensure};
+use licoup_foundation::upstream_endpoints::GITHUB_ORIGIN;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -63,7 +64,9 @@ impl PlannedLocalAssembly {
             "collaboration_local_server_payload_inventory_digest_mismatch"
         );
         ensure!(
-            self.source_url.starts_with("https://github.com/")
+            self.source_url
+                .strip_prefix(GITHUB_ORIGIN)
+                .is_some_and(|path| path.starts_with('/'))
                 && self.source_url.ends_with(".git")
                 && self.server_version == self.server_version.trim()
                 && !self.server_version.is_empty()

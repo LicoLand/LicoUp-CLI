@@ -16,11 +16,11 @@ use super::contract::{
 };
 use super::credentials;
 use super::http;
+use licoup_foundation::upstream_endpoints::KIMI_CODE_USAGES;
 use serde_json::Value;
 use std::path::PathBuf;
 use time::OffsetDateTime;
 
-const USAGES_URL: &str = "https://api.kimi.com/coding/v1/usages";
 /// Device identity headers accompany the bearer token, matching the CLI's
 /// own requests.
 const PLATFORM_HEADER: (&str, &str) = ("X-Msh-Platform", "kimi_code_cli");
@@ -111,7 +111,7 @@ impl KimiCodeSource {
             headers.push((name, value.as_str()));
         }
 
-        let payload = (self.fetch_usages)(USAGES_URL, &headers)?;
+        let payload = (self.fetch_usages)(KIMI_CODE_USAGES, &headers)?;
         let account_label = credentials::jwt_string_claim(&token, "sub");
         let epoch = expires_at.map(|epoch| epoch.to_string());
         normalize_usages(&payload, &captured_at, account_label, epoch.as_deref())

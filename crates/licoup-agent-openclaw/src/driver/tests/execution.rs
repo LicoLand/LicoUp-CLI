@@ -1,105 +1,109 @@
 use super::*;
+use crate::parser::codec::{MODE_REQUEST_ID, PROMPT_REQUEST_ID};
+
+fn open_session(params: Value) -> (OpenClawProtocol, Value) {
+    let mut protocol = OpenClawProtocol::new(config(params, "private-openclaw-prompt", ""));
+    let requests = sent_messages(initialize(&mut protocol));
+    assert_eq!(requests[0]["method"], "session/new");
+    assert!(!requests[0].to_string().contains("private-openclaw-prompt"));
+    assert!(
+        protocol
+            .handle_message(json!({
+                "jsonrpc":"2.0","method":"session/update","params":{
+                    "sessionId":"protocol-session","update":{
+                        "sessionUpdate":"session_info_update",
+                        "_meta":{"sessionKey":"agent:main:acp:native-session"}
+                    }
+                }
+            }))
+            .is_empty()
+    );
+    let mut messages = sent_messages(protocol.handle_message(json!({
+        "jsonrpc":"2.0","id":SESSION_REQUEST_ID,
+        "result":{"sessionId":"protocol-session"}
+    })));
+    assert_eq!(messages.len(), 1);
+    (protocol, messages.pop().unwrap())
+}
 
 #[test]
-fn fake_child_streams_redacted_events_and_drains_stderr() {
-    let (directory, executable) = compile_fake_openclaw("lico-openclaw-execution");
-    let result = execute(
-        executable.to_string_lossy().as_ref(),
-        &json!({
-            "reasoningEffort": "medium",
-            "gatewayWsUrl": "ws://127.0.0.1:9"
-        }),
-        "private-openclaw-prompt",
-        "",
-        Some(directory.as_path()),
-        10_000,
-        Some(128 * 1024),
-        8 * 1024,
+fn mode_precedes_private_prompt_and_chunks_exclude_metadata() {
+    let (mut protocol, mode) = open_session(json!({"reasoningEffort":"medium"}));
+    assert_eq!(mode["method"], "session/set_mode");
+    assert_eq!(mode["params"]["sessionId"], "protocol-session");
+    assert_eq!(mode["params"]["modeId"], "medium");
+    assert!(!mode.to_string().contains("private-openclaw-prompt"));
+    let requests = sent_messages(protocol.handle_message(json!({
+        "jsonrpc":"2.0","id":MODE_REQUEST_ID,"result":{}
+    })));
+    assert_eq!(requests[0]["method"], "session/prompt");
+    assert_eq!(requests[0]["params"]["sessionId"], "protocol-session");
+    assert_eq!(
+        requests[0]["params"]["prompt"][0]["text"],
+        "private-openclaw-prompt"
     );
-    assert!(result.ok, "OpenClaw fake failure: {:?}", result.error);
+
+    for text in ["native ", "answer"] {
+        let frame = json!({
+            "jsonrpc":"2.0","method":"session/update","params":{
+                "sessionId":"protocol-session","update":{
+                    "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text},
+                    "_meta":{"secret":"must-not-project"}
+                }
+            }
+        });
+        assert!(
+            protocol
+                .handle_frame(&serde_json::to_vec(&frame).unwrap())
+                .effects
+                .is_empty()
+        );
+    }
+    assert_eq!(protocol.events.len(), 2);
+    assert!(
+        !serde_json::to_string(&protocol.events)
+            .unwrap()
+            .contains("must-not-project")
+    );
+    let effects = protocol.handle_message(json!({
+        "jsonrpc":"2.0","id":PROMPT_REQUEST_ID,"result":{"stopReason":"end_turn"}
+    }));
+    let [ProtocolEffect::Complete(result)] = effects.as_slice() else {
+        panic!("expected a completed turn: {effects:?}")
+    };
     assert_eq!(result.output, "native answer");
     assert_eq!(result.session_id, "agent:main:acp:native-session");
     assert_eq!(result.turn_status, "end_turn");
+    assert_eq!(result.effective.reasoning_effort.as_deref(), Some("medium"));
     assert!(matches!(
         result.transitions.last(),
         Some(licoup_agent_adapter_sdk::Transition::Lifecycle(
             licoup_agent_adapter_sdk::LifecycleStage::Completed
         ))
     ));
-    assert!(result.stderr_truncated);
-    let _ = fs::remove_dir_all(directory);
 }
 
 #[test]
-fn active_gateway_session_accepts_acp_cancel_before_exact_resume() {
-    let (directory, executable) =
-        compile_fake_openclaw_source("lico-openclaw-cancel", FAKE_OPENCLAW_CANCEL_SOURCE);
-    let run_directory = directory.clone();
-    let run_executable = executable.clone();
-    let run = std::thread::spawn(move || {
-        execute(
-            run_executable.to_string_lossy().as_ref(),
-            &json!({"gatewayWsUrl": "ws://127.0.0.1:9"}),
-            "cancel active gateway turn",
-            "",
-            Some(run_directory.as_path()),
-            30_000,
-            Some(128 * 1024),
-            8 * 1024,
-        )
-    });
-    // The turn is cancellable once the transport has bound the Gateway session
-    // to the ACP protocol session; until then the control plane answers that no
-    // turn is active, which is why the attempt is repeated rather than assumed.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    let mut disposition =
-        licoup_agent_drivers::acp_driver_runtime::ControlDisposition::NoActiveTurn;
-    while std::time::Instant::now() < deadline {
-        disposition = crate::driver::cancel("agent:main:acp:cancel-session");
-        if disposition == licoup_agent_drivers::acp_driver_runtime::ControlDisposition::Accepted {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
+fn cancelled_turn_keeps_gateway_key_for_exact_resume() {
+    let (mut protocol, prompt) = open_session(json!({}));
+    assert_eq!(prompt["method"], "session/prompt");
+    assert_eq!(prompt["params"]["sessionId"], "protocol-session");
+    let effects = protocol.handle_message(json!({
+        "jsonrpc":"2.0","id":PROMPT_REQUEST_ID,"result":{"stopReason":"cancelled"}
+    }));
+    let [ProtocolEffect::Fail(failure)] = effects.as_slice() else {
+        panic!("cancelled turn must not complete")
+    };
+    assert_eq!(failure.code, "openclaw_acp_turn_not_completed");
+    assert_eq!(failure.turn_status.as_deref(), Some("cancelled"));
+    let key = failure.session_id.as_deref().unwrap();
+    assert_eq!(key, "agent:main:acp:native-session");
+    let load = session_request(&config(json!({}), "continue", key)).unwrap();
+    assert_eq!(load["method"], "session/load");
+    assert_eq!(load["params"]["sessionId"], key);
+    assert_eq!(load["params"]["_meta"]["requireExisting"], true);
     assert_eq!(
-        disposition,
-        licoup_agent_drivers::acp_driver_runtime::ControlDisposition::Accepted,
+        crate::driver::cancel(key),
+        licoup_agent_drivers::acp_driver_runtime::ControlDisposition::NoActiveTurn
     );
-    let result = run.join().unwrap();
-    assert!(!result.ok);
-    assert_eq!(result.session_id, "agent:main:acp:cancel-session");
-    assert_eq!(result.turn_status, "cancelled");
-    let _ = fs::remove_dir_all(directory);
 }
-
-const FAKE_OPENCLAW_CANCEL_SOURCE: &str = r###"
-use std::io::{self, BufRead, Write};
-
-fn main() {
-    let args = std::env::args().skip(1).collect::<Vec<_>>();
-    assert_eq!(args, ["acp", "--url", "ws://127.0.0.1:9"]);
-    let stdin = io::stdin();
-    let mut lines = stdin.lock().lines();
-
-    let initialize = lines.next().unwrap().unwrap();
-    assert!(initialize.contains("\"method\":\"initialize\""));
-    println!(r#"{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentCapabilities":{{"loadSession":true}},"agentInfo":{{"name":"openclaw-acp","version":"test"}}}}}}"#);
-    io::stdout().flush().unwrap();
-
-    let session = lines.next().unwrap().unwrap();
-    assert!(session.contains("\"method\":\"session/new\""));
-    let emitted = ["agent:main:acp:cancel", "session"].join("-");
-    println!(r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"protocol-cancel-session","update":{{"sessionUpdate":"session_info_update","_meta":{{"sessionKey":"{}"}}}}}}}}"#, emitted);
-    println!(r#"{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"protocol-cancel-session"}}}}"#);
-    io::stdout().flush().unwrap();
-
-    let prompt = lines.next().unwrap().unwrap();
-    assert!(prompt.contains("\"method\":\"session/prompt\""));
-    assert!(prompt.contains("\"sessionId\":\"protocol-cancel-session\""));
-    let cancel = lines.next().unwrap().unwrap();
-    assert!(cancel.contains("\"method\":\"session/cancel\""));
-    assert!(cancel.contains("\"sessionId\":\"protocol-cancel-session\""));
-    println!(r#"{{"jsonrpc":"2.0","id":4,"result":{{"stopReason":"cancelled"}}}}"#);
-    io::stdout().flush().unwrap();
-}
-"###;

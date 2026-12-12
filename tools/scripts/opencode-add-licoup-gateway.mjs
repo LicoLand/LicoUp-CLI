@@ -5,7 +5,7 @@
  *
  * Usage:
  *   npm run client:opencode:add-gateway
- *   node tools/scripts/opencode-add-licoup-gateway.mjs [--port 15722] [--config-root <abs>]
+ *   node tools/scripts/opencode-add-licoup-gateway.mjs [--port <port>] [--config-root <abs>]
  *   node tools/scripts/opencode-add-licoup-gateway.mjs --self-test
  */
 import { spawnSync } from "node:child_process";
@@ -21,12 +21,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_GATEWAY_ORIGIN, DEFAULT_GATEWAY_PORT } from "./lib/gateway-runtime-defaults.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const SIDECAR_NAME = "opencode.licoup-gateway.json";
 
 function parseArgs(argv) {
-  const out = { port: "15722", configRoot: "", selfTest: false, help: false };
+  const out = { port: DEFAULT_GATEWAY_PORT, configRoot: "", selfTest: false, help: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--self-test") out.selfTest = true;
@@ -110,7 +111,7 @@ function cliSupportsOpenCodeGateway(cli) {
       "opencode",
       "/synthetic/opencode-config-root",
       "--port",
-      "15722",
+      DEFAULT_GATEWAY_PORT,
     ],
     { encoding: "utf8", maxBuffer: 1024 * 1024 },
   );
@@ -202,7 +203,7 @@ function printUsage() {
 
 Usage:
   npm run client:opencode:add-gateway
-  node tools/scripts/opencode-add-licoup-gateway.mjs [--port 15722] [--config-root <abs>]
+  node tools/scripts/opencode-add-licoup-gateway.mjs [--port <port>] [--config-root <abs>]
   node tools/scripts/opencode-add-licoup-gateway.mjs --self-test
 
 After apply, point OpenCode at the sidecar so it merges with your existing config:
@@ -259,7 +260,7 @@ function main() {
   process.stdout.write("Enable it by merging via OPENCODE_CONFIG (session):\n");
   process.stdout.write(`  export OPENCODE_CONFIG=${JSON.stringify(destination)}\n\n`);
   process.stdout.write("Then start OpenCode and pick provider licoup-gateway / a listed model.\n");
-  process.stdout.write("Ensure LicoUp LLM Gateway is running first (default http://127.0.0.1:15722).\n");
+  process.stdout.write(`Ensure LicoUp LLM Gateway is running first (default ${DEFAULT_GATEWAY_ORIGIN}).\n`);
 }
 
 try {

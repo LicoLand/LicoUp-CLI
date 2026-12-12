@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-const ACP_CHECK_ARGS: [&str; 2] = ["acp", "--check"];
-const ACP_VERSION_ARGS: [&str; 2] = ["acp", "--version"];
+pub(super) const ACP_CHECK_ARGS: [&str; 2] = ["acp", "--check"];
+pub(super) const ACP_VERSION_ARGS: [&str; 2] = ["acp", "--version"];
 
 pub fn probe(executable: &str, timeout_ms: u64, max_output: usize) -> CapabilityProbe {
     let check = run_probe_command(executable, &ACP_CHECK_ARGS, timeout_ms, max_output);
@@ -19,10 +19,13 @@ pub fn probe(executable: &str, timeout_ms: u64, max_output: usize) -> Capability
             ..CapabilityProbe::default()
         };
     };
-    let supported = String::from_utf8_lossy(&check).contains("ACP check OK");
-    let version = run_probe_command(executable, &ACP_VERSION_ARGS, timeout_ms, max_output)
-        .ok()
-        .and_then(|bytes| first_nonempty_line(&bytes));
+    let version = run_probe_command(executable, &ACP_VERSION_ARGS, timeout_ms, max_output).ok();
+    capabilities_from_output(&check, version.as_deref())
+}
+
+pub(super) fn capabilities_from_output(check: &[u8], version: Option<&[u8]>) -> CapabilityProbe {
+    let supported = String::from_utf8_lossy(check).contains("ACP check OK");
+    let version = version.and_then(first_nonempty_line);
     CapabilityProbe {
         available: true,
         supported,

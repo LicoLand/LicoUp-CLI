@@ -2560,7 +2560,7 @@ fn ca_s043_and_ca_f06_observer_detach_does_not_cancel() {
 #[test]
 fn ca_s044_all_abstain_is_unqualified() {
     let identity = identity_from_fixture();
-    let policy = QualificationService::draft_port().policy().clone();
+    let policy = QualificationService::default().policy().clone();
     let recipe = qualification_fixture("all-abstain-heldout.json");
     let observations = generate_synthetic(
         &SyntheticRecipe {
@@ -2600,7 +2600,7 @@ fn ca_s044_all_abstain_is_unqualified() {
 #[test]
 fn ca_s045_zero_sample_is_unknown() {
     let identity = identity_from_fixture();
-    let policy = QualificationService::draft_port().policy().clone();
+    let policy = QualificationService::default().policy().clone();
     let recipe = qualification_fixture("zero-sample-query.json");
     let observations = generate_synthetic(
         &SyntheticRecipe {
@@ -2638,7 +2638,7 @@ fn ca_s045_zero_sample_is_unknown() {
 #[test]
 fn ca_s046_prompt_change_stales_qualification() {
     let identity = identity_from_fixture();
-    let mut service = QualificationService::draft_port();
+    let mut service = QualificationService::default();
     let recipe = qualification_fixture("passing-heldout-recipe.json");
     let observations = generate_synthetic(
         &SyntheticRecipe {
@@ -2684,7 +2684,7 @@ fn ca_s046_prompt_change_stales_qualification() {
 
 #[test]
 fn ca_s047_unknown_cost_is_not_zero() {
-    let policy = QualificationService::draft_port().policy().clone();
+    let policy = QualificationService::default().policy().clone();
     let unknown = qualification_fixture("economic-comparison.json")["unknownPriceCase"].clone();
     let model_id = unknown["modelId"].as_str().unwrap();
     let held = model_token_price(model_id).is_none()

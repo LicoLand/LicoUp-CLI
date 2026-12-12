@@ -1,5 +1,5 @@
 {
-  "schema": "licoup.continuity.qualification-family-split-draft/v1",
+  "schema": "licoup.continuity.qualification-family-split/v1",
   "evidenceClass": "synthetic",
   "liveQualified": false,
   "developmentPrefix": "family:dev",

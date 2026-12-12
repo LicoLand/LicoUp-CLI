@@ -1,254 +1,172 @@
-use crate::app_server::driver::{
-    active_control::{ControlDisposition, interrupt, steer},
-    execute,
-};
+use super::support::{config, failed_effect, initialize, open_thread, start_turn};
+use crate::parser::{CodexEffect, CodexParser, interrupt_request, steer_request};
 use serde_json::json;
-use std::fs as test_fs;
-use std::path::Path;
-use std::process::Command as TestCommand;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
-fn fake_child_proves_spawn_stdin_concurrent_drain_and_completion() {
-    use licoup_foundation::platform::raw_execution::{
-        RawExecutionDirection, RawExecutionObserver, RawExecutionScope,
+fn control_responses_preserve_the_active_turn_until_interrupted() {
+    let mut parser = CodexParser::new(config(json!({}), "hello", ""));
+    initialize(&mut parser);
+    open_thread(&mut parser);
+    start_turn(&mut parser);
+
+    let (thread, turn) = parser.active_turn_binding().unwrap();
+    let (steer_id, steer) = steer_request(thread, turn, "guidance");
+    assert!(steer_id.starts_with("lico-steer-"));
+    assert_eq!(steer["id"], steer_id);
+    assert_eq!(steer["method"], "turn/steer");
+    assert_eq!(
+        steer["params"],
+        json!({
+            "threadId":"thread-1", "expectedTurnId":"turn-1",
+            "input":[{"type":"text","text":"guidance"}]
+        })
+    );
+    let effects = parser
+        .parse_line(br#"{"id":"lico-steer-1","result":{}}"#)
+        .unwrap();
+    assert!(
+        matches!(effects.as_slice(), [CodexEffect::SteerResponse { request_id, accepted: true }] if request_id == "lico-steer-1")
+    );
+
+    let (thread, turn) = parser.active_turn_binding().unwrap();
+    let (interrupt_id, interrupt) = interrupt_request(thread, turn);
+    assert!(interrupt_id.starts_with("lico-interrupt-"));
+    assert_eq!(interrupt["id"], interrupt_id);
+    assert_eq!(interrupt["method"], "turn/interrupt");
+    assert_eq!(
+        interrupt["params"],
+        json!({"threadId":"thread-1", "turnId":"turn-1"})
+    );
+    let effects = parser
+        .parse_line(br#"{"id":"lico-interrupt-2","result":{}}"#)
+        .unwrap();
+    assert!(
+        matches!(effects.as_slice(), [CodexEffect::SteerResponse { request_id, accepted: true }] if request_id == "lico-interrupt-2")
+    );
+    let failure = failed_effect(parser.handle_message(json!({
+        "method":"turn/completed", "params":{"threadId":"thread-1", "turn":{"id":"turn-1", "status":"interrupted", "items":[]}}
+    })));
+    assert_eq!(failure.code, "codex_turn_cancelled");
+    assert_eq!(failure.session_id.as_deref(), Some("thread-1"));
+    assert_eq!(failure.turn_id.as_deref(), Some("turn-1"));
+    assert_eq!(failure.turn_status.as_deref(), Some("cancelled"));
+    assert!(parser.active_turn_binding().is_none());
+}
+
+#[test]
+fn control_errors_do_not_acknowledge_delivery() {
+    let mut parser = CodexParser::new(config(json!({}), "hello", ""));
+    for line in [
+        r#"{"id":"lico-steer-1","error":{"code":-1}}"#,
+        r#"{"id":"lico-interrupt-2"}"#,
+    ] {
+        let effects = parser.parse_line(line.as_bytes()).unwrap();
+        assert!(matches!(
+            effects.as_slice(),
+            [CodexEffect::SteerResponse {
+                accepted: false,
+                ..
+            }]
+        ));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn supervised_pipe_preserves_framed_writes_and_raw_capture() {
+    use super::support::sent_messages;
+    use crate::app_server::driver::io::{
+        TransportEvent, drain_stderr, read_protocol_messages, write_message,
     };
-    use std::sync::{Arc, Mutex};
+    use licoup_foundation::platform::process_supervisor::{
+        BoundedStdinWriter, SupervisedChild, finish_protocol_transport,
+    };
+    use licoup_foundation::platform::raw_execution::{
+        RawExecutionBinding, RawExecutionDirection, RawExecutionObserver, RawExecutionReader,
+        RawExecutionScope,
+    };
+    use std::io::BufReader;
+    use std::os::unix::fs::DirBuilderExt;
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::thread;
 
-    // One fixture, shared with the host's own end-to-end Codex suites.
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("licoup")
-        .join("tests")
-        .join("fixtures")
-        .join("fake_codex_app_server.rs");
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
-    let temp_dir = std::env::temp_dir().join(format!("lico-codex-fake-{suffix}"));
-    test_fs::create_dir_all(&temp_dir).unwrap();
-    let executable = temp_dir.join(format!("fake-codex{}", std::env::consts::EXE_SUFFIX));
-    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let compile = TestCommand::new(rustc)
-        .arg("--edition=2024")
-        .arg(&fixture)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("fake Codex fixture should compile with the active Rust toolchain");
-    assert!(compile.success());
-
+    let directory = std::env::temp_dir().join(format!("lico-pipe-{}", uuid::Uuid::new_v4()));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&directory)
+        .unwrap();
+    let mut command = Command::new("/usr/bin/tee");
+    command
+        .arg("/dev/stderr")
+        .env_clear()
+        .env("LICOUP_HOME", &directory)
+        .current_dir(&directory)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = SupervisedChild::spawn(&mut command).unwrap();
+    let mut stdin = BoundedStdinWriter::new(child.stdin().unwrap());
     let records = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&records);
-    let _scope = RawExecutionScope::enter(Some(RawExecutionObserver::new(
-        move |source, direction, text| {
-            sink.lock()
-                .unwrap()
-                .push((source.to_owned(), direction, text.to_owned()));
-            Ok(())
-        },
-    )));
-
-    let result = execute(
-        &executable.to_string_lossy(),
-        &json!({"model": "gpt-5.6-luna", "reasoningEffort": "high"}),
-        "fake-child-private-prompt",
-        "",
-        Some(&temp_dir),
-        10_000,
-        Some(1024 * 1024),
-        1024,
-        None,
-    );
-
-    assert!(result.ok, "fake child protocol failed: {:?}", result.error);
-    assert_eq!(result.output, "fake child final answer");
-    assert_eq!(result.session_id, "fake-thread");
-    assert_eq!(result.thread_id, "fake-thread");
-    assert_eq!(result.turn_id, "fake-turn");
-    assert_eq!(result.turn_status, "completed");
-    assert!(matches!(
-        result.transitions.last(),
-        Some(licoup_agent_adapter_sdk::Transition::Lifecycle(
-            licoup_agent_adapter_sdk::LifecycleStage::Completed
-        ))
-    ));
-    assert_eq!(result.effective.model.as_deref(), Some("gpt-5.6-luna"));
-    assert_eq!(result.effective.reasoning_effort.as_deref(), Some("high"));
-    assert!(result.stderr_truncated);
-    let records = records.lock().unwrap();
-    assert!(
-        records
-            .iter()
-            .any(|(source, direction, text)| source == "codex-app-server"
-                && *direction == RawExecutionDirection::Sent
-                && text.contains("fake-child-private-prompt")
-                && text.ends_with('\n'))
-    );
-    let received: String = records
-        .iter()
-        .filter(|(_, direction, _)| *direction == RawExecutionDirection::Received)
-        .map(|(_, _, text)| text.as_str())
-        .collect();
-    assert!(received.contains("fake-thread") && received.ends_with('\n'));
-    assert!(
-        records
-            .iter()
-            .filter(|(_, direction, _)| *direction == RawExecutionDirection::Stderr)
-            .map(|(_, _, text)| text.len())
-            .sum::<usize>()
-            > 1024
-    );
-
-    let _ = test_fs::remove_dir_all(temp_dir);
-}
-
-#[test]
-fn fake_child_acknowledges_native_guidance_during_the_active_turn() {
-    // One fixture, shared with the host's own end-to-end Codex suites.
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("licoup")
-        .join("tests")
-        .join("fixtures")
-        .join("fake_codex_app_server.rs");
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temp_dir = std::env::temp_dir().join(format!("lico-codex-steer-{suffix}"));
-    test_fs::create_dir_all(&temp_dir).unwrap();
-    let executable = temp_dir.join(format!("fake-codex{}", std::env::consts::EXE_SUFFIX));
-    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let compile = TestCommand::new(rustc)
-        .arg("--edition=2024")
-        .arg(&fixture)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("fake Codex fixture should compile with the active Rust toolchain");
-    assert!(compile.success());
-    let mut steer_marker = executable.clone();
-    steer_marker.set_extension("steer-mode");
-    test_fs::write(&steer_marker, b"").unwrap();
-
-    let executable_text = executable.to_string_lossy().to_string();
-    let cwd = temp_dir.clone();
-    let run = std::thread::spawn(move || {
-        execute(
-            &executable_text,
-            &json!({"model": "fake-steer"}),
-            "fake-codex-steer-prompt",
-            "",
-            Some(&cwd),
-            10_000,
-            Some(1024 * 1024),
-            1024,
-            None,
-        )
+    let observer = RawExecutionObserver::new(move |source, direction, text| {
+        sink.lock()
+            .unwrap()
+            .push((source.to_owned(), direction, text.to_owned()));
+        Ok(())
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    let disposition = loop {
-        let disposition = steer(
-            "fake-steer-thread",
-            "fake-steer-turn",
-            "fake-codex-steer-guidance",
-        );
-        if disposition == ControlDisposition::Accepted || std::time::Instant::now() >= deadline {
-            break disposition;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    };
-    assert_eq!(disposition, ControlDisposition::Accepted);
-    let result = run.join().unwrap();
-    assert!(result.ok, "fake child protocol failed: {:?}", result.error);
-    assert_eq!(result.output, "fake child guided answer");
-    assert_eq!(result.session_id, "fake-steer-thread");
-    assert_eq!(result.turn_id, "fake-steer-turn");
-
-    let _ = test_fs::remove_dir_all(temp_dir);
-}
-
-#[test]
-fn fake_child_keeps_the_turn_active_after_steer_so_interrupt_is_observable() {
-    // One fixture, shared with the host's own end-to-end Codex suites.
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("licoup")
-        .join("tests")
-        .join("fixtures")
-        .join("fake_codex_app_server.rs");
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temp_dir = std::env::temp_dir().join(format!("lico-codex-cancel-{suffix}"));
-    test_fs::create_dir_all(&temp_dir).unwrap();
-    let executable = temp_dir.join(format!("fake-codex{}", std::env::consts::EXE_SUFFIX));
-    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let compile = TestCommand::new(rustc)
-        .arg("--edition=2024")
-        .arg(&fixture)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("fake Codex fixture should compile with the active Rust toolchain");
-    assert!(compile.success());
-    let mut steer_marker = executable.clone();
-    steer_marker.set_extension("steer-mode");
-    test_fs::write(&steer_marker, b"").unwrap();
-    let mut cancel_marker = executable.clone();
-    cancel_marker.set_extension("cancel-mode");
-    test_fs::write(&cancel_marker, b"").unwrap();
-    let mut interrupt_path = executable.clone();
-    interrupt_path.set_extension("interrupt.json");
-    let _ = test_fs::remove_file(&interrupt_path);
-
-    let executable_text = executable.to_string_lossy().to_string();
-    let cwd = temp_dir.clone();
-    let run = std::thread::spawn(move || {
-        execute(
-            &executable_text,
-            &json!({"model": "fake-cancel"}),
-            "fake-codex-steer-prompt",
-            "",
-            Some(&cwd),
-            10_000,
-            Some(1024 * 1024),
-            1024,
-            None,
-        )
+    let _scope = RawExecutionScope::enter(Some(observer.clone()));
+    let binding = RawExecutionBinding::default();
+    let _bound = binding.bind_current();
+    let reader = RawExecutionReader::new(
+        child.stdout().unwrap(),
+        binding,
+        "codex-app-server",
+        RawExecutionDirection::Received,
+    );
+    let (sender, receiver) = mpsc::channel();
+    let stdout =
+        thread::spawn(move || read_protocol_messages(BufReader::new(reader), None, sender));
+    let stderr = child.stderr().unwrap();
+    let truncated = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&truncated);
+    let stderr = thread::spawn(move || {
+        let _scope = RawExecutionScope::enter(Some(observer));
+        drain_stderr(stderr, 1024, &flag)
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    let steered = loop {
-        let disposition = steer(
-            "fake-cancel-thread",
-            "fake-cancel-turn",
-            "fake-codex-steer-guidance",
-        );
-        if disposition == ControlDisposition::Accepted || std::time::Instant::now() >= deadline {
-            break disposition;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+
+    let prompt = "private input".repeat(1024);
+    let mut parser = CodexParser::new(config(json!({"model":"explicit-model"}), &prompt, ""));
+    initialize(&mut parser);
+    let messages = sent_messages(open_thread(&mut parser));
+    assert_eq!(messages[0]["method"], "turn/start");
+    write_message(&mut stdin, &messages[0]).unwrap();
+    finish_protocol_transport(&mut child, &mut stdin, stdout, stderr).unwrap();
+    std::fs::remove_dir(directory).unwrap();
+    assert!(truncated.load(Ordering::Relaxed));
+    let TransportEvent::Line(line) = receiver.try_recv().unwrap() else {
+        panic!("missing framed write");
     };
-    assert_eq!(steered, ControlDisposition::Accepted);
     assert_eq!(
-        interrupt("fake-cancel-thread"),
-        ControlDisposition::Accepted,
-        "live Codex interrupt must be Accepted after steer keeps the turn active"
+        serde_json::from_slice::<serde_json::Value>(&line).unwrap(),
+        messages[0]
     );
-    let result = run.join().unwrap();
-    assert_eq!(result.session_id, "fake-cancel-thread");
-    assert_eq!(result.turn_id, "fake-cancel-turn");
-    assert_eq!(result.turn_status, "cancelled");
-    let interrupt = serde_json::from_str::<serde_json::Value>(
-        &test_fs::read_to_string(&interrupt_path).expect("native interrupt receipt"),
-    )
-    .unwrap();
-    assert_eq!(interrupt["method"], "turn/interrupt");
-    assert_eq!(interrupt["threadId"], "fake-cancel-thread");
-    assert_eq!(interrupt["turnId"], "fake-cancel-turn");
-
-    let _ = test_fs::remove_dir_all(temp_dir);
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(TransportEvent::StdoutClosed)
+    ));
+    let records = records.lock().unwrap();
+    let captured = |direction| {
+        records
+            .iter()
+            .filter(|(source, kind, _)| source == "codex-app-server" && *kind == direction)
+            .map(|(_, _, text)| text.as_str())
+            .collect::<String>()
+    };
+    let sent = captured(RawExecutionDirection::Sent);
+    assert!(sent.contains(&prompt));
+    assert!(sent.ends_with('\n'));
+    assert_eq!(captured(RawExecutionDirection::Stderr), sent);
+    assert_eq!(captured(RawExecutionDirection::Received), sent);
 }

@@ -1,15 +1,14 @@
 # Semantic Conversation Contract
 
-[Documentation](../README.md) · [Canonical schema](../../packages/contracts/client/semantic-conversation.schema.json)
+[Documentation](../README.md) · [Contract fixtures](../../tests/fixtures/semantic-conversation/)
 
 Canonical read-only model for native agent history in LicoUp.
 
 ## Authority
 
-- Schema: `packages/contracts/client/semantic-conversation.schema.json`
-- Fixtures: `packages/contracts/client/fixtures/semantic-conversation/`
+- Schema version and model: `crates/licoup/src/domain/conversation_semantic/model.rs`
+- Fixtures: `tests/fixtures/semantic-conversation/`
 - Native assembler/validator: `crates/licoup/src/domain/conversation_semantic.rs`
-- Desktop models: `apps/desktop/lib/src/contracts/agent_conversation_models.dart`
 
 Native source histories remain read-only. This contract does **not** introduce a parallel client-owned conversation store and must not write back into provider history databases.
 

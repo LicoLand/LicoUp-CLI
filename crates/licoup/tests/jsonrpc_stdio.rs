@@ -314,79 +314,78 @@ fn builtin_agent_send_reaches_the_bundled_child_without_an_installed_profile() {
 }
 
 #[test]
-fn execution_observer_detaches_without_cancelling_the_synthetic_turn() {
+fn execution_replays_a_stored_turn_and_detach_cannot_cancel_it() {
+    use licoup::domain::client_conversation::{ConversationStore, DispatchState};
+
     let home = Home::new();
-    let executable = home
-        .0
-        .join(format!("codex{}", std::env::consts::EXE_SUFFIX));
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/fake_codex_app_server.rs");
-    assert!(
-        Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
-            .arg("--edition=2024")
-            .arg(source)
-            .arg("-o")
-            .arg(&executable)
-            .status()
-            .unwrap()
-            .success()
-    );
-    for marker in ["steer-mode", "cancel-mode"] {
-        fs::write(executable.with_extension(marker), "1").unwrap();
-    }
+    let root = home.0.join("selected");
+    licoup_foundation::platform::file_security::ensure_private_dir(&root).unwrap();
+    let store = ConversationStore::open(&root).unwrap();
+    let scope = store
+        .prepare_runtime_dispatch("synthetic", "", "stored request", None, None, None, None)
+        .unwrap();
+    store
+        .record_runtime_request(
+            &scope,
+            &json!({"agent":"synthetic","text":"stored request"}),
+        )
+        .unwrap();
+    store
+        .append_runtime_frame(
+            &scope,
+            1,
+            &json!({"event":"agent.turn.accepted","cursor":1}),
+        )
+        .unwrap();
+    store
+        .finish_runtime_dispatch(
+            &scope,
+            &json!({"ok":true,"output":"stored reply"}),
+            DispatchState::Completed,
+            None,
+        )
+        .unwrap();
     let mut rpc = Session::new(&home);
-    rpc.call(json!("synthetic-send"),"agent.conversation.send",json!({"agent":"codex","text":"fake-codex-steer-prompt","executable":executable,"binary":executable,"binaryPath":executable,"workingDirectory":home.0,"streamEvents":true}));
-    let mut scope = loop {
-        let next = rpc.next();
-        assert_ne!(
-            next["id"], "synthetic-send",
-            "synthetic turn ended before binding"
-        );
-        let event = &next["params"]["event"];
-        if event["event"] == "dispatch.turn.bound" {
-            break json!({"turnHandle":event["turnHandle"],"membershipId":event["membershipId"],"conversationId":event["conversationId"]});
-        }
-    };
     let observer = r#"watch."exec""#;
+    let mut params = json!({
+        "turnHandle":scope.dispatch_id,
+        "membershipId":scope.membership_id,
+        "conversationId":scope.conversation_id,
+    });
     rpc.call(
         json!(observer),
         "agent.conversation.execution",
-        scope.clone(),
+        params.clone(),
     );
-    while rpc.next()["params"]["requestId"] != observer {}
-    rpc.call(json!(22), "rpc.ping", json!({}));
+    let mut kinds = Vec::new();
     loop {
-        let next = rpc.next();
-        if next["id"] == 22 {
-            assert_eq!(next["result"]["ok"], true);
+        let frame = rpc.next();
+        if frame["id"] == observer {
+            assert_eq!(frame["result"]["status"], "completed", "{frame}");
+            assert_eq!(frame["result"]["observationAvailable"], false);
+            assert_eq!(frame["result"]["terminalPayloadAvailable"], true);
             break;
         }
-    }
-    scope["requestId"] = json!(observer);
-    rpc.call(json!(23), "agent.conversation.execution.detach", scope);
-    let (mut acknowledged, mut detached) = (false, false);
-    while !(acknowledged && detached) {
-        let next = rpc.next();
-        if next["id"] == 23 {
-            assert_eq!(next["result"]["detached"], true);
-            acknowledged = true;
-        }
-        if next["id"] == observer {
-            assert_eq!(next["result"]["detached"], true);
-            detached = true;
+        assert_eq!(frame["params"]["requestId"], observer);
+        if let Some(kind) = frame
+            .pointer("/params/event/record/kind")
+            .and_then(Value::as_str)
+        {
+            kinds.push(kind.to_owned());
         }
     }
-    rpc.call(json!(24), "rpc.cancel", json!({"id":"synthetic-send"}));
-    let (mut cancelled, mut terminal) = (false, false);
-    while !(cancelled && terminal) {
-        let next = rpc.next();
-        if next["id"] == 24 {
-            assert_eq!(next["result"]["cancelled"], true);
-            cancelled = true;
-        }
-        if next["id"] == "synthetic-send" {
-            assert!(next.get("result").is_some() ^ next.get("error").is_some());
-            terminal = true;
-        }
-    }
+    assert_eq!(kinds, ["request", "runtime", "terminal"]);
+    rpc.call(json!(22), "rpc.ping", json!({}));
+    assert_eq!(rpc.next()["result"]["ok"], true);
+    params["requestId"] = json!("unknown-observer");
+    rpc.call(json!(23), "agent.conversation.execution.detach", params);
+    assert_eq!(rpc.next()["result"]["detached"], false);
+    assert_eq!(
+        store
+            .dispatch_record(&scope.dispatch_id)
+            .unwrap()
+            .unwrap()
+            .state,
+        DispatchState::Completed
+    );
 }

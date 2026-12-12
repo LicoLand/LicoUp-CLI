@@ -1,10 +1,5 @@
 use super::*;
 use licoup_foundation::core::acp;
-#[cfg(unix)]
-use uuid::Uuid;
-
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 
 /// Install this package's own ACP dialect before any reducer is built.
 ///
@@ -64,41 +59,4 @@ pub(super) fn initialize(protocol: &mut SessionProtocol) -> Vec<ProtocolEffect> 
             "agentInfo": {"name": "hermes-agent", "version": "test"}
         }
     }))
-}
-
-#[cfg(unix)]
-pub(super) fn unique_temp_dir(label: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("lico-{label}-{}", Uuid::new_v4()));
-    fs::create_dir_all(&path).unwrap();
-    path
-}
-
-#[cfg(unix)]
-pub(super) struct PortableDataDirGuard {
-    previous: Option<PathBuf>,
-}
-
-#[cfg(unix)]
-impl PortableDataDirGuard {
-    pub(super) fn isolate_under(root: &Path) -> Self {
-        let previous = licoup_foundation::platform::paths::set_portable_data_dir_override(Some(
-            root.join("portable-data"),
-        ));
-        Self { previous }
-    }
-}
-
-#[cfg(unix)]
-impl Drop for PortableDataDirGuard {
-    fn drop(&mut self) {
-        licoup_foundation::platform::paths::set_portable_data_dir_override(self.previous.take());
-    }
-}
-
-#[cfg(unix)]
-pub(super) fn write_executable(path: &Path, body: &str) {
-    fs::write(path, body).unwrap();
-    let mut permissions = fs::metadata(path).unwrap().permissions();
-    permissions.set_mode(0o700);
-    fs::set_permissions(path, permissions).unwrap();
 }

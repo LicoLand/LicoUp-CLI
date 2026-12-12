@@ -90,7 +90,7 @@ suppressed, and each source owns its subscription and disposal independently.
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│ L1  Flutter Command Emitter (apps/desktop/lib/src/)             │
+│ L1  Flutter Command Emitter (client)                            │
 │     User gesture → typed Command (fire-and-forget)              │
 ├─────────────────────────────────────────────────────────────────┤
 │ L2  Protocol Frame Transport (stdio JSON-RPC + codegen)         │
@@ -105,7 +105,7 @@ suppressed, and each source owns its subscription and disposal independently.
 │ L5  Settlement Arbiter (crates/licoup/src/platform/)     │
 │     Turn terminal verdict from protocol signals                 │
 ├─────────────────────────────────────────────────────────────────┤
-│ L6  Flutter State Mirror (apps/desktop/lib/src/)                │
+│ L6  Flutter State Mirror (client)                               │
 │     Apply deltas → hold local state → UI = f(state)            │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -258,7 +258,7 @@ enum ConversationDelta {
 
 ## L1: Flutter Command Emitter
 
-**Location**: `apps/desktop/lib/src/` (event dispatch code)
+**CLI boundary**: [Desktop process contract](../CLI-JSONRPC-CONTRACT.md)
 
 **Responsibility**: Map user gestures to typed conversation commands. Fire-and-forget. No business logic.
 
@@ -323,8 +323,7 @@ the `ConnectionState` delta will inform the UI.
 
 ## L2: Protocol Frame Transport
 
-**Location**: `apps/desktop/lib/src/platform/native_client/` (Dart) ↔
-`crates/licoup/src/bin/licoup/stdio_rpc/` (Rust)
+**Location**: `crates/licoup/src/bin/licoup/stdio_rpc/` (`licoup serve --stdio`)
 
 **Responsibility**: Bidirectional transport of Commands (↑) and StateDelta (↓) over stdio.
 Type safety enforced by **codegen from a shared schema** using **structured enums**.
@@ -572,8 +571,7 @@ Cancel requested
 
 ## L6: Semantic Binding & Flutter Display
 
-**Location**: `apps/desktop/lib/src/presentation/conversation/` and
-`apps/desktop/lib/src/frontend/`
+**CLI boundary**: [Semantic conversation contract](../protocols/semantic-conversation.md)
 
 **Responsibility**: Render `UI = f(semantic projections)` through one immutable
 Conversation Binding. Application owns mutable client state; feature-local producers map

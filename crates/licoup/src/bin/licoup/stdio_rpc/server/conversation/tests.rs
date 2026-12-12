@@ -13,8 +13,6 @@ use licoup_conversation::continuity::{
 };
 use serde_json::{Value, json};
 
-static FAKE_CODEX_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 fn runtime(cache_budget: usize) -> PersistentConversationRuntime {
     PersistentConversationRuntime::with_cache_budget(
         ConversationStore::open_in_memory().unwrap(),
@@ -216,108 +214,6 @@ fn execute_reply_finishes_within(
         .is_ok()
 }
 
-fn compile_fake_codex() -> std::path::PathBuf {
-    use std::process::Command;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    crate::install_test_environment_ports();
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures")
-        .join("fake_codex_app_server.rs");
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temp_dir = std::env::temp_dir().join(format!("lico-ca-c2-fake-codex-{suffix}"));
-    std::fs::create_dir_all(&temp_dir).unwrap();
-    let executable = temp_dir.join(format!("fake-codex{}", std::env::consts::EXE_SUFFIX));
-    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let compile = Command::new(rustc)
-        .arg("--edition=2024")
-        .arg(&fixture)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("fake Codex fixture should compile");
-    assert!(compile.success(), "fake Codex fixture failed to compile");
-    executable
-}
-
-/// Wait until the runtime has persisted the `dispatch.turn.bound` frame for
-/// an admitted native turn. That frame is emitted only once the official
-/// lane's process-local in-flight control channel is registered, so it is
-/// the first observable point at which a live steer can be accepted. The
-/// runtime reports the native `turnId` earlier (as soon as the app-server
-/// acknowledges `turn/start`), so polling `inspect_turn` alone leaves a
-/// window in which a steer is answered `session_unavailable`.
-fn wait_for_bound_native_turn(
-    service: &ConversationService,
-    child_conversation_id: &str,
-    child_membership_id: &str,
-    dispatch_id: &str,
-    expected_turn_id: &str,
-) {
-    const NATIVE_TURN_BIND_WAIT: Duration = Duration::from_secs(20);
-    let deadline = Instant::now() + NATIVE_TURN_BIND_WAIT;
-    while !native_turn_is_bound(
-        service,
-        child_conversation_id,
-        child_membership_id,
-        dispatch_id,
-        expected_turn_id,
-    ) {
-        assert!(
-            Instant::now() < deadline,
-            "waited {NATIVE_TURN_BIND_WAIT:?} for admitted native turn {expected_turn_id} to \
-             bind its live control channel (no dispatch.turn.bound frame persisted for \
-             dispatch {dispatch_id})"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn native_turn_is_bound(
-    service: &ConversationService,
-    child_conversation_id: &str,
-    child_membership_id: &str,
-    dispatch_id: &str,
-    expected_turn_id: &str,
-) -> bool {
-    let Ok(Some(turn_event)) = service
-        .store()
-        .agent_turn_event_for_dispatch(child_conversation_id, dispatch_id)
-    else {
-        return false;
-    };
-    let scope = licoup::domain::client_conversation::ConversationRuntimeScope {
-        dispatch_id: dispatch_id.to_owned(),
-        conversation_id: child_conversation_id.to_owned(),
-        membership_id: child_membership_id.to_owned(),
-        event_id: turn_event.id,
-    };
-    service
-        .store()
-        .runtime_frames_after(&scope, 0, i64::MAX as u64, 512)
-        .map(|frames| {
-            frames.iter().any(|frame| {
-                frame.get("event").and_then(Value::as_str) == Some("dispatch.turn.bound")
-                    && frame.get("turnId").and_then(Value::as_str) == Some(expected_turn_id)
-            })
-        })
-        .unwrap_or(false)
-}
-
-fn with_test_executable(params: &Value, executable: &std::path::Path) -> Value {
-    let mut value = params.clone();
-    if let Some(object) = value.as_object_mut() {
-        let path = json!(executable.to_string_lossy());
-        object.insert("executable".to_owned(), path.clone());
-        object.insert("binary".to_owned(), path);
-    }
-    value
-}
-
 fn visible_text(store: &ConversationStore, conversation_id: &str, event_id: &str) -> String {
     store
         .event(conversation_id, event_id)
@@ -409,59 +305,151 @@ fn create_designated_group(service: &ConversationService, title: &str) -> (Strin
     (conversation_id, owner, agent)
 }
 
-#[allow(clippy::type_complexity)]
-fn bind_fake_codex_parent_runtime(
-    store: ConversationStore,
-    executable: std::path::PathBuf,
-    start_kinds: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-) -> (
-    PersistentConversationRuntime,
-    ConversationService,
-    std::sync::mpsc::Receiver<(String, Value, Result<Value, String>)>,
-) {
-    let runtime = PersistentConversationRuntime::new(store.clone());
-    let (tx, rx) = std::sync::mpsc::channel::<(String, Value, Result<Value, String>)>();
-    let send_runtime = runtime.clone();
-    let send_executable = executable;
-    let start_kinds_for_send = start_kinds;
-    let service = ConversationService::from_store(store).bind_conversation_runtime(
-        PersistentRuntimePorts::new(
-            move |params: &Value| {
-                let kind = params
-                    .get("continuityKind")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                start_kinds_for_send
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner())
-                    .push(kind.clone());
-                let params = with_test_executable(params, &send_executable);
-                if kind == "child-work" {
-                    Ok(json!({
-                        "ok": true,
-                        "accepted": true,
-                        "turnHandle": "turn:child-stub",
-                    }))
-                } else {
-                    send_runtime.start_admitted_background(&params, None)
-                }
-            },
-            |_conversation_id: &str| json!([]),
-            |_params: &Value| Ok(json!({ "ok": true })),
-            |_params: &Value| Ok(json!({ "ok": true, "output": "" })),
-            |_request: Value| Ok(json!({})),
-        ),
-    );
-    let hooked = service.clone();
-    runtime.set_settlement_hook(move |conversation_id, payload| {
-        let result = hooked
-            .after_runtime_settlement(conversation_id, payload)
-            .map_err(|err| err.to_string());
-        let _ = tx.send((conversation_id.to_owned(), payload.clone(), result.clone()));
-        result.map(|_| ())
-    });
-    (runtime, service, rx)
+// The host owns registration and settlement. Stop at registration rather than
+// starting an adapter so each test can commit exactly the frames it examines.
+struct AdmittedTurns {
+    runtime: PersistentConversationRuntime,
+    service: ConversationService,
+    starts: std::sync::mpsc::Receiver<(Arc<PersistentTurn>, Value)>,
+    settlements: std::sync::mpsc::Receiver<(String, Value)>,
+}
+
+impl AdmittedTurns {
+    fn new() -> Self {
+        Self::bind(runtime(DEFAULT_TURN_CACHE_BYTES))
+    }
+
+    fn bind(runtime: PersistentConversationRuntime) -> Self {
+        crate::install_test_environment_ports();
+        let (tx, starts) = std::sync::mpsc::channel();
+        let open = runtime.clone();
+        let active = runtime.clone();
+        let steer = runtime.clone();
+        let cancel = runtime.clone();
+        let inspect = runtime.clone();
+        let service = ConversationService::from_store(runtime.inner.store.clone())
+            .bind_conversation_runtime(
+                PersistentRuntimePorts::new(
+                    move |params| {
+                        let handle = open.open_admitted_turn(params)?;
+                        let turn = open.turn(&handle).expect("admitted turn");
+                        let request = open.params_for_turn(&turn, params);
+                        tx.send((turn, request)).unwrap();
+                        Ok(json!({"ok": true, "accepted": true, "turnHandle": handle}))
+                    },
+                    move |id| active.active(&json!({"conversationId": id})),
+                    move |params| steer.steer_sync(params),
+                    |_| Err(RuntimeAdapterError::ConversationDispatchFailed),
+                    |_| panic!("unexpected strategy execution"),
+                )
+                .with_cancel(move |params| {
+                    cancel
+                        .request_cancel(params)
+                        .map_err(|_| RuntimeAdapterError::ConversationDispatchFailed)
+                }),
+            );
+        let host = service.continuity().unwrap();
+        host.bind_work_turn_inspect(Arc::new(move |handle| inspect.inspect_turn(handle)));
+        let observer = Arc::downgrade(host);
+        runtime.set_live_turn_observer(move |conversation, membership, dispatch, native| {
+            observer.upgrade().unwrap().update_live_native_turn(
+                conversation,
+                membership,
+                dispatch,
+                native,
+            );
+        });
+        let (tx, settlements) = std::sync::mpsc::channel();
+        runtime.set_settlement_hook(move |conversation, payload| {
+            tx.send((conversation.to_owned(), payload.clone())).unwrap();
+            Ok(())
+        });
+        Self {
+            runtime,
+            service,
+            starts,
+            settlements,
+        }
+    }
+
+    fn post(
+        &self,
+        conversation: &str,
+        owner: &str,
+        content: &str,
+    ) -> (String, Arc<PersistentTurn>) {
+        let posted = self
+            .service
+            .execute(json!({
+                "action": "conversation.message.post",
+                "conversationId": conversation,
+                "authorMembershipId": owner,
+                "content": content,
+            }))
+            .unwrap();
+        let event = posted["event"]["id"].as_str().unwrap();
+        let dispatched = self
+            .service
+            .execute(json!({
+                "action": "conversation.dispatch.after-post",
+                "conversationId": conversation,
+                "eventId": event,
+            }))
+            .unwrap();
+        let (turn, params) = self.starts.try_recv().expect("after-post registration");
+        assert_eq!(dispatched["turns"][0]["turnHandle"], turn.scope.dispatch_id);
+        assert_eq!(params["continuityKind"], CONTINUITY_KIND_USER_POSTED);
+        assert!(turn.admitted_assistant_turn);
+        (event.to_owned(), turn)
+    }
+
+    fn settle(&self, turn: &Arc<PersistentTurn>, output: &str) -> Value {
+        finish_output(turn, output);
+        let (conversation, payload) = self.settlements.try_recv().expect("settlement hook");
+        assert_eq!(conversation, turn.scope.conversation_id);
+        assert_eq!(payload["dispatchId"], turn.scope.dispatch_id);
+        assert!(self.settlements.try_recv().is_err());
+        let drain = self
+            .service
+            .after_runtime_settlement(&conversation, &payload)
+            .unwrap();
+        assert!(drain.is_object());
+        payload
+    }
+
+    fn delegate(
+        &self,
+        conversation: &str,
+        owner: &str,
+        content: &str,
+    ) -> (String, Arc<PersistentTurn>, Value) {
+        let (event, parent) = self.post(conversation, owner, content);
+        let envelope = assistant_envelope_json(
+            "I'll prepare the notes in a child conversation.",
+            &typed_child_proposal_json(conversation),
+        );
+        self.settle(&parent, &envelope);
+        let (child, params) = self.starts.try_recv().expect("child work registration");
+        assert_eq!(params["continuityKind"], "child-work");
+        assert!(!child.admitted_assistant_turn);
+        (event, child, params)
+    }
+}
+
+fn finish_output(turn: &Arc<PersistentTurn>, output: &str) {
+    PersistentConversationRuntime::record_event(
+        turn,
+        json!({"event": "agent.message.completed", "payload": {"text": output}}),
+    )
+    .unwrap();
+    PersistentConversationRuntime::finish(
+        turn,
+        PersistentTerminal {
+            ok: true,
+            payload: json!({"ok": true, "output": output}),
+        },
+    )
+    .unwrap();
 }
 
 fn typed_child_proposal_json(conversation_id: &str) -> String {
@@ -497,17 +485,6 @@ fn typed_child_proposal_json(conversation_id: &str) -> String {
         }),
     })
     .unwrap()
-}
-
-fn typed_child_proposal_json_with_result(conversation_id: &str, expected_result: &str) -> String {
-    let mut proposal = serde_json::from_str::<ContinuityInterpretationProposal>(
-        &typed_child_proposal_json(conversation_id),
-    )
-    .unwrap();
-    if let Some(commitment) = proposal.commitment_proposals.first_mut() {
-        commitment.expected_result = expected_result.to_owned();
-    }
-    serde_json::to_string(&proposal).unwrap()
 }
 
 #[path = "tests_runtime_replay.rs"]

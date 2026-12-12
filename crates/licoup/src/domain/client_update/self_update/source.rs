@@ -5,6 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use licoup_foundation::upstream_endpoints::{GITHUB_CONTENT_HOST, GITHUB_HOST, GITHUB_ORIGIN};
 use serde_json::Value;
 use url::Url;
 
@@ -48,7 +49,7 @@ impl Source {
             return document(path);
         }
         parse_document(self.get(&format!(
-            "https://github.com/{}/releases/latest/download/licoup-update-manifest.json",
+            "{GITHUB_ORIGIN}/{}/releases/latest/download/licoup-update-manifest.json",
             self.repo
         ))?)
     }
@@ -58,7 +59,7 @@ impl Source {
             return Ok(Box::new(regular_file(&path.with_file_name(name))?));
         }
         self.get(&format!(
-            "https://github.com/{}/releases/download/v{version}/{name}",
+            "{GITHUB_ORIGIN}/{}/releases/download/v{version}/{name}",
             self.repo
         ))
     }
@@ -68,9 +69,10 @@ impl Source {
         for _ in 0..=4 {
             ensure!(
                 url.scheme() == "https"
-                    && url.host_str().is_some_and(
-                        |host| host == "github.com" || host.ends_with(".githubusercontent.com")
-                    )
+                    && url.host_str().is_some_and(|host| host == GITHUB_HOST
+                        || host
+                            .strip_suffix(GITHUB_CONTENT_HOST)
+                            .is_some_and(|prefix| prefix.ends_with('.')))
                     && url.username().is_empty()
                     && url.password().is_none()
                     && url.port().is_none(),

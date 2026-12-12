@@ -1,13 +1,12 @@
 use super::{CatalogDocument, ProviderDocument};
 use anyhow::{Result, anyhow, ensure};
 use flate2::read::GzDecoder;
+pub(super) use licoup_foundation::upstream_endpoints::MODEL_CATALOG_ARCHIVE as REPOSITORY_SOURCE;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Read};
 use std::time::Duration;
 
-pub(super) const REPOSITORY_SOURCE: &str =
-    "https://codeload.github.com/anomalyco/models.dev/tar.gz/refs/heads/dev";
 const MAX_DOWNLOAD_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(super) struct DownloadedCatalog {
@@ -17,6 +16,12 @@ pub(super) struct DownloadedCatalog {
 }
 
 pub(super) fn download() -> Result<DownloadedCatalog> {
+    download_with(fetch)
+}
+
+pub(super) fn download_with(
+    fetch: impl FnOnce(&str) -> Result<Vec<u8>>,
+) -> Result<DownloadedCatalog> {
     // The public source distribution preserves explicit base_model links.
     // Generated catalog JSON drops them and is not an equivalent authority.
     let bytes = fetch(REPOSITORY_SOURCE)?;

@@ -5,18 +5,18 @@
 | **Normative Version** | English (Normative) | Authoritative technical specification |
 | **Localization** | [简体中文](AGENT-ADAPTERS-ARCHITECTURE.zh-CN.md) | Localized Chinese projection |
 | **Architecture Root** | [docs/architecture/README.md](README.md) | 4-tier client architecture overview |
-| **Compatibility Matrix** | [docs/COMPATIBILITY.md](../COMPATIBILITY.md) | 13-agent support matrix & driver facts |
+| **Adapter Readiness** | [LicoUp `tools/agent-conversation-readiness.json`](https://github.com/LicoLand/LicoUp/blob/release/tools/agent-conversation-readiness.json) | 12-agent readiness & driver facts |
 | **Parser ADR** | [docs/adrs/0008-native-agent-parser-and-conversation-integrity.md](../adrs/0008-native-agent-parser-and-conversation-integrity.md) | Parser isolation & settlement arbiter decision |
 | **Command Identity ADR** | [docs/adrs/0007-user-terminal-agent-command-identity.md](../adrs/0007-user-terminal-agent-command-identity.md) | User terminal discovery & binding decision |
 | **Rust Infrastructure** | [RUST-INFRASTRUCTURE-LAYER.md](RUST-INFRASTRUCTURE-LAYER.md) | PTY/TTY, network transport, dynamic configs |
 
-This document defines the **taxonomy, protocol adaptation mechanisms, frame normalization, and runtime scheduling architecture for the 13 packaged Agent adapters** in LicoUp.
+This document defines the **taxonomy, protocol adaptation mechanisms, frame normalization, and runtime scheduling architecture for the 12 packaged Agent adapters** in LicoUp.
 
 ---
 
 ## 1. Two Primary Protocol Paradigms
 
-LicoUp categorizes the 13 packaged agent runtimes into two major camps based on their underlying wire protocol characteristics: **Standard / Open Protocols** and **Proprietary / Vendor Protocols**:
+LicoUp categorizes the 12 packaged agent runtimes into two major camps based on their underlying wire protocol characteristics: **Standard / Open Protocols** and **Proprietary / Vendor Protocols**:
 
 ```mermaid
 flowchart TB
@@ -88,7 +88,7 @@ Regardless of whether an agent speaks standard ACP, CLI PTY, or proprietary Code
 
 ### ⑤ A4AA Standard Dialect Projection
 - The published `a4aa-<agent>` descriptor owns each Agent's launch program and argv, permission presets, mechanism surfaces and wire-vocabulary method names. A `licoup-agent-<agent>` package reads that descriptor at build time and compiles the facts into the package instead of retyping them.
-- The projection is a build dependency, not a second runtime: the client's process supervisor and frame parsers stay synchronous and keep one owner. Where a4aa's async engine would have to replace that owner, the dialect facts still converge and the engine migration stays a separate, tracked change (T5.1, which depends on S1.2/S1.3).
+- The projection is a build dependency, not a second runtime: the client's process supervisor and frame parsers stay synchronous and keep one owner. Where a4aa's async engine would have to replace that owner, the dialect facts still converge and the engine migration stays a separate, tracked change.
 - LicoUp-owned facts are never projected from the card: the published adapter id, packaged runtime protocol name, client identity, portable data root, endpoint policy, approval and privacy rules, and any product-specific launch default remain local and are asserted against the card where the two must agree.
 - A card that stops carrying a fact the package reads fails the build, so the published standard and the package cannot drift silently.
 

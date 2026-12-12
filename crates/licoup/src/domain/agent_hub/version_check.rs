@@ -268,3 +268,49 @@ fn run_probe(program: &Path, args: &[String]) -> Option<ProbeOutput> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::agent_hub::recipes::{agent_recipe, registry};
+
+    #[test]
+    fn version_probe_requires_the_bound_agent_and_declared_channel() {
+        let agent = agent_recipe(registry().unwrap(), "codex").unwrap();
+        let binding = Path::new("bin/codex");
+        let unrelated = Path::new("bin/unrelated-agent");
+        assert!(binding_belongs_to_agent(binding, agent));
+        assert!(!binding_belongs_to_agent(unrelated, agent));
+        let channel = agent.channels.iter().find(|c| c.id == "homebrew").unwrap();
+        assert!(verify_names_the_agent(
+            &channel.verify_argv[0],
+            channel,
+            agent,
+            binding
+        ));
+        assert!(!verify_names_the_agent(
+            "unrelated-agent",
+            channel,
+            agent,
+            binding
+        ));
+
+        let artifact = agent
+            .channels
+            .iter()
+            .find(|c| c.id == "official-artifact")
+            .unwrap();
+        let program = &artifact.verify_argv[0];
+        assert_eq!(program, INSTALL_VERIFY_PROGRAM);
+        assert!(verify_names_the_agent(program, artifact, agent, binding));
+        assert!(!verify_names_the_agent(program, artifact, agent, unrelated));
+        let mut undeclared = artifact.clone();
+        undeclared.install = None;
+        assert!(!verify_names_the_agent(
+            program,
+            &undeclared,
+            agent,
+            binding
+        ));
+    }
+}

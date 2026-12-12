@@ -234,14 +234,16 @@ fn codex_catalog_reuses_the_selected_binary_for_live_rate_limits() {
         codex_app_server_model_catalog: app_server_catalog,
         ..fixture()
     };
-    let selected = temp_test_dir("codex-selected-catalog").join("codex");
-    fs::write(&selected, "synthetic selected Codex executable").unwrap();
+    let home = temp_test_dir("codex-selected-catalog");
+    let selected = home.join("selected-path");
+    fs::write(&selected, []).unwrap();
 
     let catalog = model_catalog_for_target(
         &port,
         "codex",
         None,
         &json!({
+            "homeDir": home,
             "includeHistoryModelCatalog": false,
             "enableAgentCliModelLookup": true,
             "codexCliPath": display_path(selected.clone()),
@@ -265,6 +267,53 @@ fn codex_catalog_reuses_the_selected_binary_for_live_rate_limits() {
         .find(|model| model["name"] == "gpt-reserve")
         .unwrap();
     assert_eq!(reserve["ephemeral"], true);
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn selected_catalog_processes_observe_their_shell_environment_policy() {
+    // Each lookup passes "models" as its only argument. printenv exits
+    // successfully with a blank line for a present, empty variable and
+    // fails for a missing one, without enumerating the environment.
+    let _pin = crate::platform::user_shell_environment::pin_process_env_snapshot_for_testing(&[(
+        "models", "",
+    )]);
+    let home = temp_test_dir("catalog-shell-environment");
+    for (target, path_key, source, expected) in [
+        (
+            "antigravity",
+            "antigravityCliPath",
+            "antigravity-cli:models",
+            "empty",
+        ),
+        ("kilo-code", "kiloCliPath", "kilo-cli:models", "empty"),
+        (
+            "opencode",
+            "opencodeCliPath",
+            "opencode-cli:models",
+            "command-exited",
+        ),
+    ] {
+        let catalog = super::model_catalog_for_target(
+            &fixture(),
+            target,
+            None,
+            &json!({
+                "homeDir": home,
+                "includeHistoryModelCatalog": false,
+                "enableAgentCliModelLookup": true,
+                (path_key): "/usr/bin/printenv",
+            }),
+        );
+        assert!(
+            catalog["diagnostics"].as_array().unwrap().iter().any(
+                |diagnostic| diagnostic["source"] == source && diagnostic["status"] == expected
+            ),
+            "{target}"
+        );
+    }
+    fs::remove_dir_all(home).unwrap();
 }
 
 // Catalog tests must not discover the developer's real Agent configuration or

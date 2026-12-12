@@ -21,7 +21,7 @@
     },
     "policy": {
       "field": "policyRevision",
-      "to": "draft-2"
+      "to": "qualification-v2"
     }
   },
   "expect": {

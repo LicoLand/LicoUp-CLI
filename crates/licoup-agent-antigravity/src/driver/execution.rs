@@ -169,11 +169,29 @@ pub fn execute(
             );
         }
     };
+    let receipt_session = read_conversation_id(&receipt).unwrap_or_default();
+    let _ = std::fs::remove_file(&receipt);
+    finish_turn(
+        &config,
+        control_session_id,
+        receipt_session,
+        outcome,
+        turn_id,
+        started_at,
+    )
+}
+
+fn finish_turn(
+    config: &LaunchConfig,
+    control_session_id: &str,
+    receipt_session: String,
+    outcome: ProcessOutcome,
+    turn_id: String,
+    started_at: String,
+) -> RunResult {
     let stdout_truncated = outcome.stdout_truncated;
     let stderr_truncated = outcome.stderr_truncated;
     let status_code = outcome.status.as_ref().and_then(ExitStatus::code);
-    let receipt_session = read_conversation_id(&receipt).unwrap_or_default();
-    let _ = std::fs::remove_file(&receipt);
     if take_cancelled(control_session_id) {
         let bound = [
             config.requested_session_id.as_str(),
@@ -224,7 +242,7 @@ pub fn execute(
     // empty or provisional session id.
     #[cfg(unix)]
     {
-        if event_session_id.is_empty() {
+        if config.requested_session_id.is_empty() {
             emit_turn_event(
                 "agent.turn.accepted",
                 &native_session,
@@ -745,3 +763,6 @@ fn timestamp() -> String {
         .as_millis()
         .to_string()
 }
+
+#[cfg(test)]
+mod tests;

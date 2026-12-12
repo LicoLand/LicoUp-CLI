@@ -10,8 +10,8 @@
     "validatedBy": "crates/licoup/tests/cli_command_contract_cases.rs"
   },
   "consumer": {
-    "contract": "apps/desktop/lib/src/contracts/model_selection.dart",
-    "projection": "apps/desktop/lib/src/presentation/models/model_selection_projection.dart"
+    "contract": "lib/src/contracts/model_selection.dart",
+    "projection": "lib/src/presentation/models/model_selection_projection.dart"
   },
   "maximumEntries": 512,
   "maximumReasonBytes": 256,

@@ -1,12 +1,12 @@
 //! One-sided Wilson score upper bound.
 //!
-//! Formula matches `blueprints/04-EVALUATION.md` and the Wikipedia
+//! Formula matches the Wikipedia
 //! [Wilson score interval](https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval#Wilson_score_interval)
 //! upper bound. The z used here is Φ⁻¹(0.95) = 1.6448536269514722, which is
 //! the one-sided 95% critical value (equivalent to a two-sided 90% interval).
 //! Continuity correction is not applied (`wilsoncc` is a different estimator).
 
-/// Φ⁻¹(0.95). Same literal as `fixtures/evaluation-policy.json`.
+/// Φ⁻¹(0.95).
 pub const WILSON_Z_ONE_SIDED_95: f64 = 1.6448536269514722;
 
 /// One-sided Wilson upper bound for `k` errors in `n` opportunities.

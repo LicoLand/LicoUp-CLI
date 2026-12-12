@@ -21,8 +21,7 @@ use std::path::{Path, PathBuf};
 /// The one directory this runtime keeps its state in, under the data home.
 pub const STATE_DIRECTORY: &str = "llm-gateway";
 
-/// The port the Gateway Runtime binds when a caller names none.
-pub const DEFAULT_PORT: u16 = 15_722;
+pub use licoup_foundation::platform::gateway_runtime::{DEFAULT_LOOPBACK_ORIGIN, DEFAULT_PORT};
 
 /// Where the running Gateway and the client that manages it read their paths.
 #[derive(Clone, Debug, Eq, PartialEq)]

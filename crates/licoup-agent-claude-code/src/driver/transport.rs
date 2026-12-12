@@ -1,7 +1,6 @@
 use super::control::ControlRequest;
 use super::failure::{ProtocolFailure, pipe_failure};
 use super::io::{TransportEvent, drain_stderr, read_protocol_messages};
-use crate::protocol::LaunchIdentity;
 use licoup_foundation::platform::process_supervisor::{
     BoundedStdinWriter, SupervisedChild, TransportFinishFailure, finish_protocol_transport,
 };
@@ -9,7 +8,7 @@ use licoup_foundation::platform::raw_execution::{
     RawExecutionBinding, RawExecutionBindingGuard, RawExecutionDirection, RawExecutionReader,
 };
 use std::io::BufReader;
-use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver};
@@ -27,16 +26,15 @@ pub(super) struct PersistentTransport {
     raw_execution: RawExecutionBinding,
     initial_raw_execution: Option<RawExecutionBindingGuard>,
     closed: bool,
-    join_probe_path: Option<PathBuf>,
 }
 
 impl PersistentTransport {
     pub(super) fn spawn(
-        identity: &LaunchIdentity,
+        mut command: Command,
         control_receiver: Receiver<ControlRequest>,
         max_stderr: usize,
     ) -> Result<Self, ProtocolFailure> {
-        let mut child = super::launch::spawn(identity).map_err(|error| {
+        let mut child = SupervisedChild::spawn(&mut command).map_err(|error| {
             let message = match error.kind() {
                 std::io::ErrorKind::NotFound => "The Claude Code executable is not available.",
                 std::io::ErrorKind::PermissionDenied => {
@@ -76,9 +74,6 @@ impl PersistentTransport {
             raw_execution,
             initial_raw_execution,
             closed: false,
-            join_probe_path: std::env::var_os("LICO_TEST_CLAUDE_TRANSPORT_JOIN_PROBE_ROOT")
-                .and(identity.cwd.as_ref())
-                .map(|cwd| cwd.join("fake-claude-transport-workers.joined")),
         })
     }
 
@@ -103,9 +98,6 @@ impl PersistentTransport {
             .ok_or(TransportFinishFailure::Lifecycle)?;
         finish_protocol_transport(&mut self.child, &mut self.stdin, stdout, stderr)?;
         self.closed = true;
-        if let Some(path) = self.join_probe_path.as_ref() {
-            std::fs::write(path, b"joined").map_err(|_| TransportFinishFailure::Lifecycle)?;
-        }
         Ok(())
     }
 }

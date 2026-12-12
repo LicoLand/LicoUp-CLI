@@ -9,12 +9,14 @@
 use std::{
     fs,
     io::{Read, Write},
-    net::IpAddr,
     path::PathBuf,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use licoup_foundation::upstream_endpoints::{
+    GITHUB_API_HOST, GITHUB_API_ORIGIN, GITHUB_CONTENT_HOST, GITHUB_HOST, GITHUB_ORIGIN,
+};
 use semver::Version;
 use serde_json::{Value, json};
 use ureq::{Agent, AgentBuilder};
@@ -22,7 +24,7 @@ use ureq::{Agent, AgentBuilder};
 use super::{
     constants::{CLIENT_UPDATE_MODE, MAX_UPDATE_METADATA_BYTES},
     download::download_result_json,
-    params::{json_text, validate_public_identifier},
+    params::{RootAccess, json_text, state_root, validate_public_identifier},
     selection::require_available_selection,
     staging::{finalize_partial_artifact, prepare_staging_root, staged_artifact_paths},
 };
@@ -33,19 +35,12 @@ pub(super) const UPDATE_MANIFEST_ASSET: &str = "LicoUp-update-manifest.json";
 #[allow(dead_code)]
 pub(super) const UPDATE_KEYS_ASSET: &str = "LicoUp-update-public-keys.json";
 const DEFAULT_REPO: &str = "LicoLand/LicoUp";
-const DEFAULT_API_BASE: &str = "https://api.github.com";
 const MAX_RELEASE_METADATA_BYTES: u64 = 2 * 1024 * 1024;
 const RELEASE_CACHE_TTL_SECONDS: u64 = 6 * 60 * 60;
 const MAX_REDIRECTS: usize = 4;
 const UPDATE_UA: &str = "LicoUpClientUpdate/0.1 (LicoLand; self-update)";
 const MAX_ARTIFACT_DOWNLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
-const REDIRECT_ALLOWED_HOSTS: &[&str] = &[
-    "github.com",
-    "api.github.com",
-    "raw.githubusercontent.com",
-    "objects.githubusercontent.com",
-    "githubusercontent.com",
-];
+const REDIRECT_ALLOWED_HOSTS: &[&str] = &[GITHUB_HOST, GITHUB_API_HOST, GITHUB_CONTENT_HOST];
 
 /// `check --source github`: fetch the signed update manifest from the latest
 /// GitHub release, verify it with the bundled keys, and select the highest
@@ -53,6 +48,7 @@ const REDIRECT_ALLOWED_HOSTS: &[&str] = &[
 /// hop. Once refreshed, a fetch or verification failure stays a failure.
 pub(super) fn check_github(params: &Value) -> Result<Value> {
     let repo = github_repo(params)?;
+    let api_base = github_api_base(params)?;
     // A new observation replaces the previous check, including when it fails.
     // Cached manifests alone cannot authorize download, verify, or apply.
     super::receipt::bind_check_result(params, &json!({"updateAvailable": false}))?;
@@ -79,8 +75,7 @@ pub(super) fn check_github(params: &Value) -> Result<Value> {
         );
     }
     let target_track = super::params::target_release_track(params)?;
-    let Some(release) = fetch_release_metadata(&repo, &github_api_base(params), target_track)?
-    else {
+    let Some(release) = fetch_release_metadata(&repo, api_base, target_track)? else {
         let checked = check_without_published_release(params)?;
         return bind_github_check(
             params,
@@ -110,6 +105,7 @@ pub(super) fn check_github(params: &Value) -> Result<Value> {
         "GitHub release update manifest asset url",
     )?
     .to_string();
+    ensure_redirect_host_allowed(&asset_url)?;
     let raw = fetch_bounded_bytes(&update_agent(), &asset_url, MAX_UPDATE_METADATA_BYTES)?;
     let manifest: Value =
         serde_json::from_slice(&raw).context("GitHub release update manifest is not valid JSON")?;
@@ -190,7 +186,7 @@ pub(super) fn stable_metadata_has_no_newer_release(
     repo == DEFAULT_REPO
         && release.get("draft") == Some(&Value::Bool(false))
         && release.get("prerelease") == Some(&Value::Bool(false))
-        && release_url == format!("https://github.com/{repo}/releases/tag/{tag}")
+        && release_url == format!("{GITHUB_ORIGIN}/{repo}/releases/tag/{tag}")
         && published.is_some_and(|version| {
             version.pre.is_empty() && !version.cmp_precedence(current).is_gt()
         })
@@ -204,7 +200,7 @@ pub(super) fn download_github(params: &Value) -> Result<Value> {
     let selection = require_available_selection(&effective)?;
     let artifact = &selection.artifact;
     ensure!(
-        artifact.url.starts_with("https://") || is_loopback_url(&artifact.url),
+        artifact.url.starts_with("https://") || fixture_url(&artifact.url),
         "client update github artifact url must use https"
     );
     let root = prepare_staging_root(params)?;
@@ -295,8 +291,16 @@ fn github_repo(params: &Value) -> Result<String> {
     Ok(format!("{owner}/{name}"))
 }
 
-fn github_api_base(params: &Value) -> String {
-    json_text(params, &["githubApiBase"]).unwrap_or_else(|| DEFAULT_API_BASE.to_string())
+fn github_api_base(params: &Value) -> Result<&str> {
+    let Some(base) = params.get("githubApiBase") else {
+        return Ok(GITHUB_API_ORIGIN);
+    };
+    let base = base.as_str().context("invalid GitHub API origin")?;
+    ensure!(
+        base == GITHUB_API_ORIGIN || fixture_url(base),
+        "invalid GitHub API origin"
+    );
+    Ok(base)
 }
 
 fn manifest_asset(release: &Value) -> Result<Option<&Value>> {
@@ -417,30 +421,27 @@ fn resolve_and_get_optional(agent: &Agent, url: &str, api: bool) -> Result<Optio
 
 fn ensure_redirect_host_allowed(url_text: &str) -> Result<()> {
     let url = url::Url::parse(url_text).context("client update github redirect url is invalid")?;
-    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-    let allowed = REDIRECT_ALLOWED_HOSTS
-        .iter()
-        .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")));
-    if allowed {
-        return Ok(());
-    }
+    let host = url.host_str().unwrap_or_default();
+    let allowed = REDIRECT_ALLOWED_HOSTS.iter().any(|suffix| {
+        host == *suffix
+            || host
+                .strip_suffix(suffix)
+                .is_some_and(|prefix| prefix.ends_with('.'))
+    });
     ensure!(
-        is_loopback_url(url_text),
+        (allowed
+            && url.scheme() == "https"
+            && url.port().is_none()
+            && url.username().is_empty()
+            && url.password().is_none())
+            || fixture_url(url_text),
         "client update github redirect target host is not allowlisted"
     );
     Ok(())
 }
 
-fn is_loopback_url(url_text: &str) -> bool {
-    let Ok(url) = url::Url::parse(url_text) else {
-        return false;
-    };
-    match url.host() {
-        Some(url::Host::Ipv4(address)) => IpAddr::V4(address).is_loopback(),
-        Some(url::Host::Ipv6(address)) => IpAddr::V6(address).is_loopback(),
-        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
-        None => false,
-    }
+fn fixture_url(url_text: &str) -> bool {
+    cfg!(test) && licoup_foundation::platform::url_security::is_loopback_http_url(url_text)
 }
 
 fn bounded_body(response: ureq::Response, max_bytes: u64, label: &str) -> Result<Vec<u8>> {
@@ -504,23 +505,21 @@ struct CachedRelease {
     age: u64,
 }
 
-fn cache_root(params: &Value) -> Result<PathBuf> {
+fn cache_root(params: &Value, access: RootAccess) -> Result<PathBuf> {
     let track = super::params::target_release_track(params)?;
-    Ok(json_text(params, &["stateRoot", "state-root"])
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(".licoup-update-state"))
+    Ok(state_root(params, access)?
         .join("client-update-github")
         .join(track.as_str()))
 }
 
 fn cache_manifest_path(params: &Value) -> Result<PathBuf> {
-    let root = cache_root(params)?;
+    let root = cache_root(params, RootAccess::ReadOnly)?;
     licoup_foundation::platform::file_security::validate_private_path_ancestors(&root)?;
     Ok(root.join("manifest.json"))
 }
 
 fn write_cache(params: &Value, manifest: &Value, tag: &str, release_url: &str) -> Result<()> {
-    let root = cache_root(params)?;
+    let root = cache_root(params, RootAccess::Prepare)?;
     let now = now_epoch_seconds();
     let entry = json!({
         "checkedAtEpochSeconds": now,

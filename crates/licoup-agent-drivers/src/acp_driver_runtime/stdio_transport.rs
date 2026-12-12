@@ -240,7 +240,7 @@ pub fn execute_acp(
 
     // timeoutMs 0 opts out of any turn deadline (see runtime_adapters/dispatch),
     // so only a non-zero window gets a concrete deadline.
-    let deadline = (timeout_ms != 0).then(|| Instant::now() + Duration::from_millis(timeout_ms));
+    let deadline = turn_deadline(timeout_ms);
     let (outcome, failure, status_code, stdout_was_truncated) = {
         let mut transport = StdioProtocolLoopTransport {
             stdin: &mut stdin,
@@ -329,6 +329,10 @@ pub fn execute_acp(
         capabilities,
         events,
     )
+}
+
+pub(super) fn turn_deadline(timeout_ms: u64) -> Option<Instant> {
+    (timeout_ms != 0).then(|| Instant::now() + Duration::from_millis(timeout_ms))
 }
 
 fn pipe_failure(

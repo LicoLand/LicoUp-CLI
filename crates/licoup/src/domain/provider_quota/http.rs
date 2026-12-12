@@ -21,6 +21,7 @@ fn hosted_agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         ureq::AgentBuilder::new()
+            .redirects(0)
             .timeout_connect(Duration::from_secs(2))
             .build()
     })
@@ -146,6 +147,9 @@ pub(super) fn get_json_with_headers(
     let response = request
         .call()
         .map_err(|_| QuotaFetchError::new("quota_endpoint_request_failed"))?;
+    if response.status() != 200 {
+        return Err(QuotaFetchError::new("quota_endpoint_request_failed"));
+    }
     decode_bounded_json(response)
 }
 

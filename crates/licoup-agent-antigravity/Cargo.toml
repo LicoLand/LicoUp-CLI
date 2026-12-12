@@ -60,11 +60,5 @@ path = "src/bin/lico-agent-antigravity.rs"
 # manifest, permission and client-compatibility contract instead of a second
 # reading of it. Nothing here enters the package binary, which links no kernel
 # crate and reads its own package documents as data.
-#
-# The login-shell snapshot's test seam is asked for here for the same reason the
-# host's own test build asks for it: a fixture executable is steered through its
-# inherited environment, and the production snapshot deliberately replaces that
-# environment, so the driver suite pins the launch snapshot to the fixture's.
 [dev-dependencies]
-licoup-agent-targets = { workspace = true, features = ["test-support"] }
 licoup-extension-contracts.workspace = true

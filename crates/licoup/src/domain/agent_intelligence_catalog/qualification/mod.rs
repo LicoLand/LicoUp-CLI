@@ -40,7 +40,7 @@ pub use owners::{
     agent_model_token_price, catalog_model_projection, model_token_price, skill_hub_list,
     target_read_only, token_cost_from_owner,
 };
-pub use policy::{DRAFT_POLICY_REVISION, QualificationPolicy};
+pub use policy::{QUALIFICATION_POLICY_REVISION, QualificationPolicy};
 pub use service::{QualificationService, query_record};
 pub use wilson::{WILSON_Z_ONE_SIDED_95, nearest_rank_p95, one_sided_wilson_upper};
 
@@ -48,7 +48,7 @@ use licoup_conversation::continuity::QualificationPort;
 
 /// Production qualification port. Empty evidence is unknown, never qualified.
 pub fn qualification_port() -> QualificationService {
-    QualificationService::draft_port()
+    QualificationService::default()
 }
 
 pub fn lookup_via_port(

@@ -40,7 +40,7 @@ pub fn new_protocol(params: Value, prompt: &str, session: &str) -> AcpProtocol {
 
 pub struct ScriptedProtocolLoopTransport {
     now: Instant,
-    events: VecDeque<(Instant, TransportEvent)>,
+    pub(super) events: VecDeque<(Instant, TransportEvent)>,
     writes: Vec<Value>,
 }
 
@@ -114,61 +114,3 @@ impl ProtocolLoopTransport for ScriptedProtocolLoopTransport {
         self.now
     }
 }
-
-pub const FAKE_AGENT_SOURCE: &str = r#"
-use std::io::{self, BufRead, Write};
-fn id(line: &str) -> i64 {
-let marker = "\"id\":";
-let start = line.find(marker).unwrap() + marker.len();
-line[start..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap()
-}
-fn park_forever() -> ! {
-loop { std::thread::park(); }
-}
-fn main() {
-let args = std::env::args().skip(1).collect::<Vec<_>>();
-assert_eq!(args, vec!["acp"]);
-std::thread::spawn(|| { let mut e=io::stderr(); let _=e.write_all(&vec![b'x'; 128*1024]); });
-let stdin = io::stdin();
-let mut lines = stdin.lock().lines();
-let first = lines.next().unwrap().unwrap();
-assert!(first.contains("\"method\":\"initialize\""));
-println!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":1,\"agentCapabilities\":{{\"loadSession\":true}}}}}}", id(&first));
-io::stdout().flush().unwrap();
-let second = lines.next().unwrap().unwrap();
-assert!(second.contains("\"method\":\"session/new\""));
-println!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"sessionId\":\"native-fake-session\",\"configOptions\":[]}}}}", id(&second));
-io::stdout().flush().unwrap();
-let third = lines.next().unwrap().unwrap();
-assert!(third.contains("private-stdin-prompt"));
-assert!(third.contains("\"method\":\"session/prompt\""));
-if third.contains("SELFTEST_HARD_DEADLINE") { park_forever(); }
-if third.contains("SELFTEST_FLOOD") {
-for i in 0..70 {
-println!("{{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{{\"sessionId\":\"native-fake-session\",\"update\":{{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{{\"type\":\"text\",\"text\":\"chunk-{}\"}}}}}}}}", i);
-}
-println!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"stopReason\":\"end_turn\"}}}}", id(&third));
-io::stdout().flush().unwrap();
-park_forever();
-}
-if third.contains("SELFTEST_PROCESS_LOSS") { return; }
-if third.contains("SELFTEST_OUTPUT_LIMIT") {
-let text = "x".repeat(65536);
-println!("{{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{{\"sessionId\":\"native-fake-session\",\"update\":{{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{{\"type\":\"text\",\"text\":\"{}\"}}}}}}}}", text);
-io::stdout().flush().unwrap();
-park_forever();
-}
-if third.contains("SELFTEST_EMPTY_OUTPUT") {
-println!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"stopReason\":\"end_turn\"}}}}", id(&third));
-io::stdout().flush().unwrap();
-park_forever();
-}
-println!("{{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{{\"sessionId\":\"native-fake-session\",\"update\":{{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{{\"type\":\"text\",\"text\":\"fake \"}}}}}}}}");
-io::stdout().flush().unwrap();
-println!("{{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{{\"sessionId\":\"native-fake-session\",\"update\":{{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{{\"type\":\"text\",\"text\":\"final\"}}}}}}}}");
-io::stdout().flush().unwrap();
-println!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"stopReason\":\"end_turn\"}}}}", id(&third));
-io::stdout().flush().unwrap();
-park_forever();
-}
-"#;

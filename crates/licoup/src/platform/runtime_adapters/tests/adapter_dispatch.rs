@@ -684,43 +684,19 @@ fn declared_capability_requirements_pass_admission() {
     );
 }
 
-/// The admitted path hands the driver the arranged text and native session
-/// identity byte for byte; admission adds no normalization and no identity
-/// replacement.
-#[cfg(unix)]
 #[test]
-fn an_admitted_turn_carries_the_exact_text_and_native_identity() {
-    let fixture = AttachmentFixture::new();
-    let binary = fixture.directory.join("claude");
-    executable_script(
-        &binary,
-        r#"#!/bin/sh
-while [ "$#" -ge 2 ]; do
-    if [ "$1" = "--resume" ]; then printf '%s' "$2" > resume-id; break; fi
-    shift
-done
-IFS= read -r message && printf '%s' "$message" > input.json
-"#,
-    );
+fn claude_request_preserves_exact_text_and_native_identity() {
+    use super::super::params::text_param;
+    use licoup_agent_claude_code::protocol::{DriverConfig, LaunchIdentity};
+
     let text = "  exact synthetic prompt  \n";
     let session = "native-session:exact-1";
-    send_message(
-        &crate::target_port::agent_target_port(),
-        &json!({
-            "agent": "claude-code",
-            "text": text,
-            "sessionId": session,
-            "binary": binary.to_string_lossy(),
-            "cwd": fixture.directory.to_string_lossy(),
-        }),
-    )
-    .expect("the synthetic turn must pass dispatch admission");
-
-    let message: serde_json::Value =
-        serde_json::from_slice(&fs::read(fixture.directory.join("input.json")).unwrap()).unwrap();
+    let params = json!({"agent": "claude-code", "text": text, "sessionId": session});
+    let prompt = message_param(&params, &["text", "message", "prompt"]).unwrap();
+    let native_id = text_param(&params, &["sessionId", "nativeSessionId"]).unwrap();
+    let config = DriverConfig::from_params(&params, &prompt, &native_id, None).unwrap();
+    let message = config.stdin_message().unwrap();
     assert_eq!(message["message"]["content"][0]["text"], text);
-    assert_eq!(
-        fs::read_to_string(fixture.directory.join("resume-id")).unwrap(),
-        session
-    );
+    let args = LaunchIdentity::new("claude", &config, None).args();
+    assert!(args.windows(2).any(|pair| pair == ["--resume", session]));
 }

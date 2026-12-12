@@ -70,24 +70,11 @@ cargo test --workspace
 - `licoup` (`licoup.exe` on Windows)
 - `contract.json` (`cliVersion` and `target`)
 
-For standalone updates, **every `v<version>` release must also publish
-`licoup-update-manifest.json`**, alongside every archive it lists and the
-companion `.sha256` files. After collecting the final per-target archives,
-run the release-only signer on the authority's protected signing host:
-
-```sh
-cargo run --locked -p licoup --example sign-cli-release -- \
-  "$VERSION" "$SEQUENCE" "$EXPIRES_AT" "$ASSET_DIR" \
-  "$OFFLINE_SEED_FILE" "$ONLINE_SEED_FILE" "$ASSET_DIR"/licoup-"$VERSION"-*.tar.gz
-```
-
-Use a new positive sequence for each changed manifest (including expiry
-renewals) and a future RFC3339 expiry. Inputs are paths to two independently
-supplied raw 32-byte Ed25519 seed files, **not** the secrets themselves. Keep
-the files out of the source tree and release assets; restrict them to the
-signer account (mode `0600` on Unix). The signer verifies the result against
-the same embedded public role keys as the CLI before publishing the manifest
-in `ASSET_DIR`. An archive checksum alone does not authorize an update.
+Standalone releases include `licoup-update-manifest.json`, the archives it
+lists, and their companion `.sha256` files. The CLI verifies the manifest's
+Ed25519 signatures against its embedded public keys, checks expiry and
+sequence, and verifies the selected archive against the signed digest. An
+archive checksum alone does not authorize an update.
 
 Windows standalone `self-update --check` is supported; **live install is not
 supported on Windows yet**. Install the Windows release manually. Stable

@@ -1,9 +1,8 @@
 use super::super::opencode::{
     collect_opencode_models_from_cli_output, collect_opencode_provider_catalog,
+    retain_opencode_provider_scoped_models,
 };
 use super::*;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn opencode_provider_config_surfaces_qualified_models() {
@@ -120,91 +119,82 @@ fn opencode_cli_json_array_reads_provider_scoped_models() {
     assert!(entries.values().any(|entry| entry.name == "openai/gpt-5.4"));
 }
 
-#[cfg(unix)]
 #[test]
-fn opencode_cli_model_lookup_fills_provider_catalog() {
-    let dir = temp_test_dir("opencode-cli-models");
-    let executable = dir.join("opencode");
-    fs::write(
-        &executable,
-        r#"#!/bin/sh
-printf 'anthropic/claude-sonnet-4-5\nopenai/gpt-5.4\n'
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-
-    let catalog = model_catalog_for_target(
-        &fixture(),
-        "opencode",
-        None,
+fn opencode_provider_without_nested_models_accepts_cli_selectors() {
+    let mut entries = BTreeMap::new();
+    collect_opencode_provider_catalog(
         &json!({
-            "includeHistoryModelCatalog": false,
-            "enableAgentCliModelLookup": true,
-            "opencodeCliPath": display_path(executable),
-        }),
-    );
-    let names = catalog["models"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|model| model["name"].as_str().unwrap())
-        .collect::<Vec<_>>();
-    assert!(names.contains(&"anthropic/claude-sonnet-4-5"));
-    assert!(names.contains(&"openai/gpt-5.4"));
-    assert!(
-        catalog["sources"]
-            .as_array()
-            .is_some_and(|sources| sources.contains(&json!("opencode-cli:models")))
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn opencode_provider_without_nested_models_uses_cli_catalog() {
-    let dir = temp_test_dir("opencode-provider-cli-fill");
-    let home = dir.join("home");
-    let config_path = home.join(".config").join("opencode").join("opencode.json");
-    fs::create_dir_all(config_path.parent().unwrap()).unwrap();
-    fs::write(
-        &config_path,
-        json!({
             "provider": {
                 "anthropic": { "npm": "@ai-sdk/anthropic" },
                 "openai": { "npm": "@ai-sdk/openai" }
             }
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let executable = dir.join("opencode");
-    fs::write(
-        &executable,
-        r#"#!/bin/sh
-printf 'anthropic/claude-sonnet-4-5\nopenai/gpt-5.4\n'
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        }),
+        "opencode-config",
+        &mut entries,
+    );
+    assert!(entries.is_empty());
+    let source = "opencode-cli:models";
+    assert_eq!(
+        collect_opencode_models_from_cli_output(
+            "anthropic/claude-sonnet-4-5\nopenai/gpt-5.4\n",
+            source,
+            &mut entries,
+        ),
+        2
+    );
+    retain_opencode_provider_scoped_models(&mut entries);
+    let names = entries
+        .values()
+        .map(|entry| entry.name.as_str())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        names,
+        BTreeSet::from(["anthropic/claude-sonnet-4-5", "openai/gpt-5.4"])
+    );
+    assert!(entries.values().all(|entry| entry.sources.contains(source)));
+}
 
+#[cfg(unix)]
+#[test]
+fn opencode_failed_lookup_preserves_configured_models() {
+    let home = temp_test_dir("opencode-provider-fallback");
+    let config_path = home.join("opencode.json");
+    fs::write(
+        &config_path,
+        r#"{"provider":{"openai":{"models":["gpt-5.4"]}}}"#,
+    )
+    .unwrap();
     let catalog = model_catalog_for_target(
         &fixture(),
         "opencode",
         Some(&config_path),
         &json!({
-            "homeDir": display_path(home),
+            "homeDir": home,
             "includeHistoryModelCatalog": false,
             "enableAgentCliModelLookup": true,
-            "opencodeCliPath": display_path(executable),
+            "opencodeCliPath": "/usr/bin/false",
         }),
     );
-    let names = catalog["models"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|model| model["name"].as_str().unwrap())
-        .collect::<Vec<_>>();
-    assert!(names.contains(&"anthropic/claude-sonnet-4-5"));
-    assert!(names.contains(&"openai/gpt-5.4"));
-    assert!(!names.is_empty());
+    assert!(
+        catalog["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|model| model["name"] == "openai/gpt-5.4")
+    );
+    assert!(
+        !catalog["sources"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("opencode-cli:models"))
+    );
+    assert!(
+        catalog["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| diagnostic["source"] == "opencode-cli:models"
+                && diagnostic["status"] == "command-exited")
+    );
+    fs::remove_dir_all(home).unwrap();
 }

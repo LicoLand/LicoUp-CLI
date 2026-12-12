@@ -67,7 +67,7 @@ fn ingest_recipe(
 }
 
 fn passing_bundle(identity: ContinuityCandidateIdentity) -> EvidenceBundle {
-    let policy = QualificationPolicy::draft_1();
+    let policy = QualificationPolicy::v1();
     let (_, recipe) = recipe_from("passing-heldout-recipe.json");
     let observations = generate_synthetic(&recipe, &policy.required_subgroups).unwrap();
     EvidenceBundle::from_fixture_parts(
@@ -78,12 +78,12 @@ fn passing_bundle(identity: ContinuityCandidateIdentity) -> EvidenceBundle {
 }
 
 #[test]
-fn draft_policy_fixture_matches_blueprint_defaults() {
+fn qualification_policy_fixture_matches_v1_thresholds() {
     let from_file = fixture_policy();
-    let draft = QualificationPolicy::draft_1();
-    assert_eq!(from_file, draft);
+    let policy = QualificationPolicy::v1();
+    assert_eq!(from_file, policy);
     assert_eq!(from_file.z, WILSON_Z_ONE_SIDED_95);
-    assert_eq!(from_file.policy_revision, "draft-1");
+    assert_eq!(from_file.policy_revision, "qualification-v1");
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn nearest_rank_p95_is_unknown_for_empty_and_uses_ceiling_rank() {
 #[test]
 fn ac_02_007_all_abstain_is_unqualified_for_coverage() {
     let identity = fixture_identity();
-    let mut service = QualificationService::draft_port();
+    let mut service = QualificationService::default();
     let bundle = ingest_recipe(&mut service, "all-abstain-heldout.json", identity.clone());
     let assessment = evaluate_bundle(&bundle, service.policy(), false);
     assert_eq!(
@@ -144,7 +144,7 @@ fn ac_02_007_all_abstain_is_unqualified_for_coverage() {
 #[test]
 fn zero_samples_and_extreme_rates_stay_unknown_or_unqualified() {
     let identity = fixture_identity();
-    let mut service = QualificationService::draft_port();
+    let mut service = QualificationService::default();
     let empty = ingest_recipe(&mut service, "zero-sample-query.json", identity.clone());
     let assessment = evaluate_bundle(&empty, service.policy(), false);
     assert_eq!(assessment.result, ContinuityQualificationResult::Unknown);
@@ -165,7 +165,7 @@ fn zero_samples_and_extreme_rates_stay_unknown_or_unqualified() {
 fn ac_02_008_prompt_or_runtime_change_marks_old_qualification_stale() {
     let identity = fixture_identity();
     let delta = read_fixture("stale-identity-delta.json");
-    let mut service = QualificationService::draft_port();
+    let mut service = QualificationService::default();
     ingest_recipe(
         &mut service,
         "passing-heldout-recipe.json",
@@ -217,7 +217,7 @@ fn fixture_and_synthetic_evidence_never_become_live_qualified() {
     let identity = fixture_identity();
     let bundle = passing_bundle(identity.clone());
     assert_eq!(bundle.evidence_class, EvidenceClass::Synthetic);
-    let assessment = evaluate_bundle(&bundle, &QualificationPolicy::draft_1(), false);
+    let assessment = evaluate_bundle(&bundle, &QualificationPolicy::v1(), false);
     assert!(assessment.policy_pass);
     assert_eq!(assessment.result, ContinuityQualificationResult::Unknown);
     assert_eq!(
@@ -255,7 +255,7 @@ fn self_confidence_is_ignored_for_admission() {
     for item in &mut bundle.observations {
         item.self_confidence = Some(0.99);
     }
-    let assessment = evaluate_bundle(&bundle, &QualificationPolicy::draft_1(), false);
+    let assessment = evaluate_bundle(&bundle, &QualificationPolicy::v1(), false);
     assert!(assessment.policy_pass);
     assert_eq!(assessment.result, ContinuityQualificationResult::Unknown);
 }
@@ -275,7 +275,7 @@ fn family_leak_between_development_and_heldout_is_unqualified() {
             split: ContinuityDatasetSplit::Heldout,
             family_prefix: "family:heldout-pass".to_owned(),
         },
-        &QualificationPolicy::draft_1().required_subgroups,
+        &QualificationPolicy::v1().required_subgroups,
     )
     .unwrap();
     observations.push(QualificationObservation {
@@ -296,7 +296,7 @@ fn family_leak_between_development_and_heldout_is_unqualified() {
         identity,
         observations,
     );
-    let assessment = evaluate_bundle(&bundle, &QualificationPolicy::draft_1(), false);
+    let assessment = evaluate_bundle(&bundle, &QualificationPolicy::v1(), false);
     assert!(
         assessment
             .reasons
@@ -321,7 +321,7 @@ fn worker_or_turn_exit_is_not_goal_acceptance() {
             split: ContinuityDatasetSplit::Heldout,
             family_prefix: "family:heldout-exit".to_owned(),
         },
-        &QualificationPolicy::draft_1().required_subgroups,
+        &QualificationPolicy::v1().required_subgroups,
     )
     .unwrap();
     observations[0].closure_claim = Some(ClosureClaim::WorkerExit);
@@ -330,7 +330,7 @@ fn worker_or_turn_exit_is_not_goal_acceptance() {
         identity,
         observations,
     );
-    let assessment = evaluate_bundle(&bundle, &QualificationPolicy::draft_1(), false);
+    let assessment = evaluate_bundle(&bundle, &QualificationPolicy::v1(), false);
     assert!(
         assessment
             .reasons
@@ -350,7 +350,7 @@ fn worker_or_turn_exit_is_not_goal_acceptance() {
 #[test]
 fn economy_reports_full_cost_latency_corrections_and_native_diff() {
     let fixture = read_fixture("economic-comparison.json");
-    let policy = QualificationPolicy::draft_1();
+    let policy = QualificationPolicy::v1();
     let mut rows = Vec::new();
     for (index, pair) in fixture["pairs"].as_array().unwrap().iter().enumerate() {
         let task = format!("task:{index}");
@@ -523,7 +523,7 @@ fn unknown_owner_price_is_not_treated_as_cheaper() {
 #[test]
 fn explicit_model_choice_and_requested_execution_bypass_automatic_gate() {
     let identity = fixture_identity();
-    let service = QualificationService::draft_port();
+    let service = QualificationService::default();
     let unknown = query_record("responsibility:delegation", identity.clone());
     assert_eq!(
         service
@@ -611,7 +611,7 @@ fn child_scope_cannot_widen_permission_or_promote_synthetic_to_live() {
 #[test]
 fn immutable_ingest_rejects_mutation_and_empty_identity() {
     let identity = fixture_identity();
-    let mut service = QualificationService::draft_port();
+    let mut service = QualificationService::default();
     ingest_recipe(
         &mut service,
         "passing-heldout-recipe.json",
@@ -655,7 +655,7 @@ fn development_observations_do_not_qualify_without_heldout() {
             split: ContinuityDatasetSplit::Development,
             family_prefix: "family:dev-only".to_owned(),
         },
-        &QualificationPolicy::draft_1().required_subgroups,
+        &QualificationPolicy::v1().required_subgroups,
     )
     .unwrap();
     let assessment = evaluate_bundle(
@@ -664,7 +664,7 @@ fn development_observations_do_not_qualify_without_heldout() {
             identity,
             observations,
         ),
-        &QualificationPolicy::draft_1(),
+        &QualificationPolicy::v1(),
         false,
     );
     assert_eq!(assessment.result, ContinuityQualificationResult::Unknown);
@@ -711,7 +711,7 @@ fn economy_pairs_equivalent_task_version_resource_not_input_order() {
                 ..economy_blank()
             },
         ],
-        &QualificationPolicy::draft_1(),
+        &QualificationPolicy::v1(),
     );
     assert!(mismatched.paired_success_difference.is_none());
 
@@ -738,7 +738,7 @@ fn economy_pairs_equivalent_task_version_resource_not_input_order() {
                 ..economy_blank()
             },
         ],
-        &QualificationPolicy::draft_1(),
+        &QualificationPolicy::v1(),
     );
     assert_eq!(matched.paired_success_difference, Some(0.0));
 }

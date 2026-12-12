@@ -2,25 +2,73 @@ name: Verify
 
 on:
   pull_request:
+    branches: [nightly, main, release]
   push:
-    branches:
-      - nightly
-      - main
+    branches: [nightly, main, release, macos-release-candidate, 'release-candidate/**']
 
 jobs:
-  verify:
+  verify-core:
+    if: >-
+      (github.event_name == 'push' && (github.ref_name == 'nightly' || github.ref_name == 'main')) ||
+      (github.event_name == 'pull_request' && (github.base_ref == 'nightly' || github.base_ref == 'main'))
     runs-on: macos-15
+    permissions:
+      contents: read
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.95.0
         with:
           components: rustfmt, clippy
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
+
+      - name: Prepare isolated data home
+        env:
+          LICOUP_HOME: ${{ runner.temp }}/licoup-home
+        run: |
+          mkdir -p "$LICOUP_HOME"
+          chmod 700 "$LICOUP_HOME"
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy
+        run: cargo clippy --workspace --lib --bins -- -D warnings
+
+      - name: Run library tests
+        env:
+          LICOUP_HOME: ${{ runner.temp }}/licoup-home
+        run: cargo test --workspace --lib -- --test-threads=4
+
+  verify:
+    if: >-
+      (github.event_name == 'push' && (github.ref_name == 'release' || github.ref_name == 'macos-release-candidate' || startsWith(github.ref_name, 'release-candidate/'))) ||
+      (github.event_name == 'pull_request' && github.base_ref == 'release')
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Prepare isolated data home
+        env:
+          LICOUP_HOME: ${{ runner.temp }}/licoup-home
+        run: |
+          mkdir -p "$LICOUP_HOME"
+          chmod 700 "$LICOUP_HOME"
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -29,4 +77,9 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run tests
-        run: cargo test --workspace
+        env:
+          LICOUP_HOME: ${{ runner.temp }}/licoup-home
+        run: cargo test --workspace --jobs 4 -- --test-threads=1
+
+      - name: Build release signer example
+        run: cargo build --locked --example sign-cli-release

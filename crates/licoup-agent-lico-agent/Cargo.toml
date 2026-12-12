@@ -55,8 +55,3 @@ path = "src/bin/lico-agent-lico-agent.rs"
 # crate and reads its own package documents as data.
 [dev-dependencies]
 licoup-extension-contracts.workspace = true
-# The readiness-handshake tests pin the launch environment snapshot their fake
-# agent is steered through. That seam travels behind an explicit feature because
-# `cfg(test)` is false for a dependency, so this package's test build asks for
-# it exactly as the client's own test build does.
-licoup-agent-targets = { workspace = true, features = ["test-support"] }

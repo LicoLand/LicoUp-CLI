@@ -1,24 +1,12 @@
-//! Evolution wiring connecting workflow runtime to observation, cost, context,
-//! and strategy ports.
+//! Workflow callbacks expose run observations, recorded usage, context and
+//! strategy suggestions. Suggestions never grant execution permission.
 //!
-//! # Architecture & Governance
+//! A configured choice or adopted default takes precedence. Otherwise the
+//! candidate policy selects from the catalog under the current scope's
+//! admission rules. Catalog order alone does not authorize a suggestion.
 //!
-//! In accordance with `docs/plans/Plan.md` T07.2, D09, and D21:
-//! - Connects observation, cost, context, and strategy into existing workflow callbacks.
-//! - The Assistant receives usable facts and actionable suggestions via callbacks.
-//! - Strategy versions (from T06.1) feed selection without granting execution permission.
-//!   Every [`StrategySuggestion`] explicitly marks `has_execution_permission: false`.
-//!   The configured choice and the adopted default decide first; with neither, the
-//!   selection is routed by the candidate policy
-//!   ([`licoup_model_catalog::candidate_routing`]) over the same candidate catalog and the
-//!   effective scope admission, so an alternative the policy does not allow is never
-//!   suggested — including the first entry of the list, which is not a decision.
-//! - Permission, version, and resource recheck is strictly evaluated before any effect execution
-//!   through [`EffectRecheckContext::for_run_command`], the single construction path used by
-//!   the executor.
-//! - Group B (economics loop, T03–T06) is a separate Draft: integration seams are
-//!   strictly typed and wired against existing host-side seams, with gaps explicitly recorded
-//!   in [`GroupBIntegrationGaps`].
+//! [`recheck_before_effect`] checks authorization, revision and visit before
+//! execution. Resource checks use only the facts supplied by the caller.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -42,7 +30,7 @@ use licoup_workflow_store::{StrategyAuthorization, StrategyDefinition};
 // the callback facts that name conversations and memberships, the context
 // and strategy ports that read them, the ledger cost port bound to this
 // crate's own host-ports registry, the recheck context typed on this
-// crate's snapshot and command, and the Group B governance record.
+// crate's snapshot and command.
 pub use acativa::runtime::evolution::{
     AdoptedPlanningDefaultSeam, AgentModelOptionSeam, BudgetPoolReservationSeam,
     ContextManifestSummarySeam, DefaultEvolutionObservationPort, EffectRecheckFailure,
@@ -55,33 +43,6 @@ pub use acativa::runtime::evolution::{
 /// The callback's cost reading. The fields are the engine's; the name this
 /// host's callback envelope knows them by is its own.
 pub type CallbackCostFacts = acativa::runtime::evolution::EvolutionCostFacts;
-
-// ============================================================================
-// Group B Typed Integration Seams & Gap Tracking
-// ============================================================================
-
-/// Recorded status and gaps for the separate Group B (economics loop, T03–T06) Draft.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GroupBGapReport {
-    pub t03_observation_gap: &'static str,
-    pub t04_cost_budget_pool_gap: &'static str,
-    pub t05_context_composition_gap: &'static str,
-    pub t06_replaceable_strategy_gap: &'static str,
-}
-
-pub struct GroupBIntegrationGaps;
-
-impl GroupBIntegrationGaps {
-    pub fn report() -> GroupBGapReport {
-        GroupBGapReport {
-            t03_observation_gap: "assistant_continuity::observation with continuity_source_cursors is in group B branch (fix/t03-1-observation); wired here against run snapshots and NodeObservationSummary, whose producer is the T07.4 Node Facade observe() seam rather than native NodeObservation",
-            t04_cost_budget_pool_gap: "workflow_ledger graph_usage_budget_pools and graph_usage_reservations are in group B branch (fix/t04-1-usage-admission); wired here against workflow_ledger v2 numeric token accounting, so the configured budget pool and its reservations stay unavailable and the pre-effect budget recheck has no remaining-token fact to compare",
-            t05_context_composition_gap: "assistant_continuity::context multi-source refinement with parent grants is in group B branch (fix/t05-1-context); wired here against conversation run/causation metadata",
-            t06_replaceable_strategy_gap: "the replaceable strategy seam is wired to the non-learning candidate policy: an explicit user choice and an adopted default decide first, and every other selection is routed by domain::candidate_routing over the configured candidate catalog and the effective scope admission. Durable learned defaults and the qualification policy of domain::model_planning are not composed into this seam yet, so no learned default reaches a callback; the catalogue's ranking is not used to choose a model either, because the seam carries no price or intelligence facts",
-        }
-    }
-}
 
 #[derive(Default)]
 pub struct LedgerEvolutionCostPort;
@@ -201,13 +162,13 @@ impl DefaultEvolutionStrategyPort {
         self
     }
 
-    /// Adopt a revocable default strategy per D21.
+    /// Adopt a revocable default strategy.
     pub fn adopt_default(&self, default: AdoptedPlanningDefaultSeam) {
         let mut guard = self.defaults.write().unwrap_or_else(|p| p.into_inner());
         guard.insert(default.scope.clone(), default);
     }
 
-    /// Revoke an adopted strategy default per D21.
+    /// Revoke an adopted strategy default.
     pub fn revoke_strategy(&self, source_id: &str) {
         let mut guard = self.revocations.write().unwrap_or_else(|p| p.into_inner());
         guard.insert(source_id.to_owned());
@@ -227,7 +188,6 @@ impl EvolutionStrategyPort for DefaultEvolutionStrategyPort {
         candidates: &[AgentModelOptionSeam],
         explicit_user_choice: Option<&AgentModelOptionSeam>,
     ) -> Option<StrategySuggestion> {
-        // D09 / D21: Explicit user configuration strictly takes precedence.
         if let Some(user_choice) = explicit_user_choice
             && candidates.contains(user_choice)
         {
@@ -403,9 +363,7 @@ impl CallbackEvolutionEnricher {
 
     /// Supply the model options this host can actually run for a scope.
     ///
-    /// Only options present here can be suggested; an empty catalog (the state
-    /// until the T06 durable-defaults seam is wired) yields no strategy
-    /// suggestion at all, never a model the host has not been told about.
+    /// Only listed options can be suggested. An empty catalog yields no suggestion.
     pub fn with_strategy_candidates(mut self, candidates: Vec<AgentModelOptionSeam>) -> Self {
         self.strategy_candidates = candidates;
         self
@@ -636,10 +594,8 @@ impl<'a> EffectRecheckContext<'a> {
     /// by `snapshot.definition_digest`), so the check is an invariant assertion
     /// rather than a second read of mutable state.
     ///
-    /// Session-lock and token-budget facts stay `None` until the T07.4 node
-    /// facade and the T04 pool ports are reachable from the executor; see
-    /// [`GroupBIntegrationGaps`]. Callers holding those facts set the fields
-    /// directly.
+    /// Run commands do not supply session or budget facts. Callers with
+    /// those facts can provide them before checking the effect.
     pub fn for_run_command(
         run_id: &'a str,
         snapshot: &'a RunSnapshot,
@@ -739,7 +695,8 @@ pub fn recheck_before_effect(
         generation: ctx.current_generation,
         permission_verified: true,
         version_verified: true,
-        resource_verified: true,
+        resource_verified: (ctx.single_writer_registry.is_some() && ctx.session_id.is_some())
+            || (ctx.required_tokens.is_some() && ctx.token_budget_remaining.is_some()),
     })
 }
 
@@ -799,27 +756,6 @@ mod tests {
     }
 
     #[test]
-    fn test_group_b_gap_report_identifies_all_four_subsystems() {
-        let report = GroupBIntegrationGaps::report();
-        assert!(report.t03_observation_gap.contains("fix/t03-1-observation"));
-        assert!(
-            report
-                .t04_cost_budget_pool_gap
-                .contains("fix/t04-1-usage-admission")
-        );
-        assert!(
-            report
-                .t05_context_composition_gap
-                .contains("fix/t05-1-context")
-        );
-        assert!(
-            report
-                .t06_replaceable_strategy_gap
-                .contains("domain::candidate_routing")
-        );
-    }
-
-    #[test]
     fn test_strategy_suggestion_has_no_execution_permission() {
         let scope = PlanningScopeSeam {
             task_kind: "coding".into(),
@@ -849,7 +785,7 @@ mod tests {
     }
 
     #[test]
-    fn test_strategy_user_explicit_choice_precedence_d09() {
+    fn explicit_user_choice_precedes_adopted_defaults() {
         let port = DefaultEvolutionStrategyPort::new();
         let scope = PlanningScopeSeam {
             task_kind: "coding".into(),
@@ -892,7 +828,7 @@ mod tests {
     }
 
     #[test]
-    fn test_strategy_adopted_default_selection_and_revocation_d21() {
+    fn adopted_default_selection_and_revocation() {
         let scope = PlanningScopeSeam {
             task_kind: "review".into(),
             configuration: "default".into(),
@@ -1327,6 +1263,7 @@ mod tests {
         .expect("the command minted for the current visit executes");
         assert_eq!(receipt.generation, 2);
         assert_eq!(receipt.revision_digest, "rev-1");
+        assert!(!receipt.resource_verified);
 
         let failure = recheck_before_effect(&EffectRecheckContext::for_run_command(
             "run-1",

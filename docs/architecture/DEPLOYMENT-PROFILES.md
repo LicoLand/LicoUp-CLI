@@ -216,18 +216,17 @@ client failed.
 Not installing a package is a legitimate configuration, and the client must be
 able to say so. A missing optional runtime is a fact about this installation.
 
-## 9. What this milestone implements
+## 9. Contract enforcement
 
 | Part | State |
 |:---|:---|
 | The ownership table, the kernel rule and the closure | Implemented in the contract crate and pinned by its tests |
-| The profile list | Published by `deployment.schema.json` and checked against this document's shape; no installer selects a profile yet |
+| The profile list | Published by `deployment.schema.json` and checked against this document's shape |
 | The first-party package rule | Implemented as the manifest compatibility contract and enforced by the package store at install and at activation |
 | Package facts, lifecycle states and unavailability | Implemented in the contract crate and the package store |
 
-Selecting a profile, recommending packages at first launch and publishing an
-installation's deployment document are delivered by the package-pipeline
-milestone. This document does not claim a profile has been installed.
+A profile declaration does not select a profile or install a package. A
+recommendation is not evidence of installation.
 
 ## 10. Not claimed here
 

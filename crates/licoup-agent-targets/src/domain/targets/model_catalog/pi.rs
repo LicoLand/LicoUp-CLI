@@ -84,26 +84,19 @@ fn collect_pi_models_from_output(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(unix)]
-    use crate::domain::targets::support::display_path;
-    #[cfg(unix)]
-    use std::fs;
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn parses_pi_native_model_table() {
         let mut entries = BTreeMap::new();
-        let count = collect_pi_models_from_output(
-            "provider model context max-out thinking images\nacme alpha 1M 8K yes no\n",
-            &mut entries,
-        );
-        assert_eq!(count, 1);
+        let table = "provider model context max-out thinking images\nacme alpha 1M 8K yes no\n";
+        assert_eq!(collect_pi_models_from_output(table, &mut entries), 1);
         let model = entries.values().next().unwrap();
         assert_eq!(model.name, "acme/alpha");
         assert_eq!(model.display_name, "Alpha");
         assert_eq!(model.provider_id.as_deref(), Some("acme"));
         assert!(model.reasoning_efforts.contains(&"max".to_string()));
+        assert!(model.sources.contains("pi-cli:list-models"));
+        assert_eq!(collect_pi_models_from_output(table, &mut entries), 0);
     }
 
     #[test]
@@ -126,16 +119,9 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn successful_lookup_claims_a_native_refresh() {
-        let dir = std::env::temp_dir().join(format!("licoup-pi-models-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
-        let executable = dir.join("pi");
-        fs::write(
-            &executable,
-            "#!/bin/sh\nprintf 'provider model context max-out thinking images\\nacme alpha 1M 8K yes no\\n'\n",
-        )
-        .unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    fn empty_lookup_does_not_claim_a_native_refresh() {
+        let _pin =
+            crate::platform::user_shell_environment::pin_process_env_snapshot_for_testing(&[]);
         let catalog = model_catalog_for_target(
             &crate::port::fixtures::packaged(),
             "pi",
@@ -143,14 +129,16 @@ mod tests {
             &json!({
                 "enableAgentCliModelLookup": true,
                 "includeHistoryModelCatalog": false,
-                "piCliPath": display_path(executable),
+                "piCliPath": "/usr/bin/true",
             }),
         );
         assert!(
-            catalog["sources"]
+            !catalog["sources"]
                 .as_array()
                 .is_some_and(|sources| sources.contains(&json!("pi-cli:list-models")))
         );
-        fs::remove_dir_all(dir).unwrap();
+        assert!(catalog["diagnostics"].as_array().unwrap().contains(&json!({
+            "source": "pi-cli:list-models", "status": "empty"
+        })));
     }
 }

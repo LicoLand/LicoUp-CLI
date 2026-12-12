@@ -7,7 +7,7 @@
 //! hands the host **prepared values** built from observations, and refuses a
 //! prepared value that belongs to a replaced generation.
 //!
-//! The rules that matter for A34 are in the value, not the widget:
+//! The value, not the widget, enforces the display rules:
 //!
 //! - a reading nobody reported is [`Quality::Unknown`] with **no number**, so a
 //!   panel can draw "not reported" instead of a zero;

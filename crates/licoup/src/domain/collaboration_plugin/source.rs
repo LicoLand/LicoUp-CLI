@@ -1,6 +1,9 @@
 use super::manifest::validate_relative_path;
 use super::package::{InspectedPackage, inspect_package, write_inspected_package};
 use anyhow::{Result, anyhow, ensure};
+use licoup_foundation::upstream_endpoints::{
+    GITHUB_API_HOST, GITHUB_API_ORIGIN, GITHUB_HOST, GITHUB_ORIGIN,
+};
 use serde_json::Value;
 use std::fs;
 use std::io::Read;
@@ -50,7 +53,7 @@ impl GitHubSource {
     }
 
     fn archive_url(&self) -> Result<Url> {
-        let mut url = Url::parse("https://api.github.com")
+        let mut url = Url::parse(GITHUB_API_ORIGIN)
             .map_err(|_| anyhow!("collaboration_plugin_github_archive_url_invalid"))?;
         {
             let mut segments = url
@@ -78,7 +81,7 @@ fn normalize_github_repository(raw_url: &str) -> Result<(String, String, String)
         Url::parse(raw_url).map_err(|_| anyhow!("collaboration_plugin_github_url_invalid"))?;
     ensure!(
         parsed.scheme() == "https"
-            && parsed.host_str() == Some("github.com")
+            && parsed.host_str() == Some(GITHUB_HOST)
             && parsed.username().is_empty()
             && parsed.password().is_none()
             && parsed.port().is_none()
@@ -100,7 +103,7 @@ fn normalize_github_repository(raw_url: &str) -> Result<(String, String, String)
         segments[1].trim_end_matches(".git"),
         "collaboration_plugin_github_repository_invalid",
     )?;
-    let normalized_url = format!("https://github.com/{owner}/{repository}.git");
+    let normalized_url = format!("{GITHUB_ORIGIN}/{owner}/{repository}.git");
     Ok((normalized_url, owner, repository))
 }
 
@@ -130,10 +133,13 @@ pub(super) fn stage_github_package(
         .map_err(|_| anyhow!("collaboration_plugin_github_redirect_invalid"))?;
     ensure!(
         final_url.scheme() == "https"
-            && matches!(
-                final_url.host_str(),
-                Some("api.github.com" | "github.com" | "codeload.github.com")
-            ),
+            && final_url.port().is_none()
+            && final_url.username().is_empty()
+            && final_url.password().is_none()
+            && final_url.host_str().is_some_and(|host| {
+                matches!(host, GITHUB_API_HOST | GITHUB_HOST)
+                    || host.strip_prefix("codeload.") == Some(GITHUB_HOST)
+            }),
         "collaboration_plugin_github_redirect_invalid"
     );
     let expected_commit = source
@@ -266,7 +272,7 @@ mod tests {
             Some("0123456789abcdef0123456789abcdef01234567")
         );
         let archive_url = source.archive_url().unwrap();
-        assert_eq!(archive_url.host_str(), Some("api.github.com"));
+        assert_eq!(archive_url.host_str(), Some(GITHUB_API_HOST));
         assert!(archive_url.path().contains("/tarball/"));
     }
 

@@ -2447,7 +2447,7 @@ fn qualification_persists_synthetic_evidence_and_invalidates_only_changed_identi
             tool_contract_digest: "identity:unselected-tools".into(),
             adapter_runtime_digest: "identity:unselected-adapter".into(),
             dataset_version: format!("identity:membership:{agent}:one"),
-            policy_revision: "draft-1".into(),
+            policy_revision: "qualification-v1".into(),
         }
     };
     let other = identity.clone();

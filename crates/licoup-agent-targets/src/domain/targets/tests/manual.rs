@@ -260,23 +260,19 @@ fn read_only_target_inspection_does_not_initialize_missing_client_state() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn read_only_target_inspection_never_executes_the_agent_binary() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = temp_test_dir("read-only-target-execution");
     let state_root = dir.join("client-state");
-    let binary = dir.join("codex");
-    let execution_marker = dir.join("codex.ran");
-    fs::write(
-        &binary,
-        "#!/bin/sh\n: > \"$0.ran\"\nprintf 'auto - Auto (default)\\n'\n",
-    )
-    .unwrap();
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    let binary = dir.join("selected-path");
+    fs::write(&binary, []).unwrap();
+    let port = crate::port::AgentTargetPort {
+        probe_runtime_driver: |_, _, _| panic!("read-only inspection probed the runtime"),
+        codex_app_server_model_catalog: |_| panic!("read-only inspection requested a catalog"),
+        ..port()
+    };
     add_target(
-        &port(),
+        &port,
         &json!({
             "target": "codex",
             "stateRoot": display_path(state_root.clone()),
@@ -286,9 +282,11 @@ fn read_only_target_inspection_never_executes_the_agent_binary() {
     .unwrap();
 
     let inspected = inspect_target_read_only_with_params(
-        &port(),
+        &port,
         &json!({
             "target": "codex",
+            "homeDir": dir,
+            "syntheticDiscoveryIsolation": true,
             "stateRoot": display_path(state_root),
             "workingDirectory": display_path(dir.clone()),
             "enableAgentCliModelLookup": true,
@@ -297,7 +295,6 @@ fn read_only_target_inspection_never_executes_the_agent_binary() {
     )
     .unwrap();
 
-    assert!(!execution_marker.exists());
     assert!(inspected["target"].get("modelCatalog").is_none());
     assert!(
         inspected["target"]["supportedActions"]

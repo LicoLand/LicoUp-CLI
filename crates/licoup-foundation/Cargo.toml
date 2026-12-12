@@ -25,7 +25,10 @@ uuid.workspace = true
 zip.workspace = true
 zeroize.workspace = true
 
-
+[build-dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+url.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

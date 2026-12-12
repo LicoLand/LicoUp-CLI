@@ -24,6 +24,11 @@ ports and presentation. This repository owns request admission in
 `crates/licoup/src/bin/licoup/stdio_rpc/`, and host supervision in
 `crates/licoup/src/bin/licoup/conversation_host.rs`.
 
+In `schemas/client_bridge/manifest.json`, `schema` and `rustOutput` are
+relative to the CLI repository. `dartOutput` and the `consumer` paths in
+`schemas/client_bridge/model_selection.json` are relative to the consuming
+Flutter package, independent of its checkout layout.
+
 ## Refactor requirements for control and causal observation
 
 Control priority must extend through transport, frame decoding, preparation and

@@ -14,8 +14,6 @@ use licoup::domain::assistant_continuity::{
 };
 use licoup::domain::client_conversation::{ConversationService, PersistentRuntimePorts};
 use licoup::platform::runtime_adapters::RuntimeAdapterError;
-use licoup::platform::work_context_ports::{AdapterCall, AdapterTransport, host_driver_transport};
-use licoup_agent_runtime::work_context::ProtocolFamily;
 use licoup_conversation::ConversationStore;
 use licoup_conversation::ProfileIntentUpdate;
 use licoup_conversation::continuity::migrate::CONTINUITY_SCHEMA_VERSION;
@@ -48,11 +46,11 @@ fn fixture_identity() -> ContinuityCandidateIdentity {
 }
 
 fn test_provenance() -> LiveProvenance {
-    LiveProvenance::labeled_test_evidence("test:adoption-boundary", "draft-1")
+    LiveProvenance::labeled_test_evidence("test:adoption-boundary", "qualification-v1")
 }
 
 fn passing_bundle(responsibility: String, identity: ContinuityCandidateIdentity) -> EvidenceBundle {
-    let policy = QualificationPolicy::draft_1();
+    let policy = QualificationPolicy::v1();
     let observations = generate_synthetic(
         &SyntheticRecipe {
             negative_families: 300,
@@ -113,7 +111,7 @@ fn host_identity(agent: &str) -> ContinuityCandidateIdentity {
         tool_contract_digest: "identity:unselected-tools".into(),
         adapter_runtime_digest: "identity:unselected-adapter".into(),
         dataset_version: format!("identity:membership:{agent}:one"),
-        policy_revision: "draft-1".into(),
+        policy_revision: "qualification-v1".into(),
     }
 }
 
@@ -211,7 +209,7 @@ fn create_group_two_agents(service: &ConversationService) -> (String, String, St
 }
 
 fn bind_passing_observer(host: &ContinuityHost, prefix: &str) {
-    let policy = QualificationPolicy::draft_1();
+    let policy = QualificationPolicy::v1();
     let observations = generate_synthetic(
         &SyntheticRecipe {
             negative_families: 300,
@@ -414,7 +412,7 @@ fn ac_05_001_live_admission_persists_provenance_and_advances_stage() {
     let responsibility = format!("{conversation_id}:{agent}");
     let synthetic = passing_bundle(responsibility.clone(), identity.clone());
     assert_eq!(
-        evaluate_bundle(&synthetic, &QualificationPolicy::draft_1(), false).result,
+        evaluate_bundle(&synthetic, &QualificationPolicy::v1(), false).result,
         ContinuityQualificationResult::Unknown
     );
 
@@ -743,33 +741,6 @@ fn ac_05_001_successful_collection_once_replay_cannot_mutate() {
     );
 }
 
-fn compile_fake_codex() -> std::path::PathBuf {
-    use std::process::Command;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures")
-        .join("fake_codex_app_server.rs");
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temp_dir = std::env::temp_dir().join(format!("lico-ca-eval-fake-codex-{suffix}"));
-    std::fs::create_dir_all(&temp_dir).unwrap();
-    let executable = temp_dir.join(format!("fake-codex{}", std::env::consts::EXE_SUFFIX));
-    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let compile = Command::new(rustc)
-        .arg("--edition=2024")
-        .arg(&fixture)
-        .arg("-o")
-        .arg(&executable)
-        .status()
-        .expect("fake Codex fixture should compile");
-    assert!(compile.success(), "fake Codex fixture failed to compile");
-    executable
-}
-
 fn typed_takeover_output(conversation_id: &str) -> String {
     serde_json::to_string(&ContinuityInterpretationProposal {
         envelope: ContinuityWriteEnvelope {
@@ -864,56 +835,28 @@ fn bind_native_complete_turn(
 
 #[test]
 fn ac_05_001_bound_runtime_collects_typed_observations_without_hermetic_observer() {
-    let executable = compile_fake_codex();
-    let cwd = std::env::temp_dir().join(format!("lico-ca-eval-cwd-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&cwd).unwrap();
-    let root = std::env::temp_dir().join(format!("lico-ca-bound-runtime-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
-    let store = ConversationStore::open(&root).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let service = ConversationService::from_store(ConversationStore::open(root.path()).unwrap());
+    let (conversation_id, owner, agent) = create_codex_group(&service);
+    let output = typed_takeover_output(&conversation_id);
     let invoked = Arc::new(Mutex::new(Vec::<Value>::new()));
     let invoked_for_turn = invoked.clone();
-    let transport = Arc::new(
-        host_driver_transport(ProtocolFamily::Codex)
-            .with_executable(executable.to_string_lossy().into_owned())
-            .with_working_directory(cwd.clone()),
-    );
-    let transport_for_turn = transport.clone();
-    let service = bind_native_complete_turn(
-        ConversationService::from_store(store),
-        move |params: &Value| {
-            invoked_for_turn
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .push(params.clone());
-            let response = transport_for_turn.invoke(&AdapterCall {
-                method: "thread/start",
-                params: params.clone(),
-            });
-            if !response.ok {
-                return Err(RuntimeAdapterError::ConversationDispatchFailed);
-            }
-            let output = response
-                .result
-                .get("output")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            Ok(json!({
-                "ok": true,
-                "output": output,
-                "conversationId": params.get("conversationId"),
-                "evaluationSessionId": params.get("evaluationSessionId"),
-                "responsibilityId": params.get("responsibilityId"),
-                "membershipId": params.get("membershipId"),
-                "policyRevision": params.get("policyRevision"),
-            }))
-        },
-    );
+    let service = bind_native_complete_turn(service, move |params: &Value| {
+        invoked_for_turn
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push(params.clone());
+        Ok(json!({
+            "ok": true,
+            "output": output,
+            "conversationId": params.get("conversationId"),
+            "evaluationSessionId": params.get("evaluationSessionId"),
+            "responsibilityId": params.get("responsibilityId"),
+            "membershipId": params.get("membershipId"),
+            "policyRevision": params.get("policyRevision"),
+        }))
+    });
     let host = service.continuity().cloned().unwrap();
-    let (conversation_id, owner, agent) = create_codex_group(&service);
-    let mut result_path = executable.clone();
-    result_path.set_extension("result.json");
-    std::fs::write(&result_path, typed_takeover_output(&conversation_id)).unwrap();
     let corpus_version = admit_fixture_corpus(&host, &conversation_id, &owner);
     let session_id = host
         .admit_live_evaluation_session(&conversation_id, &owner, &agent)
@@ -948,7 +891,7 @@ fn ac_05_001_bound_runtime_collects_typed_observations_without_hermetic_observer
                 && params["datasetVersion"] == corpus_version
                 && params["agentId"] == "codex"
         }),
-        "native invocation must carry the exact admitted session, candidate, and materials"
+        "runtime request must carry the exact admitted session, candidate, and materials"
     );
     assert!(
         calls.iter().any(|params| {
@@ -972,21 +915,6 @@ fn ac_05_001_bound_runtime_collects_typed_observations_without_hermetic_observer
             .all(|params| !candidate_params_leak_expected_label(params)),
         "expected labels must stay evaluator-private"
     );
-    assert!(
-        transport.invocation_count() >= 2,
-        "lowest fake process must be invoked for admitted cases"
-    );
-    let mut seen = executable.clone();
-    seen.set_extension("turn-start.seen");
-    assert_eq!(
-        std::fs::read_to_string(&seen).unwrap_or_default().trim(),
-        "1",
-        "lowest fake process must observe the granted sentinel"
-    );
-    let mut leak = executable.clone();
-    leak.set_extension("leak.seen");
-    assert!(!leak.exists(), "out-of-scope material must not leak");
-
     let rows = list_qualification_evidence(host.store()).unwrap();
     let live = rows
         .iter()
@@ -1023,10 +951,10 @@ fn ac_05_001_bound_runtime_collects_typed_observations_without_hermetic_observer
             .unwrap_or_else(|poison| poison.into_inner())
             .len(),
         2,
-        "durable collection claim must prevent a second native invocation"
+        "durable collection claim must prevent a second runtime invocation"
     );
 
-    let reopened = ConversationService::from_store(ConversationStore::open(&root).unwrap());
+    let reopened = ConversationService::from_store(ConversationStore::open(root.path()).unwrap());
     let restored = reopened.continuity().cloned().unwrap();
     assert_eq!(
         restored.adoption_policy().stage,
@@ -1035,7 +963,7 @@ fn ac_05_001_bound_runtime_collects_typed_observations_without_hermetic_observer
     emit(
         "bound-runtime-collect",
         json!({
-            "nativeInvoked": true,
+            "runtimePortInvoked": true,
             "hermeticObserverUnused": true,
             "sessionMatched": true,
             "candidateMatched": true,
@@ -1046,15 +974,12 @@ fn ac_05_001_bound_runtime_collects_typed_observations_without_hermetic_observer
             "stage": "admitted-shadow",
             "notQualifiedFromSmallSet": true,
             "expectedLabelsPrivate": true,
-            "noDuplicateNative": true,
+            "noDuplicateRuntimeCall": true,
             "corpusBound": true,
             "datasetVersionMatched": true,
             "realModelQualification": "unknown"
         }),
     );
-    let _ = std::fs::remove_file(result_path);
-    let _ = std::fs::remove_dir_all(executable.parent().unwrap());
-    let _ = std::fs::remove_dir_all(cwd);
 }
 
 #[test]

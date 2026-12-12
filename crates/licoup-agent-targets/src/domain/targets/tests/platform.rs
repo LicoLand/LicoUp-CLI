@@ -204,7 +204,7 @@ fn scan_uses_running_process_names_as_local_detection_signal() {
 fn find_binary_in_dirs_accepts_windows_command_wrappers() {
     let dir = temp_test_dir("windows-command-wrapper");
     let wrapper = dir.join("codex.cmd");
-    fs::write(&wrapper, "@echo off\r\n").unwrap();
+    fs::write(&wrapper, []).unwrap();
 
     let found = binaries::find_binary_in_dirs(&["codex"], &[dir]).unwrap();
     assert!(

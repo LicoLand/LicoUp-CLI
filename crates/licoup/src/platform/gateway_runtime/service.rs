@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 pub const REPORT_SCHEMA: &str = "licoup.gateway-runtime.v1";
-pub const DEFAULT_PORT: u16 = 15_722;
+pub use licoup_private_gateway::DEFAULT_PORT;
 const RUNTIME_STATE: &str = "gateway";
 
 pub fn state_directory() -> Result<PathBuf> {

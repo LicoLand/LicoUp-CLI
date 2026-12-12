@@ -56,9 +56,8 @@ pub use evolution::{
     CallbackSuggestions, DefaultEvolutionContextPort, DefaultEvolutionObservationPort,
     DefaultEvolutionStrategyPort, EffectRecheckContext, EffectRecheckFailure, EffectRecheckReceipt,
     EvolutionContextPort, EvolutionCostPort, EvolutionObservationPort, EvolutionStrategyPort,
-    GroupBGapReport, GroupBIntegrationGaps, LedgerEvolutionCostPort, NodeObservationSummary,
-    PlanningScopeSeam, StrategySourceSeam, StrategySuggestion, StrategyVersionSeam,
-    recheck_before_effect,
+    LedgerEvolutionCostPort, NodeObservationSummary, PlanningScopeSeam, StrategySourceSeam,
+    StrategySuggestion, StrategyVersionSeam, recheck_before_effect,
 };
 pub use node::{
     CancellationFacts, InvocationRecord, NodeExecutionError, NodeExecutionOutcome,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test-only SDK agent: an escaped child closes all stdio and keeps writing.
+"""Isolation probe: an escaped child closes all stdio and keeps writing.
 
 Fork happens before SDK worker threads exist. Each write and cleanup command is
 bound to a per-run nonce in a unique synthetic cwd. No PID is ever signalled by
@@ -13,7 +13,7 @@ import signal
 import sys
 import time
 
-sdk, route, nonce = sys.argv[1:4]
+sample, route, nonce = sys.argv[1:4]
 root = Path.cwd()
 
 
@@ -60,16 +60,4 @@ else:
         os._exit(0)
     record("writer-attempt.json", {"nonce": nonce, "route": route, "outcome": "forked", "pid": child})
 
-sys.path.insert(0, sdk)
-from licoup_agent_sdk import Agent, Carrier
-
-
-class SyntheticWriterAgent(Agent):
-    id = "dev.example.agent.silent-writer"
-    capabilities = ("dev.example.agent/silent-writer",)
-
-    def run(self, invocation, emit):
-        emit.terminal({"outcome": "succeeded"})
-
-
-raise SystemExit(Carrier(SyntheticWriterAgent()).serve())
+os.execv(sys.executable, [sys.executable, "-B", sample])

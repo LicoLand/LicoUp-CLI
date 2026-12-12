@@ -25,14 +25,14 @@ use licoup::platform::extension_host::isolation::{
 };
 use serde_json::json;
 
+#[cfg(unix)]
+use crate::support::pid_alive;
 use crate::support::{
-    Sandbox, activate, carrier, carrier_result, host_of, payload_of, policy, programs, settle,
-    shell_program,
+    Sandbox, activate, carrier, carrier_result, host_of, payload_of, policy, programs,
+    sample_program, sample_with_probe, settle, shell_probe,
 };
 #[cfg(target_os = "macos")]
 use crate::support::{carrier_spec, python_program, python_runtime, read_text, wait_for};
-#[cfg(unix)]
-use crate::support::{failure_of, pid_alive};
 
 #[test]
 fn the_capability_report_matches_what_this_host_can_enforce() {
@@ -75,7 +75,7 @@ fn the_capability_report_matches_what_this_host_can_enforce() {
             programs(
                 "acme.unavailable/ext",
                 "1.0.0",
-                shell_program(&sandbox, "respond", "x", &sandbox.instance_root("x")),
+                shell_probe(&sandbox, &sandbox.instance_root("x"), r#"exit 0"#),
             ),
             policy(IsolationMode::Restricted, sandbox.root()),
         )
@@ -259,7 +259,11 @@ fn cpu_and_file_ceilings_are_enforced_and_reported() {
         programs(
             "acme.spin/ext",
             "1.0.0",
-            shell_program(&sandbox, "spin", "", &sandbox.instance_root("spin")),
+            shell_probe(
+                &sandbox,
+                &sandbox.instance_root("spin"),
+                r#"while :; do :; done"#,
+            ),
         ),
         policy(IsolationMode::TrustedLocal, sandbox.root()).with_limits(ResourceLimits {
             // One second of CPU can take much longer than a second of wall time
@@ -271,12 +275,9 @@ fn cpu_and_file_ceilings_are_enforced_and_reported() {
         }),
     );
     let host = host_of(spin.clone());
-    let receipt = activate(&host, "acme.spin/ext", &["acme.spin/run"]).expect("activate");
     let started = std::time::Instant::now();
-    let failure = match host.begin("acme.spin/run", &json!({"input": "spin"})) {
-        Err(failure) => failure,
-        Ok(call) => failure_of(&host, &call.binding, Duration::from_secs(40)),
-    };
+    let failure = activate(&host, "acme.spin/ext", &["acme.spin/run"])
+        .expect_err("the CPU-bound probe cannot finish initialization");
     let elapsed = started.elapsed();
     assert_eq!(
         failure.code, "extension_carrier_crashed",
@@ -286,7 +287,7 @@ fn cpu_and_file_ceilings_are_enforced_and_reported() {
         elapsed >= Duration::from_millis(700),
         "the CPU ceiling applied before the process died: {elapsed:?}"
     );
-    let facts = spin.facts(&receipt.instance_id).expect("facts");
+    let facts = spin.facts("instance-1").expect("facts");
     assert_eq!(facts.enforced.cpu_seconds, Some(1));
     assert!(
         facts.exit().expect("observed exit").signal.is_some(),
@@ -299,7 +300,11 @@ fn cpu_and_file_ceilings_are_enforced_and_reported() {
         programs(
             "acme.bomb/ext",
             "1.0.0",
-            shell_program(&sandbox, "writebomb", "writebomb", &bomb_root),
+            sample_with_probe(
+                &sandbox,
+                &bomb_root,
+                r#"/bin/dd if=/dev/zero of=bomb bs=4096 count=64 2>/dev/null; exec "$@""#,
+            ),
         ),
         policy(IsolationMode::TrustedLocal, sandbox.root()).with_limits(ResourceLimits {
             call_wall_ms: 8_000,
@@ -313,14 +318,14 @@ fn cpu_and_file_ceilings_are_enforced_and_reported() {
         .begin("acme.bomb/run", &json!({"input": "write"}))
         .expect("admit");
     assert_eq!(
-        payload_of(settle(&host, &call.binding, Duration::from_secs(10)))["marker"],
-        json!("writebomb")
+        payload_of(settle(&host, &call.binding, Duration::from_secs(10)))["outcome"],
+        json!("succeeded")
     );
     let size = std::fs::metadata(bomb_root.join("bomb"))
-        .map(|metadata| metadata.len())
-        .unwrap_or(0);
+        .expect("the writer reached the file ceiling")
+        .len();
     assert!(
-        size <= 64 * 1024,
+        size > 0 && size <= 64 * 1024,
         "the file ceiling bounded the write instead of the disk: {size}"
     );
     assert_eq!(
@@ -353,7 +358,7 @@ fn a_memory_ceiling_is_claimed_only_where_the_platform_enforces_it() {
         programs(
             "acme.mem/ext",
             "1.0.0",
-            shell_program(&sandbox, "respond", "mem", &sandbox.instance_root("mem")),
+            shell_probe(&sandbox, &sandbox.instance_root("mem"), r#"exit 0"#),
         ),
         policy(IsolationMode::TrustedLocal, sandbox.root()).with_limits(requested),
     );
@@ -378,12 +383,7 @@ fn the_grant_and_its_revocation_are_recorded_without_retracting_effects() {
         programs(
             "acme.record/ext",
             "1.0.0",
-            shell_program(
-                &sandbox,
-                "delayed",
-                "recorded",
-                &sandbox.instance_root("record"),
-            ),
+            sample_program(&sandbox, &sandbox.instance_root("record")),
         ),
         policy(IsolationMode::TrustedLocal, sandbox.root()).with_network(NetworkGrant::Denied),
     );
@@ -429,8 +429,8 @@ fn the_grant_and_its_revocation_are_recorded_without_retracting_effects() {
         .expect_err("withdrawn admission");
     assert_eq!(failure.presentation_args.get("reason"), Some("withdrawn"));
     assert_eq!(
-        payload_of(settle(&host, &call.binding, Duration::from_secs(5)))["marker"],
-        json!("recorded")
+        payload_of(settle(&host, &call.binding, Duration::from_secs(5)))["outcome"],
+        json!("succeeded")
     );
     assert_eq!(
         carrier
@@ -479,11 +479,7 @@ fn an_out_of_bounds_declaration_is_refused_before_any_process_starts() {
     let mut programs = StaticPrograms::new();
     let base = |instance: PathBuf| {
         ResolvedProgram::new("/bin/sh")
-            .with_args([
-                sandbox.agent_script().display().to_string(),
-                "respond".to_owned(),
-                "rogue".to_owned(),
-            ])
+            .with_args(["-c", "exit 0"])
             .with_read_root(sandbox.fixture_dir())
             .with_write_root(instance)
     };

@@ -3,8 +3,8 @@
 //! What is real here: the production [`PackageStore`] (an archive imported and
 //! recorded the way a user's package is), the production [`ExtensionRuntime`]
 //! composition, the production isolation carrier, and a real program started on
-//! real pipes. What is synthetic: the package, its manifest and its entry point,
-//! all created under a temporary root. No user file, account, credential or
+//! real pipes. The temporary archive packages the published SDK sample and its
+//! reference carrier under a synthetic manifest. No user file, account, credential or
 //! service is touched.
 //!
 //! The four cases exist because they are the four ways a program source can say
@@ -26,7 +26,7 @@ use licoup_extension_contracts::wire;
 use serde_json::{Value, json};
 
 /// The capability the synthetic package's `agent-execution` profile serves.
-const CAPABILITY: &str = "dev.example.agent/run";
+const CAPABILITY: &str = "dev.example.agent/stream";
 
 /// One temporary managed root holding one imported package archive.
 struct Fixture {
@@ -88,7 +88,7 @@ fn manifest_json(id: &str, version: &str, runtime: Value, profiles: Value) -> Ve
         "activation": "on-demand",
         "requires": [],
         "optionalRequires": [],
-        "permissions": [{ "capability": "dev.example.agent/run", "scope": "self" }],
+        "permissions": [{ "capability": CAPABILITY, "scope": "self" }],
         "contributions": [],
     })
     .to_string()
@@ -110,57 +110,27 @@ fn agent_profile() -> Value {
     json!([{ "id": "agent-execution", "major": 1, "capabilities": [CAPABILITY] }])
 }
 
-/// The fixture entry point, written by the test so the marker is explicit.
-///
-/// It speaks the published C09 line protocol with shell builtins only, so it
-/// needs no second binary and no runtime of its own.
-const ENTRY_SCRIPT: &str = r#"#!/bin/sh
-send() { printf '%s\n' "$1"; }
-take_id() {
-  rest="${1#*\"id\":}"
-  REQ_ID="${rest%%[!0-9]*}"
-}
-while IFS= read -r line; do
-  case "$line" in
-    *'"method":"extension.initialize"'*)
-      take_id "$line"
-      send '{"jsonrpc":"2.0","method":"extension.ready","params":{"profiles":["agent-execution"]}}'
-      send "{\"jsonrpc\":\"2.0\",\"id\":$REQ_ID,\"result\":{\"protocol\":{\"major\":1,\"minimumMinor\":0},\"maxFrameBytes\":65536,\"profiles\":[\"agent-execution\"]}}"
-      ;;
-    *'"method":"agent.describe"'*)
-      take_id "$line"
-      send "{\"jsonrpc\":\"2.0\",\"id\":$REQ_ID,\"result\":{\"id\":\"dev.example.agent.fixture\",\"instanceKind\":\"executable\",\"inputKinds\":[\"text\"],\"capabilities\":[\"dev.example.agent/run\"],\"interfaceVersion\":\"1.0.0\",\"usage\":\"unavailable\",\"cancel\":\"unsupported\",\"resume\":\"unsupported\"}}"
-      ;;
-    *'"method":"agent.execute"'*)
-      take_id "$line"
-      rest="${line#*\"invocationRef\":\"}"
-      REF="${rest%%\"*}"
-      send "{\"jsonrpc\":\"2.0\",\"id\":$REQ_ID,\"result\":{\"invocationRef\":\"$REF\",\"outcome\":\"accepted\"}}"
-      send "{\"jsonrpc\":\"2.0\",\"method\":\"agent.event\",\"params\":{\"invocationRef\":\"$REF\",\"sequence\":1,\"kind\":\"terminal\",\"body\":{\"outcome\":\"succeeded\",\"marker\":\"package-program\"}}}"
-      ;;
-    *'"method":"extension.shutdown"'*)
-      take_id "$line"
-      send "{\"jsonrpc\":\"2.0\",\"id\":$REQ_ID,\"result\":{\"outcome\":\"stopped\"}}"
-      exit 0
-      ;;
-    *) : ;;
-  esac
-done
-"#;
-
-/// Import one process package whose entry is the fixture script.
-fn import_process_package(fixture: &Fixture, id: &str, version: &str) -> Vec<u8> {
+fn import_process_package(fixture: &Fixture, id: &str, version: &str, python: &Path) {
+    const ENTRY: &str = "samples/minimal-specialist/agent.py";
     let bytes = archive(&[
         (
             "manifest.json",
             manifest_json(
                 id,
                 version,
-                json!({ "mode": "process", "entry": "agent.sh", "runtimeRef": "user:sh" }),
+                json!({ "mode": "process", "entry": ENTRY, "runtimeRef": format!("user:{}", python.display()) }),
                 agent_profile(),
             ),
         ),
-        ("agent.sh", ENTRY_SCRIPT.as_bytes().to_vec()),
+        (
+            ENTRY,
+            std::fs::read(crate::support::reference_sample()).expect("SDK sample"),
+        ),
+        (
+            "python/licoup_agent_sdk.py",
+            std::fs::read(crate::support::reference_sdk_dir().join("licoup_agent_sdk.py"))
+                .expect("reference SDK"),
+        ),
     ]);
     let store = fixture.store();
     store
@@ -175,13 +145,18 @@ fn import_process_package(fixture: &Fixture, id: &str, version: &str) -> Vec<u8>
             &bytes,
         )
         .expect("local import");
-    bytes
 }
 
 #[test]
 fn an_installed_package_program_is_started_and_settled_by_the_host() {
     let fixture = Fixture::new("installed");
-    import_process_package(&fixture, "dev.example.agent.fixture", "1.0.0");
+    let python = crate::support::python_runtime();
+    import_process_package(
+        &fixture,
+        "dev.example.agent.fixture",
+        "1.0.0",
+        &python.executable,
+    );
     let runtime = ExtensionRuntime::open(fixture.root(), IsolationMode::TrustedLocal)
         .expect("the composed runtime opens over the package store root");
 
@@ -196,20 +171,13 @@ fn an_installed_package_program_is_started_and_settled_by_the_host() {
             &["agent-execution".to_owned()],
         )
         .expect("the installed package resolves to a program");
-    assert_eq!(
-        program
-            .executable
-            .file_name()
-            .and_then(|name| name.to_str()),
-        Some("sh"),
-        "a user: runtime reference resolves the user's own interpreter"
-    );
+    assert_eq!(program.executable, python.executable);
     let entry = program
         .args
         .first()
         .expect("the entry is the interpreter's argument");
     assert!(
-        entry.ends_with("agent.sh"),
+        entry.ends_with("samples/minimal-specialist/agent.py"),
         "the interpreter runs the package's own entry: {entry}"
     );
 
@@ -231,7 +199,7 @@ fn an_installed_package_program_is_started_and_settled_by_the_host() {
     assert_eq!(report["outcome"]["state"], "completed");
     assert_eq!(
         report["outcome"]["payload"],
-        json!({"outcome": "succeeded", "marker": "package-program"}),
+        json!({"outcome": "succeeded"}),
         "the program's own terminal body is the settled payload"
     );
     assert_eq!(report["profile"], "agent-execution");
@@ -317,11 +285,11 @@ fn a_package_that_does_not_declare_agent_execution_is_not_enabled() {
             manifest_json(
                 "dev.example.agent.other",
                 "1.0.0",
-                json!({ "mode": "process", "entry": "agent.sh", "runtimeRef": "user:sh" }),
+                json!({ "mode": "process", "entry": "unused.sh", "runtimeRef": "user:sh" }),
                 json!([]),
             ),
         ),
-        ("agent.sh", ENTRY_SCRIPT.as_bytes().to_vec()),
+        ("unused.sh", Vec::new()),
     ]);
     let store = fixture.store();
     store

@@ -2,7 +2,11 @@ use super::*;
 
 #[test]
 fn turn_state_binds_exact_session_and_finishes_from_terminal_result() {
-    let config = config(json!({"model": "fake-model"}), "hello", "native-session");
+    let config = config(
+        json!({"model": "requested-model"}),
+        "hello",
+        "native-session",
+    );
     let identity = LaunchIdentity::new("claude", &config, Some(&absolute_test_cwd()));
     let mut state = ClaudeCodeParser::new(&config, &identity, Some("native-session".to_string()));
     assert!(

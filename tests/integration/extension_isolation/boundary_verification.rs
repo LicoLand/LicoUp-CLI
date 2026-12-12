@@ -30,14 +30,15 @@ use licoup::platform::extension_host::isolation::{
     ObservedExit, PlatformConfinement, ReleaseScope, ResolvedProgram, ResourceDeclaration,
     ResourceLimits, RevocationReason, Support,
 };
+#[cfg(target_os = "macos")]
 use serde_json::json;
 
 use crate::support::{
     Sandbox, activate, carrier, carrier_result, carrier_spec, host_of, pid_alive, policy, programs,
-    python_program, python_runtime, read_text, settle, shell_program, wait_for,
+    python_program, python_runtime, read_text, sample_program, shell_probe, wait_for,
 };
 #[cfg(target_os = "macos")]
-use crate::support::{payload_of, reference_sample, reference_sdk_dir};
+use crate::support::{payload_of, reference_sample, reference_sdk_dir, settle};
 
 /// A declaration for the record tests, without any process behind it.
 fn declaration(instance_id: &str) -> ResourceDeclaration {
@@ -146,8 +147,7 @@ fn a_restricted_program_may_not_redeclare_host_owned_environment() {
             key.to_ascii_lowercase().replace('_', "-")
         );
         let instance = sandbox.instance_root(&format!("reserved-{}", key.to_ascii_lowercase()));
-        let program =
-            shell_program(&sandbox, "respond", "reserved", &instance).with_env(key, "/outside");
+        let program = shell_probe(&sandbox, &instance, r#"exit 0"#).with_env(key, "/outside");
         let carrier = carrier(
             programs(&package, "1.0.0", program),
             policy(IsolationMode::Restricted, sandbox.root()),
@@ -168,13 +168,8 @@ fn a_restricted_program_may_not_redeclare_host_owned_environment() {
     }
 
     // A declaration the host does not own still reaches the program.
-    let program = shell_program(
-        &sandbox,
-        "respond",
-        "benign",
-        &sandbox.instance_root("benign"),
-    )
-    .with_env("LICOUP_TEST_MARKER", "declared-by-the-program");
+    let program = sample_program(&sandbox, &sandbox.instance_root("benign"))
+        .with_env("LICOUP_TEST_MARKER", "declared-by-the-program");
     let carrier = carrier(
         programs("acme.benign/ext", "1.0.0", program),
         policy(IsolationMode::Restricted, sandbox.root()),
@@ -186,8 +181,8 @@ fn a_restricted_program_may_not_redeclare_host_owned_environment() {
         .begin("acme.benign/run", &json!({"input": "go"}))
         .expect("admit");
     assert_eq!(
-        payload_of(settle(&host, &call.binding, Duration::from_secs(8)))["marker"],
-        json!("benign")
+        payload_of(settle(&host, &call.binding, Duration::from_secs(8)))["outcome"],
+        json!("succeeded")
     );
     assert!(carrier.facts(&receipt.instance_id).is_some());
 }
@@ -197,19 +192,21 @@ fn a_restricted_program_may_not_redeclare_host_owned_environment() {
 fn a_restricted_probe_sees_host_owned_environment_pinned() {
     let sandbox = Sandbox::new("env-pinned");
     let instance = sandbox.instance_root("envpinned");
-    let program = shell_program(&sandbox, "env", "", &instance)
+    let program = shell_probe(&sandbox, &instance, r#"set > env.txt"#)
         .with_env("LICOUP_TEST_MARKER", "declared-by-the-program");
     let carrier = carrier(
         programs("acme.envpinned/ext", "1.0.0", program),
         policy(IsolationMode::Restricted, sandbox.root()),
     );
-    let host = host_of(carrier.clone());
-    activate(&host, "acme.envpinned/ext", &["acme.envpinned/run"]).expect("activate");
-    let call = host
-        .begin("acme.envpinned/run", &json!({"input": "env"}))
-        .expect("admit");
-    settle(&host, &call.binding, Duration::from_secs(8));
-
+    let session = carrier
+        .start(&carrier_spec(
+            "acme.envpinned/ext",
+            "1.0.0",
+            "env-pinned",
+            1,
+        ))
+        .expect("start environment probe");
+    carrier.shutdown(&session).expect("release confined probe");
     let environment =
         read_text(&instance.join("env.txt")).expect("the fixture wrote its environment");
     for key in ["HOME", "TMPDIR", "PWD"] {
@@ -243,19 +240,24 @@ fn a_trusted_local_program_may_declare_its_own_environment() {
     let instance = sandbox.instance_root("trusted-env");
     let home = instance.join("home");
     std::fs::create_dir_all(&home).expect("declared home");
-    let program =
-        shell_program(&sandbox, "env", "", &instance).with_env("HOME", home.display().to_string());
+    let program = shell_probe(&sandbox, &instance, r#"set > env.txt"#)
+        .with_env("HOME", home.display().to_string());
     let carrier = carrier(
         programs("acme.trusted.env/ext", "1.0.0", program),
         policy(IsolationMode::TrustedLocal, sandbox.root()),
     );
-    let host = host_of(carrier.clone());
-    activate(&host, "acme.trusted.env/ext", &["acme.trusted.env/run"]).expect("activate");
-    let call = host
-        .begin("acme.trusted.env/run", &json!({"input": "env"}))
-        .expect("admit");
-    settle(&host, &call.binding, Duration::from_secs(8));
-
+    let session = carrier
+        .start(&carrier_spec(
+            "acme.trusted.env/ext",
+            "1.0.0",
+            "trusted-env",
+            1,
+        ))
+        .expect("start environment probe");
+    let failure = carrier
+        .shutdown(&session)
+        .expect_err("trusted local only covers the group");
+    assert_eq!(failure.code, "extension_isolation_descendants_unverified");
     let environment = read_text(&instance.join("env.txt")).expect("the fixture wrote its");
     let home = environment
         .lines()
@@ -463,13 +465,8 @@ fn a_restricted_instance_cannot_create_descendants() {
 #[test]
 fn a_restricted_program_that_needs_descendants_is_refused() {
     let sandbox = Sandbox::new("descendants-needed");
-    let program = shell_program(
-        &sandbox,
-        "respond",
-        "needs-children",
-        &sandbox.instance_root("needs-children"),
-    )
-    .with_requires_descendants();
+    let program = sample_program(&sandbox, &sandbox.instance_root("needs-children"))
+        .with_requires_descendants();
 
     match carrier_result(
         programs("acme.needs.children/ext", "1.0.0", program.clone()),
@@ -606,7 +603,7 @@ fn the_reference_runtime_runs_confined_without_descendants() {
 }
 
 #[test]
-fn the_report_names_the_process_group_boundary() {
+fn the_report_distinguishes_process_groups_from_single_process_enforcement() {
     let confinement = PlatformConfinement::detect();
     #[cfg(unix)]
     assert!(confinement.process_group.is_enforced());
@@ -744,11 +741,10 @@ fn a_grant_record_failure_preserves_real_process_evidence() {
         programs(
             "acme.blocked/ext",
             "1.0.0",
-            shell_program(
+            shell_probe(
                 &sandbox,
-                "respond",
-                "blocked",
                 &sandbox.instance_root("blocked"),
+                r#"exec /bin/sleep 30"#,
             ),
         ),
         policy(IsolationMode::TrustedLocal, sandbox.root()),
