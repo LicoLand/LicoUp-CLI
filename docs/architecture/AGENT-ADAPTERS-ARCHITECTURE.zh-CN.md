@@ -4,18 +4,18 @@
 |:---|:---|:---|
 | **规范版本** | [English (Normative)](AGENT-ADAPTERS-ARCHITECTURE.md) | 智能体适配器架构英文规范 |
 | **架构主文档** | [docs/architecture/README.zh-CN.md](README.zh-CN.md) | 四层顶层客户端架构与总览 |
-| **兼容性矩阵** | [docs/COMPATIBILITY.zh-CN.md](../COMPATIBILITY.zh-CN.md) | 13 个智能体支持度与驱动清单事实 |
+| **适配器就绪清单** | [LicoUp `tools/agent-conversation-readiness.json`](https://github.com/LicoLand/LicoUp/blob/release/tools/agent-conversation-readiness.json) | 12 个智能体就绪度与驱动清单事实 |
 | **报文解析 ADR** | [docs/adrs/0008-native-agent-parser-and-conversation-integrity.md](../adrs/0008-native-agent-parser-and-conversation-integrity.md) | 隔离解析器与终态仲裁设计决策 |
 | **命令身份 ADR** | [docs/adrs/0007-user-terminal-agent-command-identity.md](../adrs/0007-user-terminal-agent-command-identity.md) | 用户终端命令发现与启动绑定决策 |
 | **Rust 基础设施层** | [RUST-INFRASTRUCTURE-LAYER.zh-CN.md](RUST-INFRASTRUCTURE-LAYER.zh-CN.md) | PTY/TTY、网络传输与动态配置 |
 
-本文档定义 LicoUp 中 **13 个智能体（Agent）适配器的分类体系、协议适配方案、报文解析归一化与运行时调度架构**。
+本文档定义 LicoUp 中 **12 个智能体（Agent）适配器的分类体系、协议适配方案、报文解析归一化与运行时调度架构**。
 
 ---
 
 ## 1. 智能体适配方案两大阵营
 
-LicoUp 针对主流智能体的底层协议特征，将 13 个打包驱动划分为 **标准/开放行业协议方案** 与 **厂商私有/专属接口方案** 两大阵营：
+LicoUp 针对主流智能体的底层协议特征，将 12 个打包驱动划分为 **标准/开放行业协议方案** 与 **厂商私有/专属接口方案** 两大阵营：
 
 ```mermaid
 flowchart TB
@@ -87,7 +87,7 @@ flowchart TB
 
 ### ⑤ A4AA 标准方言投影（A4AA Standard Dialect Projection）
 - 每个 Agent 的启动程序与 argv、权限预设、机制面与线协议方法名由已发布的 `a4aa-<agent>` 描述符独占；`licoup-agent-<agent>` 包在构建期读取该描述符并把事实编译进包内，不再重抄一份。
-- 该投影是构建期桥接，而非第二套运行时：客户端的进程监督与帧解析保持同步且单一归属。若 a4aa 的异步引擎必须替换该归属，则只先收敛方言事实，引擎迁移留作独立且可追踪的变更（T5.1，依赖 S1.2/S1.3）。
+- 该投影是构建期桥接，而非第二套运行时：客户端的进程监督与帧解析保持同步且单一归属。若 a4aa 的异步引擎必须替换该归属，则只先收敛方言事实，引擎迁移留作独立且可追踪的变更。
 - LicoUp 专属事实绝不从卡片投影：对外发布的适配器标识、打包运行时协议名、客户端身份、可移植数据根、端点策略、审批与隐私规则以及任何产品级启动默认值都保留在本地，并在二者必须一致的处以断言约束。
 - 若卡片不再携带包所读取的事实，构建直接失败，已发布标准与包之间不会静默漂移。
 
@@ -96,7 +96,7 @@ flowchart TB
 ## 4. 架构铁律
 
 1. **禁止在 Flutter 端解析厂商原始协议**：Flutter 永远只消费 Rust 持久化后的 `ClientConversationEvent` 与 `EventPart`，不感知任何 ACP、SSE 或 App Server 细节。
-2. **禁止驱动擅自判定完成**：严禁 13 个驱动各自猜完成（如依赖 100ms 静默），完成判定必须由 L1 解析器根据协议显式信号或传输 EOF 独占裁决。
+2. **禁止驱动擅自判定完成**：严禁各驱动自行猜测完成（如依赖 100ms 静默），完成判定必须由 L1 解析器根据协议显式信号或传输 EOF 独占裁决。
 3. **私有协议隔离演进**：Codex、Antigravity 与 DeepSeek Harness 的私有协议变化只影响其适配器包（`crates/licoup-agent-<agent>/src/`）；内核仍持有的智能体的协议变化只影响其 `adapters/<agent>/` 目录。两者都不扩散至统一 Conversation 领域层。
 4. **用户终端环境等价**：LicoUp 调起的 CLI 子智能体，其可见环境必须与用户从自身 ZSH 登录终端启动同一 CLI 时完全一致——代理变量、PATH、登录态、工作目录设置均不缺失、不增加、不筛选。禁止通过全局 shell export 或 `launchctl setenv` 实现该等价；等价本身是铁律，而非注入某个子集。
 5. **禁止强制回复格式**：LicoUp 只按 Agent 原本产出的样子显示它的回复。不下发任何要求 Agent 自身文本形状的 schema、响应格式或输出契约；纯自然语言的回复，不会因为没有格式就被判成无效、空回复或弃权。宿主需要什么，都从 Agent 说了什么里得出。源码门禁强制这条：原生 Agent 回合上出现回复格式键，`client:verify:agent-native-output` 就会失败；上面各处边界声明也必须一直存在。

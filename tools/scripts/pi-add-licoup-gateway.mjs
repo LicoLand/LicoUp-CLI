@@ -6,7 +6,7 @@
  *
  * Usage:
  *   npm run client:pi:add-gateway
- *   node tools/scripts/pi-add-licoup-gateway.mjs [--port 15722] [--config-root <abs>]
+ *   node tools/scripts/pi-add-licoup-gateway.mjs [--port <port>] [--config-root <abs>]
  *   node tools/scripts/pi-add-licoup-gateway.mjs --self-test
  */
 import { spawnSync } from "node:child_process";
@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_GATEWAY_ORIGIN, DEFAULT_GATEWAY_PORT } from "./lib/gateway-runtime-defaults.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const SIDECAR_NAME = "models.licoup-gateway.json";
@@ -29,7 +30,7 @@ const MODELS_NAME = "models.json";
 
 function parseArgs(argv) {
   const out = {
-    port: "15722",
+    port: DEFAULT_GATEWAY_PORT,
     configRoot: "",
     selfTest: false,
     help: false,
@@ -110,7 +111,7 @@ function cliSupportsPiGateway(cli) {
       "pi",
       "/synthetic/pi/agent",
       "--port",
-      "15722",
+      DEFAULT_GATEWAY_PORT,
     ],
     { encoding: "utf8", maxBuffer: 1024 * 1024 },
   );
@@ -221,7 +222,7 @@ function printUsage() {
 
 Usage:
   npm run client:pi:add-gateway
-  node tools/scripts/pi-add-licoup-gateway.mjs [--port 15722] [--config-root <abs>]
+  node tools/scripts/pi-add-licoup-gateway.mjs [--port <port>] [--config-root <abs>]
   node tools/scripts/pi-add-licoup-gateway.mjs --self-test
 `);
 }
@@ -298,7 +299,7 @@ function main() {
     process.stdout.write(`Provider ids now: ${merged.providerIds.join(", ")}\n`);
   }
   process.stdout.write(
-    "Pick provider licoup-gateway in Pi (/model). Ensure LicoUp LLM Gateway is running (default http://127.0.0.1:15722).\n",
+    `Pick provider licoup-gateway in Pi (/model). Ensure LicoUp LLM Gateway is running (default ${DEFAULT_GATEWAY_ORIGIN}).\n`,
   );
 }
 

@@ -642,7 +642,7 @@ fn restore_autostart_settings(status: &Value) -> Result<()> {
             .get("port")
             .and_then(Value::as_u64)
             .and_then(|port| u16::try_from(port).ok())
-            .unwrap_or(15_722);
+            .unwrap_or(crate::platform::llm_gateway_service::DEFAULT_PORT);
         crate::platform::client_autostart::set_gateway(
             &crate::target_port::agent_target_port(),
             gateway.get("enabled").and_then(Value::as_bool) == Some(true),

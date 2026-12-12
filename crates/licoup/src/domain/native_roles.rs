@@ -15,7 +15,10 @@ const SKILL_PREFIX: &str = "native-role:";
 const MAX_ROLE_FILE_BYTES: u64 = 256 * 1024;
 const MAX_SLUG_BYTES: usize = 64;
 const MAX_PROFILE_FIELD_BYTES: usize = 128;
-const SKIPPED_FILENAMES: &[&str] = &["agents.better-plan.json"];
+fn is_skipped_filename(file_name: &str) -> bool {
+    file_name.starts_with("agents.")
+        && (file_name.ends_with(".json") || file_name.ends_with(".jsonc"))
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativeRole {
@@ -215,7 +218,16 @@ fn collect_role_file(
     let Some(file_name) = path.file_name().and_then(|value| value.to_str()) else {
         return;
     };
-    if SKIPPED_FILENAMES.contains(&file_name) {
+    if is_skipped_filename(file_name) {
+        return;
+    }
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !matches!(extension.as_str(), "toml" | "md" | "markdown") {
+        let _ = metadata;
         return;
     }
     let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else {
@@ -227,18 +239,9 @@ fn collect_role_file(
     let Ok(raw) = fs::read_to_string(path) else {
         return;
     };
-    let extension = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
     let parsed = match extension.as_str() {
         "toml" => parse_toml_role(host, &slug, &raw),
         "md" | "markdown" => parse_markdown_role(host, &slug, &raw),
-        "json" | "jsonc" => {
-            let _ = metadata;
-            None
-        }
         _ => None,
     };
     if let Some(role) = parsed {
@@ -270,7 +273,7 @@ fn collect_config_table(
     let Some(file_name) = path.file_name().and_then(|value| value.to_str()) else {
         return;
     };
-    if SKIPPED_FILENAMES.contains(&file_name) {
+    if is_skipped_filename(file_name) {
         return;
     }
     let Ok(raw) = fs::read_to_string(path) else {
@@ -590,8 +593,8 @@ mod tests {
         )
         .unwrap();
         fs::write(
-            opencode_agents.join("agents.better-plan.json"),
-            "{\"prompt\":\"must-not-load\"}",
+            opencode_agents.join("agents.bundle.json"),
+            r#"{"agent":{"bundled":{"prompt":"must-not-load","model":"openai/gpt-5"}},"prompt":"must-not-load"}"#,
         )
         .unwrap();
         fs::write(
@@ -630,10 +633,11 @@ mod tests {
             architect.preferred_reasoning_effort.as_deref(),
             Some("xhigh")
         );
-        assert!(
-            roles.iter().all(|role| !role.id.contains("better-plan")
-                && !role.instructions.contains("must-not-load"))
-        );
+        assert!(roles.iter().all(|role| {
+            !role.id.contains("bundle")
+                && !role.id.contains("bundled")
+                && !role.instructions.contains("must-not-load")
+        }));
 
         let projected = reviewer.public_projection();
         let encoded = serde_json::to_string(&projected).unwrap();
@@ -655,6 +659,37 @@ mod tests {
                 .unwrap()
                 .contains("You review")
         );
+    }
+
+    #[test]
+    fn skips_multi_agent_bundle_json_in_config_table_collection() {
+        let home = FixtureHome::new();
+        let config_dir = home.path.join(".config").join("opencode");
+        fs::create_dir_all(&config_dir).unwrap();
+        let valid_bundle = r#"{
+          "agent": {
+            "bundled": {
+              "prompt": "must-not-load",
+              "model": "openai/gpt-5"
+            }
+          },
+          "agents": {
+            "secondary": {
+              "instructions": "must-not-load-either"
+            }
+          }
+        }"#;
+        let bundle_json = config_dir.join("agents.bundle.json");
+        let bundle_jsonc = config_dir.join("agents.overlay.jsonc");
+        fs::write(&bundle_json, valid_bundle).unwrap();
+        fs::write(&bundle_jsonc, valid_bundle).unwrap();
+
+        let roots = HostRoots::from_home(&home.path);
+        let mut seen = BTreeSet::new();
+        let mut roles = Vec::new();
+        collect_config_table("opencode", &bundle_json, &roots, &mut seen, &mut roles);
+        collect_config_table("opencode", &bundle_jsonc, &roots, &mut seen, &mut roles);
+        assert!(roles.is_empty());
     }
 
     #[test]

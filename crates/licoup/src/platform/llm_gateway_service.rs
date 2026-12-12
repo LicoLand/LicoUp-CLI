@@ -36,7 +36,7 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const DEFAULT_PORT: u16 = 15_722;
+pub use licoup_private_gateway::DEFAULT_PORT;
 pub const REPORT_SCHEMA: &str = "licoup.llm-gateway-service.v1";
 
 const STATE_DIRECTORY: &str = "llm-gateway";

@@ -89,11 +89,8 @@ licoup-workflow-store = { path = "crates/licoup-workflow-store", version = "=0.4
 # One canonical version per shared dependency. Members reference these via
 # `workspace = true`; keep direct-dependency generations in one place.
 #
-# First-party crates published by crates.io owner `Unka-Malloc` from the
-# Agent-Statistics, Adapter-For-All-Agents and Adapters-For-Model-Providers
-# repositories. The owner record and the Cargo.lock checksum are the published
-# artifact's provenance; an exact version keeps a registry substitution a
-# reviewable manifest edit.
+# Published a4aa crates are pinned to exact registry versions with checksums
+# recorded in Cargo.lock.
 a4aa = "=0.5.2"
 a4aa-dialects = "=0.5.1"
 # The per-Agent A4AA dialect descriptors. An adapter crate reads its published
@@ -114,13 +111,11 @@ a4aa-kimi-code = "=0.5.0"
 a4aa-open-claw = "=0.5.0"
 a4aa-opencode = "=0.5.0"
 a4aa-pi = "=0.5.0"
-# The forwarding core lives in Fairliny: the private gateway composes the same
-# sibling checkout fairliny-gateway binds, so adapter, wire and canonical types
-# are one package instance — never two copies drifting apart across the seam.
+# Pin a4mp to the exact release fairliny-gateway binds so adapter, wire, and
+# canonical types resolve to one crate version across the workspace.
 a4mp = { version = "=0.4.0", default-features = false }
-# The messenger-channel contract and the Telegram dialect live in A4MC: the
-# public gateway composes the same sibling checkout, so contract, dialect and
-# product binding stay one package instance across the seam.
+# Pin the messenger-channel contract and Telegram dialect together so
+# contract, dialect, and product binding share one crate version.
 a4mc = "=0.1.0"
 a4mc-telegram = "=0.1.0"
 acop = "=0.2.1"
@@ -159,8 +154,7 @@ hkdf = "0.12"
 icu_segmenter = { version = "2", features = ["compiled_data", "lstm"] }
 interprocess = "2.4"
 libc = "0.2"
-# The LicoArc endpoint client, published by crates.io owner `Unka-Malloc` from
-# the LicoArc-Client repository.
+# The published LicoArc endpoint client, pinned to its registry version.
 licoarc-client = "=0.2.0"
 log = "0.4"
 mime_guess = "2.0"

@@ -192,7 +192,8 @@ fn execute_with_handshake_bound(
     let gateway_port = params
         .get("gatewayPort")
         .and_then(Value::as_u64)
-        .unwrap_or(15_722) as u16;
+        .and_then(|port| u16::try_from(port).ok())
+        .unwrap_or(licoup_foundation::platform::gateway_runtime::DEFAULT_PORT);
     let gateway_base_url = format!("http://127.0.0.1:{gateway_port}");
     let plan_path = resolve_plan_path(params);
 

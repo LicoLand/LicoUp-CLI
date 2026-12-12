@@ -18,4 +18,4 @@ pub use agent_statistics::gateway as usage;
 
 pub use default_config::default_config;
 pub use runtime::{GatewayServeArgs, serve_gateway_runtime};
-pub use state::{DEFAULT_PORT, GatewayStatePaths, STATE_DIRECTORY};
+pub use state::{DEFAULT_LOOPBACK_ORIGIN, DEFAULT_PORT, GatewayStatePaths, STATE_DIRECTORY};

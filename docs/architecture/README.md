@@ -17,7 +17,6 @@ this tree.
 | Document | Scope |
 |:---|:---|
 | [CLIENT-NATIVE-INTERACTION.md](CLIENT-NATIVE-INTERACTION.md) | `JSON-RPC 2.0` structured method frame contracts between hosts and the native core |
-| [MOBILE-RUST-CORE.md](MOBILE-RUST-CORE.md) | Mobile Rust core boundary: pairing, conversation projection, Agent send, approvals, notifications, UniFFI bindings |
 | [NATIVE-CLI.md](NATIVE-CLI.md) | Registry-derived commands, persistent native methods, independent MCP process lifecycle |
 | [CONVERSATION-DOMAIN.md](CONVERSATION-DOMAIN.md) | Canonical Conversation domain: memberships, dispatch door, turn host, state machine and flows |
 | [CONVERSATION-VERTICAL-CONTRACT.md](CONVERSATION-VERTICAL-CONTRACT.md) | L1–L6 interface specification for the conversation vertical |

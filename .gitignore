@@ -88,9 +88,7 @@ test-results/
 /scripts/local/
 /tools/local/
 .commandcode/
-.loopx/
-.lico-auditor/
-.better-plan.lock
+.*-plan.lock
 
 # Local-machine agent history replay corpus is developer-local only. It must
 # never enter the remote repository; regenerate via transcript-record ingest.

@@ -1,0 +1,146 @@
+{
+  "schemaVersion": 1,
+  "providers": [
+    {
+      "id": "kimi",
+      "baseUrl": "https://api.moonshot.cn/v1",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "kimi",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "deepseek",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "deepseek",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "kilo",
+      "baseUrl": "https://api.kilo.ai/api/gateway",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "kilo",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "openai",
+      "baseUrl": "https://api.openai.com/v1",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "openai",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "anthropic",
+      "baseUrl": "https://api.anthropic.com",
+      "protocol": "anthropic_messages",
+      "credentialProvider": "anthropic",
+      "credentialStyle": "x_api_key"
+    },
+    {
+      "id": "google",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "google",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "xai",
+      "baseUrl": "https://api.x.ai/v1",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "xai",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "mistral",
+      "baseUrl": "https://api.mistral.ai/v1",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "mistral",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "zai",
+      "baseUrl": "https://api.z.ai/api/paas/v4",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "zai",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "qwen",
+      "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "qwen",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "minimax",
+      "baseUrl": "https://api.minimax.io/v1",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "minimax",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "cohere",
+      "baseUrl": "https://api.cohere.com/compatibility/v1",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "cohere",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "stepfun",
+      "baseUrl": "https://api.stepfun.ai/v1",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "stepfun",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "xiaomi",
+      "baseUrl": "https://api.xiaomimimo.com/v1",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "xiaomi",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "upstage",
+      "baseUrl": "https://api.upstage.ai/v1",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "upstage",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "perplexity",
+      "baseUrl": "https://api.perplexity.ai",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "perplexity",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "nova",
+      "baseUrl": "https://api.nova.amazon.com/v1",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "nova",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "baidu",
+      "baseUrl": "https://qianfan.baidubce.com/v2",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "baidu",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "volcengine",
+      "baseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "volcengine",
+      "credentialStyle": "bearer"
+    },
+    {
+      "id": "tencent",
+      "baseUrl": "https://tokenhub-intl.tencentmaas.com/v1",
+      "protocol": "open_ai_chat_completions",
+      "credentialProvider": "tencent",
+      "credentialStyle": "bearer"
+    }
+  ],
+  "routes": []
+}

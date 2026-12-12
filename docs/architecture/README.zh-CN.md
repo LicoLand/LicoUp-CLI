@@ -15,7 +15,6 @@
 | 文档 | 范围 |
 |:---|:---|
 | [CLIENT-NATIVE-INTERACTION.md](CLIENT-NATIVE-INTERACTION.md) | 宿主与原生核心之间的 `JSON-RPC 2.0` 结构化方法帧契约 |
-| [MOBILE-RUST-CORE.md](MOBILE-RUST-CORE.md) | 移动端 Rust 核心边界：配对、会话投影、Agent 发送、审批、通知与 UniFFI 绑定 |
 | [NATIVE-CLI.zh-CN.md](NATIVE-CLI.zh-CN.md) | 注册表派生命令、常驻原生方法与独立 MCP 进程生命周期 |
 | [CONVERSATION-DOMAIN.zh-CN.md](CONVERSATION-DOMAIN.zh-CN.md) | 规范 Conversation 领域：Membership、调度门、轮次宿主、状态机与流程 |
 | [CONVERSATION-VERTICAL-CONTRACT.md](CONVERSATION-VERTICAL-CONTRACT.md) | Conversation 垂直切片的 L1–L6 接口规范 |

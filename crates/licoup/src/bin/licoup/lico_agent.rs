@@ -377,7 +377,7 @@ fn write_json(out: &mut impl Write, value: &Value) -> Result<(), &'static str> {
 
 fn parse_args(raw: &[String]) -> Result<Args, &'static str> {
     let mut profile = AgentProfileKind::Base;
-    let mut gateway_base_url = "http://127.0.0.1:15722".to_string();
+    let mut gateway_base_url = licoup_private_gateway::DEFAULT_LOOPBACK_ORIGIN.to_string();
     let mut model = String::new();
     let mut workspace = None;
     let mut plan_path = None;

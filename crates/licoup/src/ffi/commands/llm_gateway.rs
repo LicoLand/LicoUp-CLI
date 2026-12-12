@@ -123,10 +123,10 @@ pub(super) fn handle_agent_plan(command: AdmittedCommand) -> Result<CliExecution
             command.required_text("agent"),
         )?;
     let root = std::path::PathBuf::from(command.required_text("config-root"));
-    let port = command
-        .option_text("port")
-        .unwrap_or("15722")
-        .parse::<u16>()?;
+    let port = match command.option_text("port") {
+        Some(raw) => raw.parse::<u16>()?,
+        None => licoup_private_gateway::DEFAULT_PORT,
+    };
     let helper = local_token_helper()?;
     let models = if target.embeds_model_catalog() {
         crate::platform::llm_gateway_service::service_model_catalog(port)?
@@ -145,10 +145,10 @@ pub(super) fn handle_agent_apply(mut command: AdmittedCommand) -> Result<CliExec
             command.required_text("agent"),
         )?;
     let root = std::path::PathBuf::from(command.required_text("config-root"));
-    let port = command
-        .option_text("port")
-        .unwrap_or("15722")
-        .parse::<u16>()?;
+    let port = match command.option_text("port") {
+        Some(raw) => raw.parse::<u16>()?,
+        None => licoup_private_gateway::DEFAULT_PORT,
+    };
     let helper = local_token_helper()?;
     let models = confirmed_agent_models(command.take_option_json("stdin-json"), target)?;
     let plan = licoup_private_gateway::model::llm_gateway_agent_config::plan_agent_config(
