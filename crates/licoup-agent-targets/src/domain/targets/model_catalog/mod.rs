@@ -273,8 +273,21 @@ pub(super) fn model_catalog_for_target(
             sources.insert(devin::DEVIN_CLI_SOURCE.to_string());
         }
         if default_model.is_none() {
-            default_model = devin_configured_default_model(params)
-                .or_else(|| devin_sessions_default_model(params));
+            default_model = devin_configured_default_model(params).or_else(|| {
+                if param_bool(params, "includeHistoryModelCatalog") == Some(false) {
+                    None
+                } else {
+                    devin_sessions_default_model(params)
+                }
+            });
+            if param_bool(params, "nativeModelIds") == Some(true)
+                && entries.is_empty()
+                && let Some(name) = default_model
+                    .as_ref()
+                    .filter(|name| !name.eq_ignore_ascii_case("default"))
+            {
+                add_model_catalog_entry(&mut entries, name, "local-settings", BTreeSet::new());
+            }
         }
     }
 
@@ -319,6 +332,8 @@ pub(super) fn model_catalog_for_target(
         default_model = None;
     }
 
+    entries.retain(|_, entry| !entry.name.eq_ignore_ascii_case("default"));
+    default_model = default_model.filter(|name| !name.eq_ignore_ascii_case("default"));
     apply_builtin_model_catalog_overlay(target, &mut entries, &mut sources);
     if target == "kimi-code" {
         collapse_kimi_code_qualified_duplicates(&mut entries);
@@ -363,8 +378,6 @@ pub(super) fn model_catalog_for_target(
     }
     catalog
 }
-
-pub(super) use builtin::{BUILTIN_FALLBACK_SOURCE, builtin_cold_start_catalog};
 
 pub(super) fn empty_model_catalog(status: &str, source: &str) -> Value {
     json!({

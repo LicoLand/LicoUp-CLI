@@ -1,8 +1,9 @@
 # Desktop process contract
 
 Launch the installed `licoup` executable directly with `argv = ["serve", "--stdio"]`.
-For development, pass `LICOUP_HOME` as an **absolute path** to a dedicated data
-directory in the child environment. Do not interpolate a shell command. A
+The default data directory is `~/.lico-up`. To select a different store, pass
+`LICOUP_HOME` as an absolute path in the child environment. Automated tests
+must use fresh temporary stores (`0700` on Unix), never the default directory. Do not interpolate a shell command. A
 missing directory is created privately (0700 on Unix). The process owns host
 discovery and startup. Desktop need not start a daemon, run an upgrade, or wait
 for either a first response or a store check before rendering its first frame.
@@ -99,6 +100,92 @@ Shortened method names in a row reuse the full prefix of its first name.
 The adapter, conversation and strategy action documents remain owned by their
 respective application ports. Do not pass a client-selected data root per call.
 
+### Dynamic Room
+
+Use `client.conversation.execute` with an `action` below, or pass the same
+object on stdin to `licoup conversation execute --stdin-json true --json`.
+
+- The reserved group `lico-group-default` is named `Prism`. An empty bootstrap
+  can adopt the newest populated Prism group on open. Existing messages and
+  room activity prevent replacement. Archive resets the reserved group and
+  its shared board in place.
+- `conversation.message.post` accepts `mentions`, an optional array of objects
+  with `agentId` and optional `displayName`, `model` and `reasoningEffort`.
+  The message keeps its original text and attachments. Its
+  `dynamic-room.user-mentions` metadata records the admitted memberships
+  and per-turn selections. `conversation.dispatch.after-post` merges those
+  targets with typed mentions, dispatching each once for this message only.
+  These choices never update the saved profile or designated Assistant.
+  A blank effort leaves the native setting untouched. If a selected member
+  is already running, an explicit model or effort waits for the next turn
+  boundary rather than being dropped by a text-only steer.
+- `conversation.room.capabilities` returns a closed `flr.catalog.v1` document
+  at `/result` of the application envelope. The same eight tool schemas are
+  available through `licoup mcp stdio --caller <provider>` and the optional
+  public gateway. Room effects require the active Assistant's conversation
+  and membership scope. Inspection counts as an effect because it can run
+  verification. Only roster and blackboard reads are replayable.
+- `conversation.room.blackboard.read` takes `conversationId` and returns
+  `conversationId`, `content`, `revision`, `updatedByMembershipId` and
+  `updatedAtUnixMs`. An unwritten board has empty text, revision zero and
+  null author and timestamp. `conversation.room.blackboard.write` accepts
+  `content` (up to 32,768 UTF-8 bytes, no NUL) or `clear:true`, plus optional
+  `authorMembershipId` and `expectedRevision`. Success returns the updated
+  board and `ok:true`. Oversized writes return `blackboard_too_large`;
+  stale writes return `blackboard_revision_conflict`. Active MCP members
+  can read only their own room. Only its designated Assistant can write
+  through MCP. The local owner can edit directly. Nonblank notes accompany
+  summons and direct turns as context, not stored message text.
+- `conversation.room.roster` optionally filters sandboxes by `conversationId`.
+  Its `licoup.dynamic-room.roster.v1` result includes local `specialists`,
+  `quotaSnapshots`, and `sandboxes`. Each model has `id`, `tier` and
+  `sandboxOptional: true`, plus `reasoningEfforts` when available. The default
+  reads local settings, vendor caches and retained quota. `refreshModels: true`
+  also queries installed OpenCode and Devin model lists (eight seconds per
+  target). Empty catalogs stay empty; built-in metadata enriches discovered
+  models only. Configuration presence is not evidence of authentication.
+- `conversation.subagent.admit` accepts `conversationId`, `callerMembershipId`,
+  `agentId`, optional `preferredModel`, `preferredReasoningEffort`,
+  `preferredPermissionMode` and absolute `workingDirectory`. It returns the
+  existing or new `membershipId`. `conversation.subagent.binding.set` takes
+  the conversation and membership IDs plus `runtimeSessionId` or `workingDirectory`.
+  Changing directory invalidates the old native session.
+- `conversation.room.summon` takes `conversationId`, `agentId` and `prompt`.
+  Optional inputs are `displayName`, `model`, `reasoningEffort`, `timeoutMs`,
+  `permissionMode`, `workingDirectory`, `sandboxId`, `readOnly`, `freshSession`, `dryRun`, `sourceEventIds`
+  and `posture` (`workcard` by default, `speech`, or `backstage`). Only text
+  from referenced events in the same conversation is included, in request order.
+  Worktrees are optional for every model. The default turn deadline is 600,000 ms;
+  `timeoutMs: 0` explicitly disables it. `freshSession` skips resume and a successful
+  writable direct turn replaces the prior binding. `readOnly` skips writable
+  session reuse: `readOnlyMode` is `native` for Codex and `advisory` for other
+  runtimes. Advisory mode sends an instruction, not a filesystem restriction.
+  By default headless ACP turns can select a one-shot approval. `ask`, `normal`
+  and `plan` do not authorize automatic approval. Dry runs exercise
+  admission and record events without starting an Agent. `dynamic-room.summon`
+  and `dynamic-room.specialist-turn` metadata share a `summonId` and event
+  correlation ID. Backstage events contain metadata only.
+  A permission prompt, blocked turn or worktree scope violation produces
+  `escalation: {kind, specialist, reason, requestedScope}` in both the result and
+  specialist-turn metadata. Only explicitly addressed members and the designated
+  Assistant can receive subsequent messages.
+- `conversation.room.sandbox.prepare` takes `sourceDirectory`, optionally
+  `conversationId`, `specialist` and `allowedPaths` relative to the source.
+  It returns a detached `workingDirectory`, `sandboxId` and `baselineCommit`.
+  The baseline includes tracked edits and untracked non-ignored files. Git
+  worktrees isolate changes, not process privileges. Only use trusted repositories,
+  specialists and verification programs.
+- `conversation.room.sandbox.inspect` takes `sandboxId`. Pass `verifyArgs`
+  as a nonempty argv array or `verifyCommand` as a program plus `verifyArgs`
+  for its arguments. No shell is inserted. `verification` reports `exitCode`,
+  `ok` and `output`. `changedFiles` and `scopeViolations` use repo-relative
+  paths. After requesting verification, rerun it after any change or failure.
+- `conversation.room.sandbox.promote` takes `sandboxId` and optional
+  `conversationId`. It checks scope, verification when requested and patch
+  applicability before applying the binary diff. With a conversation it records
+  `dynamic-room.sandbox.promoted`. `conversation.room.sandbox.discard` takes
+  `sandboxId` and removes only the private worktree and its manifest.
+
 ### Watching a turn without owning its lifetime
 
 Use the `turnHandle`, `conversationId` and `membershipId` from an admitted
@@ -146,6 +233,25 @@ or `backup import`, use a **separate** child with `argv = ["serve","--stdio",
 exclusive access. Send one request and close stdin. Use the normal child for
 `data.home.status`. An environment-managed root cannot be relocated by changing
 the saved locator.
+
+## Retained usage reports
+
+`agent-usage report` without `--agent` selects retained multi-agent scans
+before applying `--limit`. If none are retained, it returns the available
+single-agent or empty reports. `--agent` keeps the agent-specific view.
+The portable ledger is under `client-state`; both scans and reports use its
+own model registry when present, otherwise the sibling
+`model-registry/catalog.json` in the same data home.
+
+Both `agent-usage scan` and `agent-usage report` project each day's
+`rawModelUsage` onto stable `modelTokenUsage` keys. Group by key, not
+`displayName`. Historical identities and source-specific selector rules do
+not populate live model pickers. Each model's `variants` keys join observed
+effort, speed, context window and optional `fusion:<sidekick>` in that order
+with `+`, omitting absent parts (for example `xhigh+fast` or `high+1m`).
+Sum those buckets and `unattributedVariantUsage` to recover each counter.
+Cached input is already included in prompt tokens. Unknown model names
+retain their suffixes; floating routes stay in `Others`.
 
 ## Resource samples and update replacement
 
